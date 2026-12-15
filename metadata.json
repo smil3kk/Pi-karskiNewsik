@@ -1,0 +1,6 @@
+{
+  "name": "PitchPulse",
+  "description": "Broadcast-grade football news, transfer rumor tracker, and AI match analytics portal with an interactive Instagram & TikTok Social Media Studio (PL / EN).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
