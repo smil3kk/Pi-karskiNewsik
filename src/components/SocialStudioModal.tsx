@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowRight,
   Copy,
   Download,
+  ListPlus,
+  Loader2,
+  PackageOpen,
   Smartphone,
   Sparkles,
   Square,
-  Star,
   X,
 } from 'lucide-react';
 import type {
@@ -15,23 +16,27 @@ import type {
   StudioItem,
   TikTokScriptParts,
 } from '../types/portal';
-import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../data/mockData';
+import { CLUBS_BY_ID } from '../data/mockData';
 import { TRANSLATIONS } from '../data/translations';
+import { buildStudioCopy, formatTikTokScriptForCopy } from '../utils/portalLogic';
 import {
-  buildStudioCopy,
-  formatTikTokScriptForCopy,
-  getReliabilityTone,
-} from '../utils/portalLogic';
-import { exportStudioPosterPng } from '../utils/posterExport';
-import { BrandLogo } from './BrandLogo';
-import { ClubCrest } from './ClubCrest';
-import { MediaFrame } from './MediaFrame';
+  buildOgPosterUrl,
+  downloadOgPoster,
+  exportStudioPosterPng,
+} from '../utils/posterExport';
+import {
+  checkAdminAuthStatus,
+  loginAdmin,
+  logoutAdmin,
+  queueInstagramPost,
+} from '../utils/adminSession';
 
 interface SocialStudioModalProps {
   item: StudioItem | null;
   appLang: Language;
   onClose: () => void;
   onNotify: (message: string, tone?: 'lime' | 'cyan') => void;
+  onOpenAdminPanel?: () => void;
 }
 
 export function SocialStudioModal({
@@ -39,6 +44,7 @@ export function SocialStudioModal({
   appLang,
   onClose,
   onNotify,
+  onOpenAdminPanel,
 }: SocialStudioModalProps) {
   const [format, setFormat] = useState<StudioFormat>('4:5');
   const [posterLang, setPosterLang] = useState<Language>(appLang);
@@ -49,8 +55,30 @@ export function SocialStudioModal({
     cta: '',
   });
 
+  const [previewState, setPreviewState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [previewNonce, setPreviewNonce] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [busy, setBusy] = useState<'pack' | 'queue' | 'png' | null>(null);
+
   const uiT = TRANSLATIONS[appLang];
-  const posterT = TRANSLATIONS[posterLang];
+  const previewUrl = item ? buildOgPosterUrl(item, format, posterLang) : '';
+
+  // Shimmer again whenever the graphic URL (item / format / language) changes
+  useEffect(() => {
+    setPreviewState('loading');
+  }, [previewUrl, previewNonce]);
+
+  // Verify signed HttpOnly admin session cookie
+  useEffect(() => {
+    if (!item) return;
+    let cancelled = false;
+    checkAdminAuthStatus().then((status) => {
+      if (!cancelled) setIsAdmin(status.authenticated);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [item]);
 
   // Sync poster language with app language when modal opens for a new item
   useEffect(() => {
@@ -83,325 +111,113 @@ export function SocialStudioModal({
 
   if (!item) return null;
 
-  const copyToClipboard = async (text: string, toastMessage: string) => {
+  const writeClipboard = async (text: string): Promise<boolean> => {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
+        return true;
       }
     } catch {
-      // Fallback still delivers user confirmation feedback in prototype sandbox
+      // fall through to legacy copy
     }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const copyToClipboard = async (text: string, toastMessage: string) => {
+    await writeClipboard(text);
     onNotify(toastMessage, 'lime');
   };
 
   const handleDownloadPng = async () => {
-    await exportStudioPosterPng(item, format, posterLang, CLUBS_BY_ID);
-    onNotify(uiT.studioModal.toastPngDownloaded, 'cyan');
+    setBusy('png');
+    try {
+      await downloadOgPoster(item, format, posterLang, CLUBS_BY_ID);
+      onNotify(uiT.studioModal.toastPngDownloaded, 'cyan');
+    } catch {
+      // Canvas fallback keeps the download working without the API
+      const ok = await exportStudioPosterPng(item, format, posterLang, CLUBS_BY_ID);
+      onNotify(ok ? uiT.studioModal.toastPngDownloaded : uiT.studioModal.toastPngFailed, ok ? 'cyan' : 'lime');
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const renderPosterContent = () => {
-    const isTall = format === '9:16';
-
-    if (item.type === 'news') {
-      const art = item.data;
-      const league = LEAGUES_BY_ID[art.leagueId];
-      const highlight = art.highlightWord[posterLang];
-      const fullTitle = art.title[posterLang];
-      const idx = fullTitle.toUpperCase().indexOf(highlight.toUpperCase());
-
-      return (
-        <div className="relative w-full h-full flex flex-col justify-between p-5 bg-[#07090E] overflow-hidden">
-          <MediaFrame
-            src={art.imageUrl}
-            alt={art.imageAlt[posterLang]}
-            useTacticalVisual={art.useTacticalVisual}
-            tacticalLabel="PSG · xG & PRESSING MAP"
-            tacticalMetric="2.71 xG"
-            fill
-          />
-          <div
-            className="absolute inset-0 bg-gradient-to-t from-[#07090E] via-[#07090E]/72 to-[#07090E]/40"
-            aria-hidden="true"
-          />
-
-          {/* Top Bar */}
-          <div className="relative z-10 flex items-center justify-between gap-2">
-            <BrandLogo compact />
-            <span className="px-2 py-0.5 rounded bg-[#C6FF00] text-[#07090E] font-display font-extrabold text-[11px] uppercase tracking-wider">
-              {posterT.studioModal.posterNewsTag}
-            </span>
-          </div>
-
-          {/* Bottom Typography */}
-          <div className={`relative z-10 space-y-2.5 ${isTall ? 'pb-6' : 'pb-1'}`}>
-            <div className="font-mono-num text-[11px] font-bold text-[#00E5FF] uppercase tracking-wider">
-              {league?.name[posterLang]} · {art.publishedAgo[posterLang]}
-            </div>
-            <h3
-              className={`font-display font-extrabold uppercase leading-[0.98] tracking-tight text-white ${
-                isTall ? 'text-[30px]' : 'text-[27px]'
-              }`}
-            >
-              {idx === -1 ? (
-                fullTitle
-              ) : (
-                <>
-                  {fullTitle.slice(0, idx)}
-                  <span className="text-[#C6FF00]">
-                    {fullTitle.slice(idx, idx + highlight.length)}
-                  </span>
-                  {fullTitle.slice(idx + highlight.length)}
-                </>
-              )}
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed line-clamp-3">
-              {art.teaser[posterLang]}
-            </p>
-            <div className="pt-2 border-t border-white/15 flex items-center justify-between text-[10px] font-mono-num text-slate-400">
-              <span>{art.sourceName}</span>
-              <span className="text-[#C6FF00]">@PITCHPULSE</span>
-            </div>
-          </div>
-        </div>
-      );
+  const handleDownloadPack = async () => {
+    setBusy('pack');
+    if (format !== '9:16') setFormat('9:16');
+    const script = formatTikTokScriptForCopy(tiktokScript);
+    try {
+      await downloadOgPoster(item, '9:16', posterLang, CLUBS_BY_ID);
+    } catch {
+      await exportStudioPosterPng(item, '9:16', posterLang, CLUBS_BY_ID);
     }
+    await writeClipboard(script);
+    onNotify(uiT.studioModal.toastPackReady, 'lime');
+    setBusy(null);
+  };
 
-    if (item.type === 'transfer') {
-      const tr = item.data;
-      const fromClub = CLUBS_BY_ID[tr.fromClubId];
-      const toClub = CLUBS_BY_ID[tr.toClubId];
-      const tone = getReliabilityTone(tr.reliability);
-
-      return (
-        <div className="relative w-full h-full flex flex-col justify-between p-5 bg-[#07090E] overflow-hidden">
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background:
-                'radial-gradient(circle at 80% 18%, rgba(198,255,0,0.22), transparent 55%), radial-gradient(circle at 18% 85%, rgba(0,229,255,0.16), transparent 55%)',
-            }}
-            aria-hidden="true"
-          />
-
-          <div className="relative z-10 flex items-center justify-between gap-2">
-            <BrandLogo compact />
-            <span className="font-mono-num text-[10px] font-bold text-[#00E5FF] uppercase tracking-wider">
-              {posterT.studioModal.posterTransferTag}
-            </span>
-          </div>
-
-          <div className="relative z-10 space-y-4 my-auto py-4">
-            <span
-              className={`inline-block px-3 py-1 rounded font-display font-extrabold text-xs uppercase tracking-wider ${
-                tr.status === 'confirmed'
-                  ? 'bg-[#C6FF00] text-[#07090E]'
-                  : 'bg-[#FF3B30] text-white'
-              }`}
-            >
-              {tr.status === 'confirmed'
-                ? posterT.transfers.statusConfirmed
-                : posterT.transfers.statusRumor}
-            </span>
-
-            <div>
-              <h3 className="font-display font-extrabold uppercase text-4xl leading-none text-white">
-                {tr.playerName}
-              </h3>
-              <p className="font-mono-num text-xs text-slate-400 mt-1.5">
-                {tr.position} · {tr.age} {posterT.transfers.ageYears} ·{' '}
-                <span className="text-[#C6FF00] font-bold">{tr.fee[posterLang]}</span>
-              </p>
-            </div>
-
-            {/* Club -> Club strip */}
-            <div className="p-3.5 rounded-xl bg-[#111520]/90 border border-white/15 flex items-center justify-between gap-2">
-              <div className="flex flex-col items-center gap-1.5 flex-1 min-w-0">
-                {fromClub && <ClubCrest club={fromClub} size="md" />}
-                <span className="text-[11px] font-semibold text-slate-300 truncate max-w-full">
-                  {fromClub?.name}
-                </span>
-              </div>
-              <ArrowRight className="w-6 h-6 text-[#C6FF00] shrink-0" aria-hidden="true" />
-              <div className="flex flex-col items-center gap-1.5 flex-1 min-w-0">
-                {toClub && <ClubCrest club={toClub} size="md" />}
-                <span className="text-[11px] font-bold text-white truncate max-w-full">
-                  {toClub?.name}
-                </span>
-              </div>
-            </div>
-
-            {/* Reliability Meter */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-400 uppercase font-semibold">
-                  {posterT.transfers.reliabilityMeter}
-                </span>
-                <span className="font-mono-num font-bold text-[#C6FF00]">
-                  {tr.reliability}/10
-                </span>
-              </div>
-              <div className="grid grid-cols-10 gap-1">
-                {Array.from({ length: 10 }, (_, idx) => (
-                  <span
-                    key={idx}
-                    className={`h-2 rounded-sm ${
-                      idx < tr.reliability
-                        ? tone === 'high'
-                          ? 'bg-[#C6FF00]'
-                          : tone === 'medium'
-                          ? 'bg-amber-400'
-                          : 'bg-slate-500'
-                        : 'bg-white/10'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-300 leading-relaxed">
-              {tr.sourceNote[posterLang]}
-            </p>
-          </div>
-
-          <div className="relative z-10 pt-2 border-t border-white/15 flex items-center justify-between text-[10px] font-mono-num text-slate-400">
-            <span>{tr.sourceName}</span>
-            <span className="text-[#C6FF00]">@PITCHPULSE</span>
-          </div>
-        </div>
-      );
+  const handleAdminToggle = async () => {
+    if (isAdmin) {
+      await logoutAdmin();
+      setIsAdmin(false);
+      return;
     }
+    const entered = window.prompt(uiT.studioModal.adminPrompt)?.trim();
+    if (!entered) return;
+    const res = await loginAdmin(entered);
+    if (res.ok) {
+      setIsAdmin(true);
+      onNotify(uiT.studioModal.toastAdminOn, 'lime');
+    } else {
+      onNotify(res.error || uiT.studioModal.toastAdminInvalid, 'cyan');
+    }
+  };
 
-    // Match Pick Poster
-    const pick = item.data;
-    const home = CLUBS_BY_ID[pick.homeClubId];
-    const away = CLUBS_BY_ID[pick.awayClubId];
-    const league = LEAGUES_BY_ID[pick.leagueId];
-
-    return (
-      <div className="relative w-full h-full flex flex-col justify-between p-5 bg-[#07090E] overflow-hidden">
-        <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 10%, rgba(198,255,0,0.2), transparent 55%), radial-gradient(circle at 50% 90%, rgba(0,229,255,0.16), transparent 55%)',
-          }}
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 flex items-center justify-between gap-2">
-          <BrandLogo compact />
-          <span className="px-2 py-0.5 rounded bg-[#00E5FF]/15 border border-[#00E5FF]/40 font-mono-num text-[10px] font-bold text-[#00E5FF]">
-            {posterT.studioModal.posterPickTag}
-          </span>
-        </div>
-
-        <div className="relative z-10 space-y-4 my-auto py-3">
-          <div className="text-center space-y-1">
-            <div className="font-mono-num text-[11px] text-slate-400">
-              {league?.name[posterLang]} · {pick.kickoff[posterLang]}
-            </div>
-          </div>
-
-          {/* Matchup */}
-          <div className="flex items-center justify-between gap-2 px-2">
-            <div className="flex flex-col items-center gap-1.5 flex-1 min-w-0">
-              {home && <ClubCrest club={home} size="lg" />}
-              <span className="font-display font-extrabold uppercase text-lg text-white text-center leading-tight">
-                {home?.name}
-              </span>
-            </div>
-            <span className="font-display font-extrabold text-2xl text-[#C6FF00] shrink-0">
-              VS
-            </span>
-            <div className="flex flex-col items-center gap-1.5 flex-1 min-w-0">
-              {away && <ClubCrest club={away} size="lg" />}
-              <span className="font-display font-extrabold uppercase text-lg text-white text-center leading-tight">
-                {away?.name}
-              </span>
-            </div>
-          </div>
-
-          {/* Probability Bar */}
-          <div className="space-y-1.5">
-            <div className="flex justify-between font-mono-num text-[11px] font-bold">
-              <span className="text-[#C6FF00]">
-                {home?.shortName} {pick.probabilities.home}%
-              </span>
-              <span className="text-slate-300">X {pick.probabilities.draw}%</span>
-              <span className="text-[#00E5FF]">
-                {away?.shortName} {pick.probabilities.away}%
-              </span>
-            </div>
-            <div className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-white/10">
-              <div
-                className="bg-[#C6FF00]"
-                style={{ width: `${pick.probabilities.home}%` }}
-              />
-              <div
-                className="bg-slate-500"
-                style={{ width: `${pick.probabilities.draw}%` }}
-              />
-              <div
-                className="bg-[#00E5FF]"
-                style={{ width: `${pick.probabilities.away}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Recommended Box */}
-          <div className="p-3.5 rounded-xl bg-[#C6FF00]/10 border border-[#C6FF00]/60 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-display font-bold uppercase text-xs tracking-wider text-[#C6FF00]">
-                {posterT.stats.recommendedPick}
-              </span>
-              <span className="inline-flex items-center gap-0.5">
-                {Array.from({ length: pick.confidence }, (_, idx) => (
-                  <Star
-                    key={idx}
-                    className="w-3 h-3 text-[#C6FF00] fill-[#C6FF00]"
-                    aria-hidden="true"
-                  />
-                ))}
-              </span>
-            </div>
-            <div className="text-base font-bold text-white leading-snug">
-              {pick.recommendedPick[posterLang]}
-            </div>
-          </div>
-
-          {/* Key stats */}
-          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 font-mono-num text-[10px] text-[#00E5FF]">
-            {pick.keyStats[posterLang].map((s, idx) => (
-              <span key={s}>
-                {idx > 0 ? '· ' : ''}
-                {s}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div className="relative z-10 pt-2 border-t border-white/15 flex items-center justify-between text-[9px] font-mono-num text-slate-400">
-          <span>{posterT.studioModal.posterDisclaimer}</span>
-          <span className="text-[#C6FF00]">@PITCHPULSE</span>
-        </div>
-      </div>
+  const handleQueue = async () => {
+    if (!isAdmin) return;
+    setBusy('queue');
+    const ok = await queueInstagramPost({
+      type: item.type,
+      itemId: item.data.id,
+      format: format === '9:16' ? 'tiktok' : 'ig',
+      lang: posterLang,
+      caption: igCaption,
+      tiktokScript: formatTikTokScriptForCopy(tiktokScript),
+      graphicUrl: previewUrl,
+    });
+    onNotify(
+      ok ? uiT.studioModal.toastQueued : uiT.studioModal.toastQueueFailed,
+      ok ? 'lime' : 'cyan'
     );
+    setBusy(null);
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/85 backdrop-blur-md"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-modal-title"
     >
       <div
-        className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#111520] border border-white/15 shadow-2xl my-auto"
+        className="relative w-full max-w-6xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-[#111520] border-t sm:border border-white/15 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Header */}
-        <div className="sticky top-0 z-20 px-5 sm:px-7 py-4 bg-[#111520]/95 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-4">
+        {/* Top Modal Header — always pinned and reachable */}
+        <div className="shrink-0 z-20 px-4 sm:px-7 py-3.5 sm:py-4 bg-[#111520]/95 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-9 h-9 rounded-xl bg-[#C6FF00] text-[#07090E] flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5" aria-hidden="true" />
@@ -409,7 +225,7 @@ export function SocialStudioModal({
             <div className="min-w-0">
               <h2
                 id="studio-modal-title"
-                className="font-display font-extrabold uppercase text-2xl leading-none text-white truncate"
+                className="font-display font-extrabold uppercase text-xl sm:text-2xl leading-none text-white truncate"
               >
                 {uiT.studioModal.title}
               </h2>
@@ -429,22 +245,23 @@ export function SocialStudioModal({
           </button>
         </div>
 
-        {/* Two-Column Studio Workspace */}
-        <div className="p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+        {/* Two-Column Studio Workspace — smooth internal scroll without horizontal overflow */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-safe">
+          <div className="p-4 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-7 items-start">
           {/* LEFT COLUMN: Controls + Live Graphic Preview */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-5 space-y-4 min-w-0">
             {/* Format + Graphic Language Switchers */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div
                 role="group"
                 aria-label={uiT.studioModal.formatLabel}
-                className="inline-flex items-center p-1 rounded-xl bg-[#07090E] border border-white/10"
+                className="inline-flex flex-wrap items-center p-1 rounded-xl bg-[#07090E] border border-white/10 max-w-full"
               >
                 <button
                   type="button"
                   onClick={() => setFormat('4:5')}
                   aria-pressed={format === '4:5'}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     format === '4:5'
                       ? 'bg-[#C6FF00] text-[#07090E]'
                       : 'text-slate-400 hover:text-white'
@@ -457,7 +274,7 @@ export function SocialStudioModal({
                   type="button"
                   onClick={() => setFormat('9:16')}
                   aria-pressed={format === '9:16'}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     format === '9:16'
                       ? 'bg-[#C6FF00] text-[#07090E]'
                       : 'text-slate-400 hover:text-white'
@@ -525,13 +342,51 @@ export function SocialStudioModal({
                     : 'max-w-[310px] aspect-[9/16]'
                 }`}
               >
-                {renderPosterContent()}
+                <div className="relative w-full h-full bg-[#07090E]">
+                  {previewState !== 'error' && (
+                    <img
+                      key={`${previewUrl}-${previewNonce}`}
+                      src={previewUrl}
+                      alt={`${item.type} ${posterLang.toUpperCase()} ${format}`}
+                      onLoad={() => setPreviewState('ready')}
+                      onError={() => setPreviewState('error')}
+                      className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+                        previewState === 'ready' ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  )}
+                  {previewState === 'loading' && (
+                    <div
+                      role="status"
+                      aria-label={uiT.studioModal.previewLoading}
+                      className="absolute inset-0 overflow-hidden bg-[#111520]"
+                    >
+                      <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.4s_infinite] bg-gradient-to-r from-transparent via-white/10 to-transparent" />
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                        <Loader2 className="w-5 h-5 animate-spin text-[#C6FF00]" aria-hidden="true" />
+                        <span>{uiT.studioModal.previewLoading}</span>
+                      </div>
+                    </div>
+                  )}
+                  {previewState === 'error' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-xs text-slate-300">
+                      <span>{uiT.studioModal.previewError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewNonce((n) => n + 1)}
+                        className="px-3 py-1.5 rounded-lg bg-[#C6FF00] text-[#07090E] font-bold cursor-pointer"
+                      >
+                        {uiT.studioModal.retry}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
 
           {/* RIGHT COLUMN: Editable Caption + 15s TikTok Voiceover Script + Actions */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-7 space-y-5 min-w-0">
             {/* Editable Instagram Caption */}
             <div className="space-y-2">
               <label
@@ -547,6 +402,14 @@ export function SocialStudioModal({
                 onChange={(e) => setIgCaption(e.target.value)}
                 className="w-full rounded-xl bg-[#07090E] border border-white/15 p-3.5 text-sm text-slate-100 leading-relaxed focus:border-[#C6FF00] focus:outline-none resize-y"
               />
+              <div
+                data-testid="ig-char-counter"
+                className={`text-right font-mono-num text-[11px] ${
+                  igCaption.length > 2200 ? 'text-[#FF3B30]' : 'text-slate-400'
+                }`}
+              >
+                {igCaption.length} / 2200 {uiT.studioModal.charCounter}
+              </div>
             </div>
 
             {/* Editable 15s TikTok Voiceover Script */}
@@ -611,7 +474,7 @@ export function SocialStudioModal({
             </div>
 
             {/* Action Buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
                 onClick={() =>
@@ -640,12 +503,63 @@ export function SocialStudioModal({
               <button
                 type="button"
                 onClick={handleDownloadPng}
+                disabled={busy !== null}
                 className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#C6FF00] hover:bg-[#d6ff3d] text-xs font-extrabold text-[#07090E] transition-colors cursor-pointer whitespace-nowrap shadow-[0_0_24px_-8px_rgba(198,255,0,0.75)]"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
                 <span>{uiT.studioModal.downloadPngBtn}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadPack}
+                disabled={busy !== null}
+                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#00E5FF] hover:bg-[#4df0ff] disabled:opacity-60 text-xs font-extrabold text-[#07090E] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <PackageOpen className="w-4 h-4" aria-hidden="true" />
+                <span>{uiT.studioModal.downloadPackBtn}</span>
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleQueue}
+                  disabled={busy !== null || !igCaption.trim()}
+                  className="sm:col-span-2 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-60 border border-[#C6FF00]/50 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ListPlus className="w-4 h-4 text-[#C6FF00]" aria-hidden="true" />
+                  <span>{busy === 'queue' ? uiT.studioModal.queueingBtn : uiT.studioModal.queueBtn}</span>
+                </button>
+              )}
             </div>
+
+            <div className="flex items-center justify-end gap-3 text-[11px]">
+              {isAdmin && (
+                <span className="px-1.5 py-0.5 rounded bg-[#C6FF00] text-[#07090E] font-mono-num font-bold">
+                  {uiT.studioModal.adminBadge}
+                </span>
+              )}
+              {onOpenAdminPanel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAdminPanel();
+                  }}
+                  className="text-[#00E5FF] hover:underline cursor-pointer"
+                >
+                  /admin
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleAdminToggle}
+                className="text-slate-500 hover:text-slate-300 underline cursor-pointer"
+              >
+                {isAdmin ? uiT.studioModal.adminLogout : uiT.studioModal.adminLogin}
+              </button>
+            </div>
+          </div>
           </div>
         </div>
       </div>

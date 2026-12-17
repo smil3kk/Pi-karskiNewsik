@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -59,7 +60,7 @@ export function Navbar({
             </span>
           </button>
 
-          {/* Center: Desktop 4 Main Navigation Tabs */}
+          {/* Center: Desktop 4 Main Navigation Tabs with smooth animated indicator */}
           <nav
             aria-label="Main navigation"
             className="hidden md:flex items-center gap-1 lg:gap-2"
@@ -74,14 +75,24 @@ export function Navbar({
                   aria-current={isActive ? 'page' : undefined}
                   className={`relative px-3.5 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 rounded-lg cursor-pointer ${
                     isActive
-                      ? 'text-[#C6FF00] bg-white/[0.06]'
+                      ? 'text-[#C6FF00]'
                       : 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  {item.label}
                   {isActive && (
-                    <span
-                      className="absolute left-3.5 right-3.5 -bottom-[13px] h-[2px] bg-[#C6FF00]"
+                    <motion.span
+                      layoutId="desktop-nav-bg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-white/[0.07] -z-10"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{item.label}</span>
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-nav-underline"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute left-3.5 right-3.5 -bottom-[13px] h-[2px] bg-[#C6FF00] shadow-[0_0_10px_rgba(198,255,0,0.85)]"
                       aria-hidden="true"
                     />
                   )}
@@ -240,39 +251,49 @@ export function Navbar({
         )}
       </header>
 
-      {/* Native-Style Mobile Bottom Tab Bar */}
+      {/* Native-Style Mobile Bottom Tab Bar with iOS Safe-Area Support */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-15 bg-[#07090E]/95 backdrop-blur-xl border-t border-white/10 grid grid-cols-4 items-center px-1"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#07090E]/95 backdrop-blur-xl border-t border-white/10 pb-safe"
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              aria-current={isActive ? 'page' : undefined}
-              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer px-1 ${
-                isActive ? 'text-[#C6FF00]' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
-                {item.id === 'stats'
-                  ? lang === 'pl'
-                    ? 'Typy AI'
-                    : 'AI Picks'
-                  : item.id === 'clubs'
-                  ? lang === 'pl'
-                    ? 'Kluby'
-                    : 'Clubs'
-                  : item.label}
-              </span>
-            </button>
-          );
-        })}
+        <div className="h-[60px] grid grid-cols-4 items-center px-1.5">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors cursor-pointer px-1 ${
+                  isActive ? 'text-[#C6FF00]' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-indicator"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    className="absolute top-0 left-3 right-3 h-[2px] rounded-full bg-[#C6FF00] shadow-[0_0_8px_rgba(198,255,0,0.9)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
+                  {item.id === 'stats'
+                    ? lang === 'pl'
+                      ? 'Typy AI'
+                      : 'AI Picks'
+                    : item.id === 'clubs'
+                    ? lang === 'pl'
+                      ? 'Kluby'
+                      : 'Clubs'
+                    : item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
     </>
   );

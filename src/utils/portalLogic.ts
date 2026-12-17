@@ -1,3 +1,8 @@
+import {
+  formatClubLabel,
+  normalizeTextKey,
+  resolveClubId,
+} from '../../lib/club-matcher';
 import type {
   Club,
   Language,
@@ -8,6 +13,7 @@ import type {
   TransferFilter,
   TransferRumor,
 } from '../types/portal';
+import { parseTikTokScriptParts } from './transferMapper';
 
 export type ReliabilityTone = 'low' | 'medium' | 'high';
 
@@ -73,16 +79,58 @@ export function filterNewsArticles(
   });
 }
 
+export function transferMatchesFavoriteClubs(
+  item: TransferRumor,
+  followedClubIds: string[],
+  clubsById: Record<string, Club> = {}
+): boolean {
+  if (followedClubIds.length === 0) return false;
+  const followedSet = new Set(followedClubIds.map((id) => id.toLowerCase()));
+
+  const candidateIds = [
+    item.fromClubId,
+    item.toClubId,
+    resolveClubId(item.fromClub),
+    resolveClubId(item.toClub),
+  ].filter((id): id is string => Boolean(id));
+
+  if (candidateIds.some((id) => followedSet.has(id.toLowerCase()))) {
+    return true;
+  }
+
+  const followedNames = new Set(
+    followedClubIds
+      .map((id) => clubsById[id]?.name)
+      .filter((name): name is string => Boolean(name))
+      .map((name) => normalizeTextKey(name))
+  );
+
+  const candidateNames = [item.fromClub, item.toClub]
+    .filter((name): name is string => Boolean(name))
+    .map((name) => normalizeTextKey(name));
+
+  return candidateNames.some((name) => followedNames.has(name));
+}
+
 export function filterTransfers(
   transfers: TransferRumor[],
   statusFilter: TransferFilter,
-  onlyHighReliability: boolean
+  onlyHighReliability: boolean,
+  onlyFavoriteClubs = false,
+  followedClubIds: string[] = [],
+  clubsById: Record<string, Club> = {}
 ): TransferRumor[] {
   return transfers.filter((item) => {
     if (statusFilter !== 'all' && item.status !== statusFilter) {
       return false;
     }
     if (onlyHighReliability && item.reliability < 7) {
+      return false;
+    }
+    if (
+      onlyFavoriteClubs &&
+      !transferMatchesFavoriteClubs(item, followedClubIds, clubsById)
+    ) {
       return false;
     }
     return true;
@@ -149,11 +197,24 @@ export function buildPersonalizedFeed(
   }
 
   for (const tr of transfers) {
-    const matchedClubId = [tr.fromClubId, tr.toClubId].find((id) =>
+    const resolvedCandidates = [
+      tr.fromClubId,
+      tr.toClubId,
+      resolveClubId(tr.fromClub),
+      resolveClubId(tr.toClub),
+    ].filter((id): id is string => Boolean(id));
+    const matchedClubId = resolvedCandidates.find((id) =>
       followedClubIds.includes(id)
     );
     const matchedKw = trackedKeywords.find((kw) =>
-      [tr.playerName, tr.sourceNote.pl, tr.sourceNote.en, ...tr.keywords]
+      [
+        tr.playerName,
+        tr.fromClub ?? '',
+        tr.toClub ?? '',
+        tr.sourceNote.pl,
+        tr.sourceNote.en,
+        ...tr.keywords,
+      ]
         .join(' ')
         .toLowerCase()
         .includes(kw.toLowerCase())
@@ -203,54 +264,80 @@ export function buildStudioCopy(
 
   if (item.type === 'transfer') {
     const tr = item.data;
-    const fromName = clubsById[tr.fromClubId]?.name ?? tr.fromClubId;
-    const toName = clubsById[tr.toClubId]?.name ?? tr.toClubId;
+    const rawFromName = clubsById[tr.fromClubId]?.name ?? tr.fromClub ?? tr.fromClubId;
+    const rawToName = clubsById[tr.toClubId]?.name ?? tr.toClub ?? tr.toClubId;
+    const fromName = formatClubLabel(rawFromName, lang);
+    const toName = formatClubLabel(rawToName, lang);
     const statusLabelPl = tr.status === 'confirmed' ? 'HERE WE GO! OFICJALNIE' : 'GORĄCA PLOTKA TRANSFEROWA';
     const statusLabelEn = tr.status === 'confirmed' ? 'HERE WE GO! DEAL AGREED' : 'HOT TRANSFER RUMOR';
 
+    const customIgCaption = tr.socialCopy?.igCaption?.[lang]?.trim();
+    const customTikTokRaw = tr.socialCopy?.tiktokScript?.[lang]?.trim();
+
     if (lang === 'pl') {
+      const note = tr.aiJustification?.pl ?? tr.sourceNote.pl;
       return {
-        igCaption: `⚡ ${statusLabelPl}: ${tr.playerName}\n${fromName} ➡️ ${toName}\n\n💰 Kwota / Formuła: ${tr.fee.pl}\n📊 Wiarygodność PitchPulse: ${tr.reliability}/10\n📝 ${tr.sourceNote.pl}\n\n👇 Hit czy przepłacony ruch? Oceń ten transfer w skali 1–10!\n\n#PitchPulse #Transfery #OknoTransferowe #HereWeGo #PiłkaNożna`,
-        tiktokScript: {
-          hook: `${tr.status === 'confirmed' ? 'HERE WE GO!' : 'Szykuje się bomba transferowa!'} ${tr.playerName} na drodze z ${fromName} do ${toName}!`,
-          core: `Wartość transakcji to ${tr.fee.pl}, a nasz wskaźnik wiarygodności pokazuje mocne ${tr.reliability} na 10. ${tr.sourceNote.pl}`,
-          cta: `Pasuje do stylu ${toName}? Zostaw ocenę 1–10 w komentarzu i zapisz ten film!`,
-        },
+        igCaption:
+          customIgCaption ||
+          `⚡ ${statusLabelPl}: ${tr.playerName}\n${fromName} ➡️ ${toName}\n\n💰 Kwota / Formuła: ${tr.fee.pl}\n📊 Wiarygodność PitchPulse: ${tr.reliability}/10\n📝 ${note}\n\n👇 Hit czy kit? Oceń ten transfer w skali 1–10!\n\n#PitchPulse #Transfery #OknoTransferowe #HereWeGo #PiłkaNożna`,
+        tiktokScript: customTikTokRaw
+          ? parseTikTokScriptParts(customTikTokRaw)
+          : {
+              hook: `${tr.status === 'confirmed' ? 'HERE WE GO!' : 'Szykuje się bomba transferowa!'} ${tr.playerName} na drodze z ${fromName} do ${toName}!`,
+              core: `Wartość transakcji to ${tr.fee.pl}, a nasz wskaźnik wiarygodności pokazuje mocne ${tr.reliability} na 10. ${note}`,
+              cta: `Hit czy kit? Pasuje do stylu ${toName}? Zostaw ocenę 1–10 w komentarzu i zapisz ten film!`,
+            },
       };
     }
+
+    const note = tr.aiJustification?.en ?? tr.sourceNote.en;
     return {
-      igCaption: `⚡ ${statusLabelEn}: ${tr.playerName}\n${fromName} ➡️ ${toName}\n\n💰 Fee / Deal: ${tr.fee.en}\n📊 PitchPulse Reliability: ${tr.reliability}/10\n📝 ${tr.sourceNote.en}\n\n👇 Masterstroke or overpriced gamble? Rate this move from 1 to 10!\n\n#PitchPulse #Transfers #HereWeGo #TransferNews #Football`,
-      tiktokScript: {
-        hook: `${tr.status === 'confirmed' ? 'HERE WE GO!' : 'Massive transfer alert!'} ${tr.playerName} from ${fromName} to ${toName} is heating up!`,
-        core: `The deal stands at ${tr.fee.en} with a ${tr.reliability} out of 10 reliability rating. ${tr.sourceNote.en}`,
-        cta: `Smart signing for ${toName}? Drop your 1-to-10 rating below and follow for live transfer intel!`,
-      },
+      igCaption:
+        customIgCaption ||
+        `⚡ ${statusLabelEn}: ${tr.playerName}\n${fromName} ➡️ ${toName}\n\n💰 Fee / Deal: ${tr.fee.en}\n📊 PitchPulse Reliability: ${tr.reliability}/10\n📝 ${note}\n\n👇 Smart move or overpriced? Rate this move from 1 to 10!\n\n#PitchPulse #Transfers #HereWeGo #TransferNews #Football`,
+      tiktokScript: customTikTokRaw
+        ? parseTikTokScriptParts(customTikTokRaw)
+        : {
+            hook: `${tr.status === 'confirmed' ? 'HERE WE GO!' : 'Massive transfer alert!'} ${tr.playerName} from ${fromName} to ${toName} is heating up!`,
+            core: `The deal stands at ${tr.fee.en} with a ${tr.reliability} out of 10 reliability rating. ${note}`,
+            cta: `Smart move or overpriced for ${toName}? Drop your 1-to-10 rating below and follow for live transfer intel!`,
+          },
     };
   }
 
   // Match Pick
   const pick = item.data;
-  const home = clubsById[pick.homeClubId]?.name ?? pick.homeClubId;
-  const away = clubsById[pick.awayClubId]?.name ?? pick.awayClubId;
+  const home = clubsById[pick.homeClubId]?.name ?? pick.homeTeamName ?? pick.homeClubId;
+  const away = clubsById[pick.awayClubId]?.name ?? pick.awayTeamName ?? pick.awayClubId;
+  const customIgCaption = pick.socialCopy?.igCaption?.[lang]?.trim();
+  const customTikTokRaw = pick.socialCopy?.tiktokScript?.[lang]?.trim();
 
   if (lang === 'pl') {
     return {
-      igCaption: `📊 ANALIZA AI: ${home} vs ${away}\n⏰ ${pick.kickoff.pl}\n\n🎯 Rekomendowany Typ Statystyczny: ${pick.recommendedPick.pl}\n📈 Szanse modelu: ${pick.probabilities.home}% / ${pick.probabilities.draw}% / ${pick.probabilities.away}%\n⚡ Kluczowe dane: ${pick.keyStats.pl.join(' · ')}\n\n${pick.rationale.pl}\n\n👇 Jaki wynik typujecie w tym hicie?\n\n18+ | Charakter wyłącznie informacyjno-statystyczny.\n#PitchPulse #StatystykiPiłkarskie #AnalizaMeczowa #xG #PiłkaNożna`,
-      tiktokScript: {
-        hook: `Liczby nie kłamią przed hitem ${home} kontra ${away}! Sprawdź co wyliczył model AI!`,
-        core: `Prawdopodobieństwo wygranej gospodarzy to ${pick.probabilities.home}%, a kluczowy trend to ${pick.keyStats.pl[0]}. Statystyczny faworyt modelu: ${pick.recommendedPick.pl}. ${pick.rationale.pl}`,
-        cta: `Zgadzasz się z danymi czy czujesz niespodziankę? Wpisz dokładny wynik w komentarzu!`,
-      },
+      igCaption:
+        customIgCaption ||
+        `📊 ANALIZA STATYSTYCZNA: ${home} vs ${away}\n⏰ ${pick.kickoff.pl}\n\n🎯 Wskazanie statystyczne: ${pick.recommendedPick.pl}\n📈 Rozkład modelu: ${pick.probabilities.home}% / ${pick.probabilities.draw}% / ${pick.probabilities.away}%\n⚡ Kluczowe dane: ${pick.keyStats.pl.join(' · ')}\n\n${pick.rationale.pl}\n\n👇 Jaki wynik typujecie w tym meczu?\n\n18+ | Analiza ma charakter wyłącznie informacyjno-statystyczny i nie stanowi porady bukmacherskiej.\n#PitchPulse #StatystykiPiłkarskie #AnalizaMeczowa #xG #PiłkaNożna`,
+      tiktokScript: customTikTokRaw
+        ? parseTikTokScriptParts(customTikTokRaw)
+        : {
+            hook: `Liczby przed meczem ${home} kontra ${away} — sprawdź co wyliczył model statystyczny!`,
+            core: `Prawdopodobieństwo gospodarzy to ${pick.probabilities.home}%, a kluczowy wskaźnik to ${pick.keyStatBadge?.pl ?? pick.keyStats.pl[0]}. Wskazanie statystyczne: ${pick.recommendedPick.pl}. ${pick.rationale.pl}`,
+            cta: `Zgadzasz się z danymi czy czujesz niespodziankę? Wpisz wynik w komentarzu! (18+ | Charakter wyłącznie informacyjno-statystyczny)`,
+          },
     };
   }
 
   return {
-    igCaption: `📊 AI MATCH DATA: ${home} vs ${away}\n⏰ ${pick.kickoff.en}\n\n🎯 Recommended Statistical Pick: ${pick.recommendedPick.en}\n📈 Model Win Split: ${pick.probabilities.home}% / ${pick.probabilities.draw}% / ${pick.probabilities.away}%\n⚡ Key Metrics: ${pick.keyStats.en.join(' · ')}\n\n${pick.rationale.en}\n\n👇 What is your exact score prediction?\n\n18+ | For informational and statistical purposes only.\n#PitchPulse #FootballAnalytics #xG #MatchPreview #AIStats`,
-    tiktokScript: {
-      hook: `The numbers ahead of ${home} versus ${away} are wild — look what our AI model flagged!`,
-      core: `Home win probability sits at ${pick.probabilities.home}% backed by ${pick.keyStats.en[0]}. Top statistical angle: ${pick.recommendedPick.en}. ${pick.rationale.en}`,
-      cta: `Back the data or smell an upset? Drop your exact scoreline below!`,
-    },
+    igCaption:
+      customIgCaption ||
+      `📊 PRE-MATCH STATISTICAL ANALYSIS: ${home} vs ${away}\n⏰ ${pick.kickoff.en}\n\n🎯 Data-Backed Selection: ${pick.recommendedPick.en}\n📈 Model Probability Split: ${pick.probabilities.home}% / ${pick.probabilities.draw}% / ${pick.probabilities.away}%\n⚡ Key Metrics: ${pick.keyStats.en.join(' · ')}\n\n${pick.rationale.en}\n\n👇 What is your exact score prediction?\n\n18+ | Pre-match statistical analysis for informational purposes only — not betting advice.\n#PitchPulse #FootballAnalytics #xG #MatchPreview #AIStats`,
+    tiktokScript: customTikTokRaw
+      ? parseTikTokScriptParts(customTikTokRaw)
+      : {
+          hook: `The pre-match numbers ahead of ${home} versus ${away} stand out — here is what our model flagged!`,
+          core: `Home win probability sits at ${pick.probabilities.home}% backed by ${pick.keyStatBadge?.en ?? pick.keyStats.en[0]}. Top statistical angle: ${pick.recommendedPick.en}. ${pick.rationale.en}`,
+          cta: `Back the numbers or expect an upset? Drop your scoreline below! (18+ | Informational & statistical purposes only)`,
+        },
   };
 }
 

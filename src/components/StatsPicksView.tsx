@@ -2,11 +2,14 @@ import { Sparkles, Star, TrendingUp } from 'lucide-react';
 import type { FormResult, Language, MatchPick, StudioItem } from '../types/portal';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../data/mockData';
 import { TRANSLATIONS } from '../data/translations';
+import { resolveTransferClubDisplay } from '../utils/transferMapper';
 import { ClubCrest } from './ClubCrest';
+import { MatchPickSkeleton } from './ui/Skeletons';
 
 interface StatsPicksViewProps {
   lang: Language;
   picks: MatchPick[];
+  isLoading?: boolean;
   onOpenStudio: (item: StudioItem) => void;
 }
 
@@ -66,10 +69,39 @@ function ConfidenceStars({ rating }: { rating: number }) {
 export function StatsPicksView({
   lang,
   picks,
+  isLoading = false,
   onOpenStudio,
 }: StatsPicksViewProps) {
   const t = TRANSLATIONS[lang];
-  const topThree = picks.filter((p) => p.isTopPick).slice(0, 3);
+  const topMarked = picks.filter((p) => p.isTopPick);
+  const topThree = (topMarked.length > 0 ? topMarked : picks)
+    .slice()
+    .sort((a, b) => {
+      const valDiff = (b.valueScore ?? 0) - (a.valueScore ?? 0);
+      if (valDiff !== 0) return valDiff;
+      return b.confidence - a.confidence;
+    })
+    .slice(0, 3);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-8">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 text-xs font-display font-extrabold uppercase tracking-wider text-[#C6FF00]">
+            <TrendingUp className="w-4 h-4" aria-hidden="true" />
+            <span>AI DATA ENGINE</span>
+          </div>
+          <h1 className="font-display font-extrabold uppercase text-3xl sm:text-4xl tracking-tight text-white">
+            {t.stats.spotlightTitle}
+          </h1>
+          <p className="text-sm sm:text-base text-slate-400 max-w-2xl">
+            {t.stats.spotlightSubtitle}
+          </p>
+        </div>
+        <MatchPickSkeleton count={3} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-12">
@@ -90,14 +122,25 @@ export function StatsPicksView({
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {topThree.map((pick, idx) => {
-            const home = CLUBS_BY_ID[pick.homeClubId];
-            const away = CLUBS_BY_ID[pick.awayClubId];
+            const home = resolveTransferClubDisplay(
+              pick.homeClubId,
+              pick.homeTeamName,
+              CLUBS_BY_ID,
+              lang
+            );
+            const away = resolveTransferClubDisplay(
+              pick.awayClubId,
+              pick.awayTeamName,
+              CLUBS_BY_ID,
+              lang
+            );
             const league = LEAGUES_BY_ID[pick.leagueId];
+            const statBadge = pick.keyStatBadge?.[lang] || pick.keyStats[lang][0];
 
             return (
               <article
                 key={pick.id}
-                className="relative rounded-2xl bg-[#111520] border border-[#C6FF00]/35 hover:border-[#C6FF00]/65 p-5 flex flex-col justify-between gap-4 overflow-hidden transition-all duration-200 hover:-translate-y-1 shadow-[0_0_32px_-16px_rgba(198,255,0,0.4)]"
+                className="relative rounded-2xl bg-[#111520] border border-[#C6FF00]/35 p-5 flex flex-col justify-between gap-4 overflow-hidden shadow-[0_0_32px_-16px_rgba(198,255,0,0.4)] card-featured-glow"
               >
                 <div
                   className="pointer-events-none absolute -top-16 -right-16 w-44 h-44 rounded-full opacity-20"
@@ -112,17 +155,24 @@ export function StatsPicksView({
                     <span className="font-mono-num font-bold text-[#C6FF00]">
                       #0{idx + 1} · {league?.name[lang]}
                     </span>
-                    <span className="font-mono-num text-slate-400">
-                      {pick.kickoff[lang]}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {typeof pick.valueScore === 'number' && (
+                        <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#00E5FF]/15 text-[#00E5FF]">
+                          VAL {pick.valueScore}
+                        </span>
+                      )}
+                      <span className="font-mono-num text-slate-400">
+                        {pick.kickoff[lang]}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Teams */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      {home && <ClubCrest club={home} size="sm" />}
+                      <ClubCrest club={home} size="sm" />
                       <span className="font-display font-extrabold uppercase text-lg text-white truncate">
-                        {home?.name}
+                        {home.name}
                       </span>
                     </div>
                     <span className="font-mono-num text-xs text-slate-500 font-bold shrink-0">
@@ -130,9 +180,9 @@ export function StatsPicksView({
                     </span>
                     <div className="flex items-center justify-end gap-2 min-w-0">
                       <span className="font-display font-extrabold uppercase text-lg text-white truncate">
-                        {away?.name}
+                        {away.name}
                       </span>
-                      {away && <ClubCrest club={away} size="sm" />}
+                      <ClubCrest club={away} size="sm" />
                     </div>
                   </div>
 
@@ -155,13 +205,13 @@ export function StatsPicksView({
                 </div>
 
                 <div className="relative flex items-center justify-between gap-2 pt-3 border-t border-white/[0.08]">
-                  <span className="font-mono-num text-xs text-[#00E5FF]">
-                    {pick.keyStats[lang][0]}
+                  <span className="font-mono-num text-xs text-[#00E5FF] truncate">
+                    {statBadge}
                   </span>
                   <button
                     type="button"
                     onClick={() => onOpenStudio({ type: 'pick', data: pick })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] text-[#07090E] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] text-[#07090E] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t.home.studioBtn}</span>
@@ -184,8 +234,18 @@ export function StatsPicksView({
 
         <div data-testid="match-analytics-list" className="space-y-5">
           {picks.map((pick) => {
-            const home = CLUBS_BY_ID[pick.homeClubId];
-            const away = CLUBS_BY_ID[pick.awayClubId];
+            const home = resolveTransferClubDisplay(
+              pick.homeClubId,
+              pick.homeTeamName,
+              CLUBS_BY_ID,
+              lang
+            );
+            const away = resolveTransferClubDisplay(
+              pick.awayClubId,
+              pick.awayTeamName,
+              CLUBS_BY_ID,
+              lang
+            );
             const league = LEAGUES_BY_ID[pick.leagueId];
 
             return (

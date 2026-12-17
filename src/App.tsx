@@ -2,11 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import type {
   Language,
   LeagueId,
+  MatchPick,
   NewsArticle,
   StudioItem,
   TabId,
   ToastMessage,
+  TransferRumor,
 } from './types/portal';
+import type { MatchAnalysisRecord } from '../lib/match-store';
+import type { TransferRumorRecord } from '../lib/transfer-store';
 import {
   CLUBS,
   DEFAULT_FOLLOWED_CLUBS,
@@ -17,6 +21,8 @@ import {
 } from './data/mockData';
 import { TRANSLATIONS } from './data/translations';
 import { addUniqueKeyword } from './utils/portalLogic';
+import { mapApiMatchToPortal } from './utils/matchMapper';
+import { mapApiTransferToPortal } from './utils/transferMapper';
 import { BreakingTicker } from './components/BreakingTicker';
 import { Navbar } from './components/Navbar';
 import { HomeView } from './components/HomeView';
@@ -25,6 +31,7 @@ import { LeaguesClubsView } from './components/LeaguesClubsView';
 import { StatsPicksView } from './components/StatsPicksView';
 import { ArticleModal } from './components/ArticleModal';
 import { SocialStudioModal } from './components/SocialStudioModal';
+import { AdminPanel } from './components/AdminPanel';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
 
@@ -48,6 +55,9 @@ function readStoredArray(key: string, fallback: string[]): string[] {
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) on initial load
   const [lang, setLang] = useState<Language>('pl');
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [selectedLeague, setSelectedLeague] = useState<LeagueId>('all');
   const [myClubsOnly, setMyClubsOnly] = useState(false);
@@ -59,15 +69,90 @@ export default function App() {
     readStoredArray(STORAGE_KEYWORDS_KEY, DEFAULT_TRACKED_KEYWORDS)
   );
 
+  const [transfers, setTransfers] = useState<TransferRumor[]>(TRANSFER_RUMORS);
+  const [matchPicks, setMatchPicks] = useState<MatchPick[]>(MATCH_PICKS);
+  const [isLoadingTransfers, setIsLoadingTransfers] = useState(true);
+  const [isLoadingMatches, setIsLoadingMatches] = useState(true);
   const [activeArticle, setActiveArticle] = useState<NewsArticle | null>(null);
   const [studioItem, setStudioItem] = useState<StudioItem | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const t = TRANSLATIONS[lang];
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+
+  const navigateTo = useCallback((nextPath: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  const refreshPortalData = useCallback(() => {
+    let cancelled = false;
+    setIsLoadingTransfers(true);
+    setIsLoadingMatches(true);
+
+    fetch('/api/transfers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { transfers?: TransferRumorRecord[] } | null) => {
+        if (
+          cancelled ||
+          !payload ||
+          !Array.isArray(payload.transfers) ||
+          payload.transfers.length === 0
+        ) {
+          return;
+        }
+        setTransfers(payload.transfers.map((rec) => mapApiTransferToPortal(rec)));
+      })
+      .catch(() => {
+        // Backend API not running in standalone frontend mode — keep seeded TRANSFER_RUMORS
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingTransfers(false);
+      });
+
+    fetch('/api/matches?upcomingOnly=true')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { matches?: MatchAnalysisRecord[] } | null) => {
+        if (
+          cancelled ||
+          !payload ||
+          !Array.isArray(payload.matches) ||
+          payload.matches.length === 0
+        ) {
+          return;
+        }
+        setMatchPicks(payload.matches.map((rec) => mapApiMatchToPortal(rec)));
+      })
+      .catch(() => {
+        // Backend API not running or no ingested matches yet — keep seeded MATCH_PICKS
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingMatches(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return refreshPortalData();
+  }, [refreshPortalData]);
 
   useEffect(() => {
     try {
@@ -91,35 +176,69 @@ export default function App() {
     }
   }, [trackedKeywords]);
 
-  const showToast = useCallback((text: string, tone: 'lime' | 'cyan' = 'lime') => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev, { id, text, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3200);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const handleToggleFollowClub = useCallback((clubId: string) => {
-    setFollowedClubIds((prev) =>
-      prev.includes(clubId)
-        ? prev.filter((id) => id !== clubId)
-        : [...prev, clubId]
-    );
+  const showToast = useCallback((text: string, tone: 'lime' | 'cyan' = 'lime') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3400);
   }, []);
+
+  const handleToggleFollowClub = useCallback(
+    (clubId: string) => {
+      const clubName = CLUBS.find((c) => c.id === clubId)?.name ?? clubId;
+      setFollowedClubIds((prev) => {
+        const removing = prev.includes(clubId);
+        showToast(
+          removing
+            ? lang === 'pl'
+              ? `Usunięto ${clubName} z Moich Klubów`
+              : `Removed ${clubName} from My Clubs`
+            : lang === 'pl'
+              ? `Zapisano ${clubName} w Moich Klubach!`
+              : `Saved ${clubName} to My Clubs!`,
+          removing ? 'cyan' : 'lime'
+        );
+        return removing
+          ? prev.filter((id) => id !== clubId)
+          : [...prev, clubId];
+      });
+    },
+    [lang, showToast]
+  );
 
   const handleAddKeyword = useCallback(
     (raw: string): boolean => {
       const next = addUniqueKeyword(trackedKeywords, raw);
       if (next.length === trackedKeywords.length) return false;
       setTrackedKeywords(next);
+      showToast(
+        lang === 'pl'
+          ? `Zapisano słowo kluczowe: "${raw.trim()}"`
+          : `Saved tracked keyword: "${raw.trim()}"`,
+        'lime'
+      );
       return true;
     },
-    [trackedKeywords]
+    [trackedKeywords, lang, showToast]
   );
 
-  const handleRemoveKeyword = useCallback((kw: string) => {
-    setTrackedKeywords((prev) => prev.filter((item) => item !== kw));
-  }, []);
+  const handleRemoveKeyword = useCallback(
+    (kw: string) => {
+      setTrackedKeywords((prev) => prev.filter((item) => item !== kw));
+      showToast(
+        lang === 'pl'
+          ? `Usunięto słowo kluczowe: "${kw}"`
+          : `Removed keyword: "${kw}"`,
+        'cyan'
+      );
+    },
+    [lang, showToast]
+  );
 
   const handleSelectTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -129,9 +248,24 @@ export default function App() {
   const breakingArticles = NEWS_ARTICLES.filter((a) => a.isBreaking);
   const heroStory = NEWS_ARTICLES.find((a) => a.isHero) ?? NEWS_ARTICLES[0];
   const spotlightTransfer =
-    TRANSFER_RUMORS.find((tr) => tr.isSpotlight) ?? TRANSFER_RUMORS[0];
+    transfers.find((tr) => tr.isSpotlight) ?? transfers[0] ?? TRANSFER_RUMORS[0];
   const pickOfDay =
-    MATCH_PICKS.find((p) => p.isPickOfDay) ?? MATCH_PICKS[0];
+    matchPicks.find((p) => p.isPickOfDay) ?? matchPicks[0] ?? MATCH_PICKS[0];
+
+  if (isAdminRoute) {
+    return (
+      <>
+        <AdminPanel
+          lang={lang}
+          onChangeLang={setLang}
+          onBackToPortal={() => navigateTo('/')}
+          onNotify={showToast}
+          onDataRefreshed={refreshPortalData}
+        />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#07090E] text-slate-100 flex flex-col">
@@ -153,7 +287,7 @@ export default function App() {
       />
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-24 md:pb-14">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-mobile-nav-safe md:pb-14">
         {activeTab === 'home' && (
           <HomeView
             lang={lang}
@@ -175,8 +309,11 @@ export default function App() {
         {activeTab === 'transfers' && (
           <TransfersView
             lang={lang}
-            transfers={TRANSFER_RUMORS}
+            transfers={transfers}
+            isLoading={isLoadingTransfers}
+            followedClubIds={followedClubIds}
             onOpenStudio={setStudioItem}
+            onManageClubs={() => handleSelectTab('clubs')}
           />
         )}
 
@@ -185,7 +322,7 @@ export default function App() {
             lang={lang}
             clubs={CLUBS}
             articles={NEWS_ARTICLES}
-            transfers={TRANSFER_RUMORS}
+            transfers={transfers}
             followedClubIds={followedClubIds}
             onToggleFollowClub={handleToggleFollowClub}
             trackedKeywords={trackedKeywords}
@@ -199,20 +336,33 @@ export default function App() {
         {activeTab === 'stats' && (
           <StatsPicksView
             lang={lang}
-            picks={MATCH_PICKS}
+            picks={matchPicks}
+            isLoading={isLoadingMatches}
             onOpenStudio={setStudioItem}
           />
         )}
       </main>
 
       {/* Clean Minimal Footer */}
-      <footer className="border-t border-white/10 bg-[#0A0D14] pb-20 md:pb-0">
+      <footer className="border-t border-white/10 bg-[#0A0D14] pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <BrandLogo compact />
             <p className="text-xs text-slate-400">{t.footer.tagline}</p>
           </div>
-          <p className="text-xs text-slate-500">{t.footer.copyright}</p>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+            <span>{t.footer.copyright}</span>
+            <a
+              href="/admin"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/admin');
+              }}
+              className="text-slate-400 hover:text-[#C6FF00] transition-colors font-mono-num"
+            >
+              {t.footer.adminPanel} (/admin)
+            </a>
+          </div>
         </div>
       </footer>
 
@@ -229,9 +379,10 @@ export default function App() {
         appLang={lang}
         onClose={() => setStudioItem(null)}
         onNotify={showToast}
+        onOpenAdminPanel={() => navigateTo('/admin')}
       />
 
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

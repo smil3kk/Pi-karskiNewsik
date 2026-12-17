@@ -16,14 +16,17 @@ import type {
 import { CLUBS_BY_ID, LEAGUES, LEAGUES_BY_ID } from '../data/mockData';
 import { TRANSLATIONS } from '../data/translations';
 import { filterNewsArticles, getReliabilityTone } from '../utils/portalLogic';
+import { resolveTransferClubDisplay } from '../utils/transferMapper';
 import { ClubCrest } from './ClubCrest';
 import { MediaFrame } from './MediaFrame';
+import { HeroBentoSkeleton, NewsGridSkeleton } from './ui/Skeletons';
 
 interface HomeViewProps {
   lang: Language;
   articles: NewsArticle[];
   spotlightTransfer: TransferRumor;
   pickOfDay: MatchPick;
+  isLoading?: boolean;
   selectedLeague: LeagueId;
   onSelectLeague: (league: LeagueId) => void;
   myClubsOnly: boolean;
@@ -56,6 +59,7 @@ export function HomeView({
   articles,
   spotlightTransfer,
   pickOfDay,
+  isLoading = false,
   selectedLeague,
   onSelectLeague,
   myClubsOnly,
@@ -67,6 +71,15 @@ export function HomeView({
   onNavigateTab,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
+
+  if (isLoading) {
+    return (
+      <div className="space-y-10">
+        <HeroBentoSkeleton />
+        <NewsGridSkeleton count={6} />
+      </div>
+    );
+  }
 
   const heroStory = articles.find((a) => a.isHero) ?? articles[0];
   const gridCandidates = articles.filter((a) => a.id !== heroStory.id);
@@ -81,12 +94,32 @@ export function HomeView({
   const heroLeague = LEAGUES_BY_ID[heroStory.leagueId];
   const heroPrimaryClub = CLUBS_BY_ID[heroStory.clubIds[0]];
 
-  const trFrom = CLUBS_BY_ID[spotlightTransfer.fromClubId];
-  const trTo = CLUBS_BY_ID[spotlightTransfer.toClubId];
+  const trFrom = resolveTransferClubDisplay(
+    spotlightTransfer.fromClubId,
+    spotlightTransfer.fromClub,
+    CLUBS_BY_ID,
+    lang
+  );
+  const trTo = resolveTransferClubDisplay(
+    spotlightTransfer.toClubId,
+    spotlightTransfer.toClub,
+    CLUBS_BY_ID,
+    lang
+  );
   const trTone = getReliabilityTone(spotlightTransfer.reliability);
 
-  const pickHome = CLUBS_BY_ID[pickOfDay.homeClubId];
-  const pickAway = CLUBS_BY_ID[pickOfDay.awayClubId];
+  const pickHome = resolveTransferClubDisplay(
+    pickOfDay.homeClubId,
+    pickOfDay.homeTeamName,
+    CLUBS_BY_ID,
+    lang
+  );
+  const pickAway = resolveTransferClubDisplay(
+    pickOfDay.awayClubId,
+    pickOfDay.awayTeamName,
+    CLUBS_BY_ID,
+    lang
+  );
 
   const leagueFilters: { id: LeagueId; label: string }[] = [
     { id: 'all', label: t.home.allLeagues },
@@ -98,10 +131,13 @@ export function HomeView({
       {/* HERO BENTO GRID (3-card asymmetric layout) */}
       <section aria-label={t.home.storyOfDay} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left 2/3: Main Story of the Day */}
-        <article className="lg:col-span-8 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111520] min-h-[430px] sm:min-h-[490px] lg:min-h-[520px] flex flex-col justify-end group">
+        <article className="lg:col-span-8 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111520] min-h-[430px] sm:min-h-[490px] lg:min-h-[520px] flex flex-col justify-end group card-featured-glow">
           <MediaFrame
             src={heroStory.imageUrl}
             alt={heroStory.imageAlt[lang]}
+            leagueLabel={heroLeague?.name[lang]}
+            club={heroPrimaryClub}
+            priority
             fill
             imgClassName="transition-transform duration-500 ease-out group-hover:scale-[1.03]"
           />
@@ -141,7 +177,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onOpenArticle(heroStory)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] text-[#07090E] text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] active:scale-[0.98] text-[#07090E] text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shadow-[0_0_24px_-8px_rgba(198,255,0,0.75)]"
               >
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
                 <span>{t.home.readBtn}</span>
@@ -149,7 +185,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onOpenStudio({ type: 'news', data: heroStory })}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 active:scale-[0.98] backdrop-blur-md border border-white/15 hover:border-[#C6FF00]/50 text-white text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
               >
                 <Sparkles className="w-4 h-4 text-[#C6FF00]" aria-hidden="true" />
                 <span>{t.home.studioBtn}</span>
@@ -161,7 +197,7 @@ export function HomeView({
         {/* Right 1/3 Column: Hottest Transfer + Featured AI Pick */}
         <div className="lg:col-span-4 flex flex-col gap-5">
           {/* Right Top: Hottest Transfer Card */}
-          <article className="flex-1 rounded-2xl bg-[#111520] border border-white/10 hover:border-white/20 p-5 flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5">
+          <article className="flex-1 rounded-2xl bg-[#111520] border border-white/10 p-5 flex flex-col justify-between gap-4 card-interactive">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-bold uppercase tracking-wider text-xs text-[#FF3B30]">
@@ -180,8 +216,11 @@ export function HomeView({
                     {spotlightTransfer.playerName}
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    {spotlightTransfer.position} · {spotlightTransfer.age}{' '}
-                    {t.transfers.ageYears} · {spotlightTransfer.sourceName}
+                    {spotlightTransfer.position}
+                    {typeof spotlightTransfer.age === 'number'
+                      ? ` · ${spotlightTransfer.age} ${t.transfers.ageYears}`
+                      : ''}{' '}
+                    · {spotlightTransfer.sourceName}
                   </p>
                 </div>
                 <span className="font-mono-num text-sm font-bold text-[#C6FF00] shrink-0">
@@ -258,7 +297,7 @@ export function HomeView({
           </article>
 
           {/* Right Bottom: Featured AI Pick of the Day */}
-          <article className="flex-1 rounded-2xl bg-[#111520] border border-[#C6FF00]/40 shadow-[0_0_32px_-14px_rgba(198,255,0,0.45)] p-5 flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 relative overflow-hidden">
+          <article className="flex-1 rounded-2xl bg-[#111520] border border-[#C6FF00]/40 shadow-[0_0_32px_-14px_rgba(198,255,0,0.45)] p-5 flex flex-col justify-between gap-4 card-featured-glow relative overflow-hidden">
             <div
               className="pointer-events-none absolute -top-16 -right-16 w-40 h-40 rounded-full opacity-20"
               style={{
@@ -295,17 +334,26 @@ export function HomeView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-[#00E5FF] font-mono-num">
-                <span>{pickOfDay.keyStats[lang][0]}</span>
-                <span>
+              <div className="flex items-center justify-between gap-2 text-xs text-[#00E5FF] font-mono-num">
+                <span className="truncate">
+                  {pickOfDay.keyStatBadge?.[lang] ?? pickOfDay.keyStats[lang][0]}
+                </span>
+                <span className="shrink-0">
                   {pickOfDay.probabilities.home}% / {pickOfDay.probabilities.draw}% /{' '}
                   {pickOfDay.probabilities.away}%
                 </span>
               </div>
 
               <div className="px-3.5 py-2.5 rounded-xl bg-[#C6FF00]/[0.08] border border-[#C6FF00]/30">
-                <div className="text-[11px] text-slate-400 mb-0.5">
-                  {t.home.recommendedPickShort}
+                <div className="flex items-center justify-between gap-2 mb-0.5">
+                  <span className="text-[11px] text-slate-400">
+                    {t.home.recommendedPickShort}
+                  </span>
+                  {typeof pickOfDay.valueScore === 'number' && (
+                    <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#00E5FF]/15 text-[#00E5FF]">
+                      VAL {pickOfDay.valueScore}/100
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm font-bold text-[#C6FF00]">
                   {pickOfDay.recommendedPick[lang]}
@@ -325,7 +373,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onOpenStudio({ type: 'pick', data: pickOfDay })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] text-xs font-bold text-[#07090E] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C6FF00] hover:bg-[#d6ff3d] active:scale-[0.97] text-xs font-bold text-[#07090E] transition-all cursor-pointer whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{t.home.studioBtn}</span>
@@ -347,7 +395,7 @@ export function HomeView({
             </p>
           </div>
 
-          <label className="inline-flex items-center gap-3 self-start md:self-auto cursor-pointer select-none px-3.5 py-2 rounded-xl bg-[#111520] border border-white/10">
+          <label className="inline-flex items-center gap-3 self-start md:self-auto cursor-pointer select-none px-3.5 py-2 rounded-xl bg-[#111520] border border-white/10 hover:border-white/20 transition-colors">
             <span className="text-xs font-semibold text-slate-200 whitespace-nowrap">
               {t.home.myClubsOnly}
             </span>
@@ -371,30 +419,36 @@ export function HomeView({
           </label>
         </div>
 
-        {/* Scrollable filter row */}
-        <div
-          role="group"
-          aria-label="Competitions"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
-        >
-          {leagueFilters.map((lf) => {
-            const active = selectedLeague === lf.id;
-            return (
-              <button
-                key={lf.id}
-                type="button"
-                onClick={() => onSelectLeague(lf.id)}
-                aria-pressed={active}
-                className={`px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer border ${
-                  active
-                    ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00]'
-                    : 'bg-[#111520] text-slate-300 border-white/10 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                {lf.label}
-              </button>
-            );
-          })}
+        {/* Smooth horizontal filter strip with hidden scrollbar and subtle edge fade masks */}
+        <div className="relative -mx-4 px-4 sm:mx-0 sm:px-0">
+          <div
+            role="group"
+            aria-label="Competitions"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth scroll-fade-x py-1 pr-6"
+          >
+            {leagueFilters.map((lf) => {
+              const active = selectedLeague === lf.id;
+              return (
+                <button
+                  key={lf.id}
+                  type="button"
+                  onClick={() => onSelectLeague(lf.id)}
+                  aria-pressed={active}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border ${
+                    active
+                      ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00] shadow-[0_0_18px_-6px_rgba(198,255,0,0.85)]'
+                      : 'bg-[#111520] text-slate-300 border-white/10 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {lf.label}
+                </button>
+              );
+            })}
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#07090E] to-transparent sm:w-8"
+          />
         </div>
 
         {/* 3-COLUMN NEWS CARD GRID */}
@@ -429,7 +483,7 @@ export function HomeView({
               return (
                 <article
                   key={article.id}
-                  className="rounded-2xl bg-[#111520] border border-white/10 hover:border-white/25 overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 group"
+                  className="rounded-2xl bg-[#111520] border border-white/10 overflow-hidden flex flex-col justify-between group card-interactive"
                 >
                   <div>
                     <div className="aspect-video w-full overflow-hidden border-b border-white/[0.06]">
@@ -437,6 +491,8 @@ export function HomeView({
                         src={article.imageUrl}
                         alt={article.imageAlt[lang]}
                         useTacticalVisual={article.useTacticalVisual}
+                        leagueLabel={league?.name[lang]}
+                        club={primaryClub}
                         tacticalLabel="PSG · xG & PRESSING MAP"
                         tacticalMetric="2.71 xG"
                         className="w-full h-full"

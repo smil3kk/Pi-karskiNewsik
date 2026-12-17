@@ -140,12 +140,41 @@ test('filterNewsArticles filters by league, followed clubs, and tracked keywords
   assert.equal(byKeyword[0].id, 'a2');
 });
 
-test('filterTransfers filters by status and reliability >= 7', () => {
+test('filterTransfers filters by status, reliability >= 7, and Favorite Clubs (IDs and canonical names)', () => {
   assert.equal(filterTransfers(sampleTransfers, 'all', false).length, 2);
   assert.equal(filterTransfers(sampleTransfers, 'confirmed', false).length, 1);
   assert.equal(filterTransfers(sampleTransfers, 'rumor', false).length, 1);
   assert.equal(filterTransfers(sampleTransfers, 'all', true).length, 1);
   assert.equal(filterTransfers(sampleTransfers, 'rumor', true).length, 0);
+
+  // Favorite Clubs filter
+  const extraExternalTransfer: TransferRumor = {
+    id: 't3',
+    playerName: 'Jonathan Tah',
+    position: 'CB',
+    status: 'confirmed',
+    fromClubId: 'Wolny zawodnik / Free Agent',
+    toClubId: 'barcelona',
+    fromClub: 'Wolny zawodnik / Free Agent',
+    toClub: 'FC Barcelona',
+    fee: { pl: 'Wolny transfer', en: 'Free transfer' },
+    reliability: 9,
+    sourceNote: { pl: 'Potwierdzone.', en: 'Confirmed.' },
+    sourceName: 'Fabrizio Romano',
+    updatedAgo: { pl: '5 min temu', en: '5m ago' },
+    keywords: ['Tah'],
+  };
+  const allThree = [...sampleTransfers, extraExternalTransfer];
+  const barcaFav = filterTransfers(allThree, 'all', false, true, ['barca'], clubsById);
+  // Matches t1 (toClubId=barca), t2 (fromClubId=barca), and t3 (toClub="FC Barcelona" matches clubsById.barca.name)
+  assert.equal(barcaFav.length, 3);
+
+  const arsenalConfirmed7Plus = filterTransfers(allThree, 'confirmed', true, true, ['arsenal'], clubsById);
+  assert.equal(arsenalConfirmed7Plus.length, 1);
+  assert.equal(arsenalConfirmed7Plus[0].id, 't1');
+
+  const noFavorites = filterTransfers(allThree, 'all', false, true, [], clubsById);
+  assert.equal(noFavorites.length, 0);
 });
 
 test('filterClubs matches by name, shortName, stadium, and league', () => {
@@ -161,7 +190,7 @@ test('buildPersonalizedFeed merges news and transfer matches cleanly', () => {
   assert.equal(feed.some((item) => item.kind === 'transfer' && item.transfer?.id === 't1'), true);
 });
 
-test('buildStudioCopy produces localized PL and EN social studio copy', () => {
+test('buildStudioCopy produces localized PL and EN social studio copy and uses AI transfer copy when present', () => {
   const plCopy = buildStudioCopy({ type: 'transfer', data: sampleTransfers[0] }, 'pl', clubsById);
   assert.match(plCopy.igCaption, /HERE WE GO! OFICJALNIE/);
   assert.match(plCopy.igCaption, /85 mln €/);
@@ -169,6 +198,29 @@ test('buildStudioCopy produces localized PL and EN social studio copy', () => {
   const enCopy = buildStudioCopy({ type: 'transfer', data: sampleTransfers[0] }, 'en', clubsById);
   assert.match(enCopy.igCaption, /HERE WE GO! DEAL AGREED/);
   assert.match(enCopy.igCaption, /€85M/);
+
+  const aiTransfer: TransferRumor = {
+    ...sampleTransfers[0],
+    socialCopy: {
+      igCaption: {
+        pl: 'AI IG PL: Hit czy kit?',
+        en: 'AI IG EN: Smart move or overpriced?',
+      },
+      tiktokScript: {
+        pl: '[HOOK 0–3s]\nHook PL\n\n[CORE STORY 3–12s]\nCore PL\n\n[ENGAGEMENT CTA 12–15s]\nHit czy kit?',
+        en: '[HOOK 0–3s]\nHook EN\n\n[CORE STORY 3–12s]\nCore EN\n\n[ENGAGEMENT CTA 12–15s]\nSmart move or overpriced?',
+      },
+    },
+  };
+
+  const aiPlCopy = buildStudioCopy({ type: 'transfer', data: aiTransfer }, 'pl', clubsById);
+  assert.equal(aiPlCopy.igCaption, 'AI IG PL: Hit czy kit?');
+  assert.equal(aiPlCopy.tiktokScript.hook, 'Hook PL');
+  assert.equal(aiPlCopy.tiktokScript.cta, 'Hit czy kit?');
+
+  const aiEnCopy = buildStudioCopy({ type: 'transfer', data: aiTransfer }, 'en', clubsById);
+  assert.equal(aiEnCopy.igCaption, 'AI IG EN: Smart move or overpriced?');
+  assert.equal(aiEnCopy.tiktokScript.core, 'Core EN');
 
   const formatted = formatTikTokScriptForCopy(enCopy.tiktokScript);
   assert.match(formatted, /\[HOOK 0–3s\]/);

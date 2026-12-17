@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+data/transfer-rumors.json
+data/match-analyses.json
+data/system-logs.json
+data/social-post-queue.json
+data/app-settings.json
+data/articles.json

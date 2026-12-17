@@ -1,5 +1,6 @@
 import type { Club, Language, StudioFormat, StudioItem } from '../types/portal';
 import { TRANSLATIONS } from '../data/translations';
+import { resolveTransferClubDisplay } from './transferMapper';
 
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
@@ -27,12 +28,97 @@ function wrapCanvasText(
   return lines;
 }
 
+export function buildOgPosterUrl(
+  item: StudioItem,
+  format: StudioFormat,
+  lang: Language
+): string {
+  const ogFormat = format === '9:16' ? 'tiktok' : 'ig';
+  const slug = encodeURIComponent(item.data.id);
+  return `/api/og/${item.type}/${slug}?format=${ogFormat}&lang=${lang}`;
+}
+
+export function slugifyForFilename(value: string, maxLength = 48): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/gi, 'l')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLength)
+    .replace(/-+$/g, '');
+}
+
+/** SEO-friendly filename, e.g. `bayern-transfer-tiktok-pl.png`, `real-barcelona-pick-ig-pl.png`. */
+export function buildStudioFilename(
+  item: StudioItem,
+  format: StudioFormat,
+  lang: Language,
+  clubsById: Record<string, Club>
+): string {
+  let subject = '';
+  if (item.type === 'transfer') {
+    const to = resolveTransferClubDisplay(item.data.toClubId, item.data.toClub, clubsById, lang).name;
+    subject = `${item.data.playerName} ${to}`;
+  } else if (item.type === 'pick') {
+    const home = resolveTransferClubDisplay(item.data.homeClubId, item.data.homeTeamName, clubsById, lang).name;
+    const away = resolveTransferClubDisplay(item.data.awayClubId, item.data.awayTeamName, clubsById, lang).name;
+    subject = `${home} ${away}`;
+  } else {
+    subject = item.data.title[lang];
+  }
+  const slug = slugifyForFilename(subject) || slugifyForFilename(item.data.id) || 'pitchpulse';
+  return `${slug}-${item.type}-${format === '9:16' ? 'tiktok' : 'ig'}-${lang}.png`;
+}
+
+/** Fetches the live OG PNG and saves it locally. Throws when the endpoint is unavailable. */
+export async function downloadOgPoster(
+  item: StudioItem,
+  format: StudioFormat,
+  lang: Language,
+  clubsById: Record<string, Club>
+): Promise<void> {
+  const res = await fetch(buildOgPosterUrl(item, format, lang));
+  if (!res.ok || !(res.headers.get('content-type') || '').includes('image/png')) {
+    throw new Error(`OG endpoint responded with ${res.status}`);
+  }
+  const objectUrl = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.download = buildStudioFilename(item, format, lang, clubsById);
+  link.href = objectUrl;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 export async function exportStudioPosterPng(
   item: StudioItem,
   format: StudioFormat,
   lang: Language,
   clubsById: Record<string, Club>
 ): Promise<boolean> {
+  // Prefer high-resolution @vercel/og (Satori) PNG from backend API when available
+  try {
+    const ogUrl = buildOgPosterUrl(item, format, lang);
+    const res = await fetch(ogUrl);
+    if (res.ok && (res.headers.get('content-type') || '').includes('image/png')) {
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = buildStudioFilename(item, format, lang, clubsById);
+      link.href = objectUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      return true;
+    }
+  } catch {
+    // Fall back to client-side Canvas export when standalone frontend is used
+  }
+
   try {
     const width = 1080;
     const height = format === '4:5' ? 1350 : 1920;
@@ -152,8 +238,8 @@ export async function exportStudioPosterPng(
       });
     } else if (item.type === 'transfer') {
       const tr = item.data;
-      const fromClub = clubsById[tr.fromClubId]?.name ?? tr.fromClubId;
-      const toClub = clubsById[tr.toClubId]?.name ?? tr.toClubId;
+      const fromClub = clubsById[tr.fromClubId]?.name ?? tr.fromClub ?? tr.fromClubId;
+      const toClub = clubsById[tr.toClubId]?.name ?? tr.toClub ?? tr.toClubId;
 
       ctx.fillStyle = tr.status === 'confirmed' ? '#C6FF00' : '#FF3B30';
       ctx.fillRect(84, 280, 320, 62);
@@ -191,8 +277,8 @@ export async function exportStudioPosterPng(
       });
     } else {
       const pick = item.data;
-      const home = clubsById[pick.homeClubId]?.name ?? pick.homeClubId;
-      const away = clubsById[pick.awayClubId]?.name ?? pick.awayClubId;
+      const home = clubsById[pick.homeClubId]?.name ?? pick.homeTeamName ?? pick.homeClubId;
+      const away = clubsById[pick.awayClubId]?.name ?? pick.awayTeamName ?? pick.awayClubId;
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = '600 30px "JetBrains Mono", monospace';

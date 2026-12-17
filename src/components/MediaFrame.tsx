@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { TacticalVisual } from './TacticalVisual';
+import type { Club } from '../types/portal';
+import { SmartImage } from './ui/SmartImage';
 
 interface MediaFrameProps {
   src?: string;
@@ -7,6 +7,9 @@ interface MediaFrameProps {
   useTacticalVisual?: boolean;
   tacticalLabel?: string;
   tacticalMetric?: string;
+  leagueLabel?: string;
+  club?: Club | null;
+  priority?: boolean;
   fill?: boolean;
   className?: string;
   imgClassName?: string;
@@ -18,30 +21,26 @@ export function MediaFrame({
   useTacticalVisual = false,
   tacticalLabel,
   tacticalMetric,
+  leagueLabel,
+  club,
+  priority = false,
   fill = false,
   className = '',
   imgClassName = '',
 }: MediaFrameProps) {
-  const [failed, setFailed] = useState(false);
-  const positionClass = fill ? 'absolute inset-0 w-full h-full' : 'relative';
-
-  if (useTacticalVisual || !src || failed) {
-    return (
-      <div className={`${positionClass} overflow-hidden ${className}`}>
-        <TacticalVisual label={tacticalLabel} metric={tacticalMetric} />
-      </div>
-    );
-  }
-
   return (
-    <div className={`${positionClass} overflow-hidden bg-[#0B0F1A] ${className}`}>
-      <img
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={`w-full h-full object-cover ${imgClassName}`}
-      />
-    </div>
+    <SmartImage
+      src={src}
+      alt={alt}
+      leagueLabel={leagueLabel}
+      club={club}
+      fallbackLabel={tacticalLabel}
+      fallbackMetric={tacticalMetric}
+      forceFallback={useTacticalVisual}
+      priority={priority}
+      fill={fill}
+      className={className}
+      imgClassName={imgClassName}
+    />
   );
 }

@@ -19,10 +19,11 @@
     color: #F1F5F9;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: hidden;
     background-color: #07090E;
   }
@@ -42,6 +43,7 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Hidden scrollbars for smooth mobile horizontal strips */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -49,6 +51,64 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Edge-fade mask for horizontal scroll strips on mobile/tablet */
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+/* iOS & Android safe-area utilities */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pb-mobile-nav-safe {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Tactile card hover elevation & neon border reveal */
+.card-interactive {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    background-color 220ms ease;
+}
+
+.card-interactive:hover {
+  transform: translateY(-3px);
+  border-color: rgba(198, 255, 0, 0.38);
+  box-shadow: 0 18px 40px -20px rgba(198, 255, 0, 0.28);
+}
+
+.card-featured-glow {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    box-shadow 240ms ease;
+}
+
+.card-featured-glow:hover {
+  transform: translateY(-3px);
+  border-color: rgba(198, 255, 0, 0.72);
+  box-shadow:
+    0 0 38px -12px rgba(198, 255, 0, 0.55),
+    0 20px 44px -24px rgba(0, 229, 255, 0.35);
 }
 
 @keyframes pulse-dot {
@@ -66,9 +126,19 @@
   animation: pulse-dot 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-breaking-dot {
     animation: none;
+  }
+  .card-interactive:hover,
+  .card-featured-glow:hover {
+    transform: none;
   }
   * {
     scroll-behavior: auto !important;

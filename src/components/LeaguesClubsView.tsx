@@ -24,6 +24,7 @@ import {
   filterClubs,
   normalizeKeyword,
 } from '../utils/portalLogic';
+import { resolveTransferClubDisplay } from '../utils/transferMapper';
 import { ClubCrest } from './ClubCrest';
 
 interface LeaguesClubsViewProps {
@@ -209,64 +210,70 @@ export function LeaguesClubsView({
         </div>
       </section>
 
-      {/* League Selector Cards */}
+      {/* League Selector Cards — smooth horizontal swipe with edge fade on mobile, grid on sm+ */}
       <section aria-label={t.clubs.leaguesTitle} className="space-y-4">
         <h2 className="font-display font-bold uppercase text-xl tracking-tight text-white">
           {t.clubs.leaguesTitle}
         </h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          <button
-            type="button"
-            onClick={() => setSelectedLeague('all')}
-            aria-pressed={selectedLeague === 'all'}
-            className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-              selectedLeague === 'all'
-                ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00]'
-                : 'bg-[#111520] text-slate-200 border-white/10 hover:border-white/25'
-            }`}
-          >
-            <div className="font-display font-extrabold uppercase text-base leading-tight">
-              {t.clubs.allLeaguesCard}
-            </div>
-            <div
-              className={`font-mono-num text-[11px] mt-1 ${
-                selectedLeague === 'all' ? 'text-[#07090E]/75' : 'text-slate-400'
+        <div className="relative -mx-4 px-4 sm:mx-0 sm:px-0">
+          <div className="flex sm:grid sm:grid-cols-4 lg:grid-cols-7 gap-3 overflow-x-auto sm:overflow-visible no-scrollbar scroll-smooth scroll-fade-x sm:[mask-image:none] sm:[-webkit-mask-image:none] py-1 pr-6 sm:pr-0">
+            <button
+              type="button"
+              onClick={() => setSelectedLeague('all')}
+              aria-pressed={selectedLeague === 'all'}
+              className={`min-w-[136px] sm:min-w-0 shrink-0 p-3.5 rounded-xl border text-left transition-all active:scale-[0.98] cursor-pointer ${
+                selectedLeague === 'all'
+                  ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00] shadow-[0_0_20px_-8px_rgba(198,255,0,0.8)]'
+                  : 'bg-[#111520] text-slate-200 border-white/10 hover:border-white/25'
               }`}
             >
-              {formatClubCount(clubs.length)}
-            </div>
-          </button>
-
-          {domesticLeagues.map((league) => {
-            const count = clubs.filter((c) => c.leagueId === league.id).length;
-            const active = selectedLeague === league.id;
-            return (
-              <button
-                key={league.id}
-                type="button"
-                onClick={() => setSelectedLeague(league.id)}
-                aria-pressed={active}
-                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00]'
-                    : 'bg-[#111520] text-slate-200 border-white/10 hover:border-white/25'
+              <div className="font-display font-extrabold uppercase text-base leading-tight">
+                {t.clubs.allLeaguesCard}
+              </div>
+              <div
+                className={`font-mono-num text-[11px] mt-1 ${
+                  selectedLeague === 'all' ? 'text-[#07090E]/75' : 'text-slate-400'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-display font-extrabold uppercase text-base leading-tight truncate">
-                    {league.name[lang]}
-                  </span>
-                </div>
-                <div
-                  className={`font-mono-num text-[11px] mt-1 ${
-                    active ? 'text-[#07090E]/75' : 'text-slate-400'
+                {formatClubCount(clubs.length)}
+              </div>
+            </button>
+
+            {domesticLeagues.map((league) => {
+              const count = clubs.filter((c) => c.leagueId === league.id).length;
+              const active = selectedLeague === league.id;
+              return (
+                <button
+                  key={league.id}
+                  type="button"
+                  onClick={() => setSelectedLeague(league.id)}
+                  aria-pressed={active}
+                  className={`min-w-[148px] sm:min-w-0 shrink-0 p-3.5 rounded-xl border text-left transition-all active:scale-[0.98] cursor-pointer ${
+                    active
+                      ? 'bg-[#C6FF00] text-[#07090E] border-[#C6FF00] shadow-[0_0_20px_-8px_rgba(198,255,0,0.8)]'
+                      : 'bg-[#111520] text-slate-200 border-white/10 hover:border-white/25'
                   }`}
                 >
-                  {formatClubCount(count)}
-                </div>
-              </button>
-            );
-          })}
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display font-extrabold uppercase text-base leading-tight truncate">
+                      {league.name[lang]}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-mono-num text-[11px] mt-1 ${
+                      active ? 'text-[#07090E]/75' : 'text-slate-400'
+                    }`}
+                  >
+                    {formatClubCount(count)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div
+            aria-hidden="true"
+            className="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#07090E] to-transparent"
+          />
         </div>
       </section>
 
@@ -415,8 +422,18 @@ export function LeaguesClubsView({
 
               if (entry.kind === 'transfer' && entry.transfer) {
                 const tr = entry.transfer;
-                const fromClub = CLUBS_BY_ID[tr.fromClubId];
-                const toClub = CLUBS_BY_ID[tr.toClubId];
+                const fromClub = resolveTransferClubDisplay(
+                  tr.fromClubId,
+                  tr.fromClub,
+                  CLUBS_BY_ID,
+                  lang
+                );
+                const toClub = resolveTransferClubDisplay(
+                  tr.toClubId,
+                  tr.toClub,
+                  CLUBS_BY_ID,
+                  lang
+                );
                 return (
                   <article
                     key={entry.id}

@@ -70,26 +70,38 @@ export interface TransferRumor {
   id: string;
   playerName: string;
   position: string;
-  age: number;
+  age?: number;
   status: TransferStatus;
   fromClubId: string;
   toClubId: string;
+  fromClub?: string;
+  toClub?: string;
   fee: LocalizedText;
   reliability: number; // 1-10
   sourceNote: LocalizedText;
+  aiJustification?: LocalizedText;
   sourceName: string;
+  sourceUrl?: string;
   updatedAgo: LocalizedText;
+  updatedAt?: string;
   isSpotlight?: boolean;
   keywords: string[];
+  socialCopy?: {
+    igCaption: LocalizedText;
+    tiktokScript: LocalizedText;
+  };
 }
 
 export type FormResult = 'W' | 'D' | 'L';
 
 export interface MatchPick {
   id: string;
+  matchExternalId?: string;
   leagueId: Exclude<LeagueId, 'all'>;
   homeClubId: string;
   awayClubId: string;
+  homeTeamName?: string;
+  awayTeamName?: string;
   kickoff: LocalizedText;
   homeForm: FormResult[];
   awayForm: FormResult[];
@@ -104,12 +116,19 @@ export interface MatchPick {
     away: string;
     over25: string;
   };
+  oddsAvailable?: boolean;
+  keyStatBadge?: LocalizedText;
   keyStats: LocalizedStringArray;
   recommendedPick: LocalizedText;
   confidence: 1 | 2 | 3 | 4 | 5;
   rationale: LocalizedText;
+  valueScore?: number;
   isTopPick: boolean;
   isPickOfDay?: boolean;
+  socialCopy?: {
+    igCaption: LocalizedText;
+    tiktokScript: LocalizedText;
+  };
 }
 
 export type StudioFormat = '4:5' | '9:16';

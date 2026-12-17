@@ -40,9 +40,15 @@ export interface Translations {
     filterConfirmed: string;
     filterRumor: string;
     reliability7Plus: string;
+    favoriteClubsOnly: string;
+    favoriteClubsEmptyHint: string;
+    manageFavorites: string;
+    resultsCount: string;
+    ofTotal: string;
     statusConfirmed: string;
     statusRumor: string;
     reliabilityMeter: string;
+    aiJustificationLabel: string;
     sourceLabel: string;
     studioBtn: string;
     emptyTitle: string;
@@ -121,10 +127,28 @@ export interface Translations {
     posterTransferTag: string;
     posterPickTag: string;
     posterDisclaimer: string;
+    downloadPackBtn: string;
+    queueBtn: string;
+    queueingBtn: string;
+    adminLogin: string;
+    adminLogout: string;
+    adminPrompt: string;
+    adminBadge: string;
+    charCounter: string;
+    previewLoading: string;
+    previewError: string;
+    retry: string;
+    toastPackReady: string;
+    toastPngFailed: string;
+    toastQueued: string;
+    toastQueueFailed: string;
+    toastAdminOn: string;
+    toastAdminInvalid: string;
   };
   footer: {
     tagline: string;
     copyright: string;
+    adminPanel: string;
   };
 }
 
@@ -169,13 +193,19 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       filterConfirmed: 'Potwierdzone (Here We Go)',
       filterRumor: 'Gorące Plotki',
       reliability7Plus: 'Wiarygodność 7+',
+      favoriteClubsOnly: 'Ulubione kluby',
+      favoriteClubsEmptyHint: 'Nie obserwujesz jeszcze żadnych klubów. Dodaj je w zakładce Ligi i Kluby.',
+      manageFavorites: 'Zarządzaj klubami',
+      resultsCount: 'Wyświetlono',
+      ofTotal: 'z',
       statusConfirmed: 'HERE WE GO',
       statusRumor: 'GORĄCA PLOTKA',
       reliabilityMeter: 'Indeks wiarygodności',
+      aiJustificationLabel: 'Ocena AI',
       sourceLabel: 'Źródło',
       studioBtn: 'Grafika Transferowa IG/TT',
       emptyTitle: 'Brak transferów spełniających kryteria',
-      emptyDesc: 'Zmień filtr statusu lub wyłącz próg wiarygodności 7+, aby zobaczyć wszystkie raporty.',
+      emptyDesc: 'Zmień filtr statusu, wyłącz próg wiarygodności 7+ lub filtr Ulubione kluby, aby zobaczyć wszystkie raporty.',
       resetFilters: 'Pokaż wszystkie transfery',
       ageYears: 'lat',
     },
@@ -250,10 +280,28 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       posterTransferTag: 'RAPORT TRANSFEROWY',
       posterPickTag: 'ANALIZA AI',
       posterDisclaimer: '18+ | Charakter wyłącznie informacyjno-statystyczny',
+      downloadPackBtn: 'Pobierz Paczkę TikTok',
+      queueBtn: 'Dodaj do kolejki IG',
+      queueingBtn: 'Dodawanie…',
+      adminLogin: 'Zaloguj jako admin',
+      adminLogout: 'Wyloguj admina',
+      adminPrompt: 'Podaj hasło admina (ADMIN_PASSWORD):',
+      adminBadge: 'ADMIN',
+      charCounter: 'znaków',
+      previewLoading: 'Generowanie grafiki…',
+      previewError: 'Nie udało się wygenerować grafiki.',
+      retry: 'Spróbuj ponownie',
+      toastPackReady: 'Paczka TikTok gotowa: pobrano PNG 9:16 i skopiowano skrypt!',
+      toastPngFailed: 'Nie udało się pobrać grafiki PNG.',
+      toastQueued: 'Dodano do kolejki Instagram!',
+      toastQueueFailed: 'Nie udało się dodać do kolejki.',
+      toastAdminOn: 'Zalogowano jako admin.',
+      toastAdminInvalid: 'Nieprawidłowe hasło admina.',
     },
     footer: {
       tagline: 'Nowoczesne centrum piłkarskie · Newsy · Transfery · Analityka AI',
       copyright: '© 2026 PitchPulse Media. Prototyp portalu sportowego.',
+      adminPanel: 'Panel Admina',
     },
   },
   en: {
@@ -296,13 +344,19 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       filterConfirmed: 'Confirmed (Here We Go)',
       filterRumor: 'Hot Rumors',
       reliability7Plus: 'Reliability 7+',
+      favoriteClubsOnly: 'Favorite Clubs',
+      favoriteClubsEmptyHint: 'You are not following any clubs yet. Add favorites in Leagues & Clubs.',
+      manageFavorites: 'Manage clubs',
+      resultsCount: 'Showing',
+      ofTotal: 'of',
       statusConfirmed: 'HERE WE GO',
       statusRumor: 'HOT RUMOR',
       reliabilityMeter: 'Reliability Index',
+      aiJustificationLabel: 'AI Rationale',
       sourceLabel: 'Source',
       studioBtn: 'Transfer IG/TT Graphic',
       emptyTitle: 'No transfers match your filters',
-      emptyDesc: 'Adjust the deal status filter or turn off Reliability 7+ to view all active reports.',
+      emptyDesc: 'Adjust the deal status filter, turn off Reliability 7+, or disable Favorite Clubs to view all active reports.',
       resetFilters: 'Show all transfers',
       ageYears: 'yrs',
     },
@@ -377,10 +431,28 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       posterTransferTag: 'TRANSFER WATCH',
       posterPickTag: 'AI ANALYTICS',
       posterDisclaimer: '18+ | Informational & statistical purposes only',
+      downloadPackBtn: 'Download TikTok Pack',
+      queueBtn: 'Queue for Instagram',
+      queueingBtn: 'Queueing…',
+      adminLogin: 'Admin login',
+      adminLogout: 'Admin logout',
+      adminPrompt: 'Enter admin password (ADMIN_PASSWORD):',
+      adminBadge: 'ADMIN',
+      charCounter: 'characters',
+      previewLoading: 'Generating graphic…',
+      previewError: 'Could not generate the graphic.',
+      retry: 'Retry',
+      toastPackReady: 'TikTok Pack ready: 9:16 PNG downloaded and script copied!',
+      toastPngFailed: 'Could not download the PNG graphic.',
+      toastQueued: 'Added to the Instagram queue!',
+      toastQueueFailed: 'Could not add to the queue.',
+      toastAdminOn: 'Logged in as admin.',
+      toastAdminInvalid: 'Invalid admin password.',
     },
     footer: {
       tagline: 'Modern Football Intelligence · News · Transfers · AI Analytics',
       copyright: '© 2026 PitchPulse Media. Sports portal prototype.',
+      adminPanel: 'Admin Panel',
     },
   },
 };
