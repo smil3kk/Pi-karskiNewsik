@@ -10,7 +10,11 @@ export type LeagueId =
   | 'serie-a'
   | 'ligue-1'
   | 'ekstraklasa'
-  | 'ucl';
+  | 'ucl'
+  | 'europa-league'
+  | 'conference-league'
+  | 'eredivisie'
+  | 'liga-portugal';
 
 export interface LocalizedText {
   pl: string;
@@ -39,7 +43,12 @@ export interface LeagueMeta {
   country: LocalizedText;
   accentColor: string;
   shortCode: string;
+  espnSlug?: string;
 }
+
+export type SourceType = 'X_INSIDER' | 'OFFICIAL' | 'PORTAL';
+
+export type SourceTier = 1 | 2 | 3;
 
 export interface NewsArticle {
   id: string;
@@ -54,17 +63,41 @@ export interface NewsArticle {
   publishedAgo: LocalizedText;
   minutesAgo: number;
   title: LocalizedText;
+  graphicHeadline?: LocalizedText;
   highlightWord: LocalizedText;
   teaser: LocalizedText;
   summary: LocalizedText;
   takeaways: LocalizedStringArray;
   sourceName: string;
   sourceUrl: string;
+  sourceType?: SourceType;
+  sourceTier?: SourceTier;
+  sourceHandle?: string;
+  originalLang?: Language;
+  translatedLangs?: Partial<Record<Language, boolean>>;
+  readingMinutes?: number;
+  topScore?: number;
+  aiEnhanced?: boolean;
 }
 
 export type TransferStatus = 'confirmed' | 'rumor';
 
-export type TransferFilter = 'all' | 'confirmed' | 'rumor';
+export type TransferReliabilityTier = 'confirmed' | 'reliable' | 'rumor';
+
+export type TransferFilter =
+  | 'all'
+  | 'confirmed'
+  | 'reliable'
+  | 'journalists'
+  | 'rumor';
+
+export interface TransferClubTag {
+  id: string;
+  name: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+}
 
 export interface TransferRumor {
   id: string;
@@ -72,20 +105,29 @@ export interface TransferRumor {
   position: string;
   age?: number;
   status: TransferStatus;
+  reliabilityTier?: TransferReliabilityTier;
   fromClubId: string;
   toClubId: string;
   fromClub?: string;
   toClub?: string;
+  mentionedClubs?: TransferClubTag[];
+  matchedJournalists?: string[];
+  isJournalistRadar?: boolean;
+  reliabilityReason?: LocalizedText;
   fee: LocalizedText;
   reliability: number; // 1-10
   sourceNote: LocalizedText;
   aiJustification?: LocalizedText;
   sourceName: string;
   sourceUrl?: string;
+  sourceHandle?: string;
+  sourceTier?: SourceTier;
   updatedAgo: LocalizedText;
   updatedAt?: string;
   isSpotlight?: boolean;
   keywords: string[];
+  originalLang?: Language;
+  headline?: LocalizedText;
   socialCopy?: {
     igCaption: LocalizedText;
     tiktokScript: LocalizedText;
@@ -98,11 +140,27 @@ export interface MatchPick {
   id: string;
   matchExternalId?: string;
   leagueId: Exclude<LeagueId, 'all'>;
+  espnLeagueSlug?: string;
   homeClubId: string;
   awayClubId: string;
+  homeTeamEspnId?: string;
+  awayTeamEspnId?: string;
   homeTeamName?: string;
   awayTeamName?: string;
+  homeLogoUrl?: string;
+  awayLogoUrl?: string;
+  homeScore?: string;
+  awayScore?: string;
+  matchState?: 'pre' | 'in' | 'post';
+  liveClock?: string;
+  statusDetail?: string;
+  homeRecord?: string;
+  awayRecord?: string;
   kickoff: LocalizedText;
+  kickoffIso?: string;
+  dateKey?: string; // YYYY-MM-DD in Europe/Warsaw (CET/CEST)
+  venue?: string;
+  isMarquee?: boolean;
   homeForm: FormResult[];
   awayForm: FormResult[];
   probabilities: {
@@ -115,6 +173,7 @@ export interface MatchPick {
     draw: string;
     away: string;
     over25: string;
+    under25?: string;
   };
   oddsAvailable?: boolean;
   keyStatBadge?: LocalizedText;
@@ -125,10 +184,168 @@ export interface MatchPick {
   valueScore?: number;
   isTopPick: boolean;
   isPickOfDay?: boolean;
+  aiAnalyzed?: boolean;
   socialCopy?: {
     igCaption: LocalizedText;
     tiktokScript: LocalizedText;
   };
+}
+
+export type MatchSortMode = 'top-value' | 'wildest' | 'kickoff';
+
+export type StreakTone = 'mint' | 'gold' | 'coral' | 'neutral';
+
+export interface TeamStreakItem {
+  id: string;
+  teamSide: 'home' | 'away';
+  teamName: string;
+  teamLogoUrl?: string;
+  category:
+    | 'form'
+    | 'clean-sheet'
+    | 'goals-over25'
+    | 'btts'
+    | 'cards'
+    | 'corners';
+  label: LocalizedText;
+  hits: number;
+  total: number;
+  ratioText: string; // e.g. "8/10"
+  hitRatePct: number;
+  tone: StreakTone;
+}
+
+export interface H2HStreakItem {
+  id: string;
+  teamSide?: 'home' | 'away' | 'both';
+  teamName?: string;
+  teamLogoUrl?: string;
+  category:
+    | 'wins'
+    | 'clean-sheet'
+    | 'goals-over25'
+    | 'btts'
+    | 'first-to-score'
+    | 'cards';
+  label: LocalizedText;
+  hits: number;
+  total: number;
+  ratioText: string; // e.g. "8/9"
+  hitRatePct: number;
+  tone: StreakTone;
+}
+
+export interface H2HRecentMatch {
+  id: string;
+  date: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+}
+
+export interface MarketValuePick {
+  id: string;
+  marketType: 'over25' | 'under25' | 'btts' | '1x2' | 'corners' | 'cards' | 'player-prop';
+  label: LocalizedText;
+  hitRatePct: number;
+  odds: number;
+  oddsSource: 'espn' | 'baseline';
+  valueIndex: number; // (hitRatePct / 100) * odds
+  edgePct: number; // Math.round((valueIndex - 1) * 100)
+  sampleText?: string; // e.g. "8/10"
+}
+
+export interface PlayerPropPick {
+  id: string;
+  playerName: string;
+  position: string;
+  teamSide: 'home' | 'away';
+  teamName: string;
+  teamLogoUrl?: string;
+  headshotUrl?: string;
+  marketLabel: LocalizedText;
+  statBasis: LocalizedText;
+  hitRatePct: number;
+  odds: number;
+  valueIndex: number;
+  edgePct: number;
+}
+
+export interface MatchComparisonMetrics {
+  homeAvgGoalsFor: number;
+  awayAvgGoalsFor: number;
+  homeAvgGoalsAgainst: number;
+  awayAvgGoalsAgainst: number;
+  combinedAvgTotalGoals: number;
+  homeOver25Pct: number;
+  awayOver25Pct: number;
+  homeBttsPct: number;
+  awayBttsPct: number;
+  avgCardsPerMatch: number;
+  avgCornersPerMatch: number;
+  homeWinPct: number;
+  awayWinPct: number;
+  homeSampleSize: number;
+  awaySampleSize: number;
+}
+
+export interface MatchMathAnalytics {
+  matchId: string;
+  eventId?: string;
+  slug?: string;
+  source: 'espn-deep' | 'baseline';
+  fetchedAt: string;
+  homeForm: FormResult[];
+  awayForm: FormResult[];
+  teamStreaks: TeamStreakItem[];
+  h2hStreaks: H2HStreakItem[];
+  h2hRecentMatches: H2HRecentMatch[];
+  playerProps: PlayerPropPick[];
+  markets: MarketValuePick[];
+  bestValue: MarketValuePick;
+  over25Odds: number;
+  under25Odds: number;
+  oddsSource: 'espn' | 'baseline';
+  isHotMatch: boolean;
+  hotMatchReason?: LocalizedText;
+  wildnessScore: number;
+  comparison: MatchComparisonMetrics;
+}
+
+export type StandingZone =
+  | 'ucl'
+  | 'uel'
+  | 'uecl'
+  | 'playoff'
+  | 'relegation'
+  | 'none';
+
+export interface StandingRow {
+  rank: number;
+  teamId: string;
+  teamName: string;
+  shortName: string;
+  logoUrl?: string;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDiff: number;
+  points: number;
+  zone: StandingZone;
+  noteDescription?: string;
+  noteColor?: string;
+}
+
+export interface LeagueStandings {
+  leagueId: Exclude<LeagueId, 'all'>;
+  slug: string;
+  title: string;
+  fetchedAt: string;
+  entries: StandingRow[];
 }
 
 export type StudioFormat = '4:5' | '9:16';
@@ -144,8 +361,10 @@ export interface TikTokScriptParts {
   cta: string;
 }
 
+export type ThemeMode = 'dark' | 'light';
+
 export interface ToastMessage {
   id: number;
   text: string;
-  tone?: 'lime' | 'cyan';
+  tone?: 'sapphire' | 'gold';
 }

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D1220" />
+      <stop offset="55%" stop-color="#07090F" />
+      <stop offset="100%" stop-color="#050507" />
+    </linearGradient>
+    <radialGradient id="sapphireGlow" cx="30%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.52" />
+      <stop offset="52%" stop-color="#0052CC" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#050507" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="tileGrad" x1="15%" y1="0%" x2="88%" y2="100%">
+      <stop offset="0%" stop-color="#2CA0FF" />
+      <stop offset="42%" stop-color="#0A84FF" />
+      <stop offset="100%" stop-color="#0044A8" />
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+    <filter id="tileShadow" x="-16%" y="-12%" width="132%" height="136%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0A84FF" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <!-- Apple Sports Obsidian Canvas -->
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)" />
+  <rect width="512" height="512" rx="116" fill="url(#sapphireGlow)" />
+
+  <!-- Subtle architectural pitch center circle -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2" />
+  <line x1="60" y1="256" x2="452" y2="256" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="2" />
+
+  <!-- Brand Sapphire Squircle Mark (matching BrandLogo.tsx) -->
+  <g filter="url(#tileShadow)">
+    <rect x="96" y="96" width="320" height="320" rx="86" fill="url(#tileGrad)" />
+    <rect x="98" y="98" width="316" height="316" rx="84" fill="none" stroke="url(#rimGrad)" stroke-width="3" />
+  </g>
+
+  <!-- Crisp White Pulse Lightning Bolt -->
+  <path
+    d="M277 148L185 276H254L242 364L334 236H265L277 148Z"
+    fill="#FFFFFF"
+  />
+</svg>

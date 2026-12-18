@@ -1,6 +1,11 @@
 import type { Club, Language, StudioFormat, StudioItem } from '../types/portal';
 import { TRANSLATIONS } from '../data/translations';
-import { resolveTransferClubDisplay } from './transferMapper';
+import {
+  getBrandName,
+  getBrandSlug,
+  getBrandWatermark,
+} from '../../config/brand';
+import { resolveClubDisplay } from './clubResolver';
 
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
@@ -28,16 +33,6 @@ function wrapCanvasText(
   return lines;
 }
 
-export function buildOgPosterUrl(
-  item: StudioItem,
-  format: StudioFormat,
-  lang: Language
-): string {
-  const ogFormat = format === '9:16' ? 'tiktok' : 'ig';
-  const slug = encodeURIComponent(item.data.id);
-  return `/api/og/${item.type}/${slug}?format=${ogFormat}&lang=${lang}`;
-}
-
 export function slugifyForFilename(value: string, maxLength = 48): string {
   return value
     .normalize('NFD')
@@ -50,7 +45,6 @@ export function slugifyForFilename(value: string, maxLength = 48): string {
     .replace(/-+$/g, '');
 }
 
-/** SEO-friendly filename, e.g. `bayern-transfer-tiktok-pl.png`, `real-barcelona-pick-ig-pl.png`. */
 export function buildStudioFilename(
   item: StudioItem,
   format: StudioFormat,
@@ -59,38 +53,20 @@ export function buildStudioFilename(
 ): string {
   let subject = '';
   if (item.type === 'transfer') {
-    const to = resolveTransferClubDisplay(item.data.toClubId, item.data.toClub, clubsById, lang).name;
+    const to = resolveClubDisplay(item.data.toClubId, item.data.toClub, clubsById, lang).name;
     subject = `${item.data.playerName} ${to}`;
   } else if (item.type === 'pick') {
-    const home = resolveTransferClubDisplay(item.data.homeClubId, item.data.homeTeamName, clubsById, lang).name;
-    const away = resolveTransferClubDisplay(item.data.awayClubId, item.data.awayTeamName, clubsById, lang).name;
+    const home = resolveClubDisplay(item.data.homeClubId, item.data.homeTeamName, clubsById, lang).name;
+    const away = resolveClubDisplay(item.data.awayClubId, item.data.awayTeamName, clubsById, lang).name;
     subject = `${home} ${away}`;
   } else {
     subject = item.data.title[lang];
   }
-  const slug = slugifyForFilename(subject) || slugifyForFilename(item.data.id) || 'pitchpulse';
+  const slug =
+    slugifyForFilename(subject) ||
+    slugifyForFilename(item.data.id) ||
+    getBrandSlug(lang);
   return `${slug}-${item.type}-${format === '9:16' ? 'tiktok' : 'ig'}-${lang}.png`;
-}
-
-/** Fetches the live OG PNG and saves it locally. Throws when the endpoint is unavailable. */
-export async function downloadOgPoster(
-  item: StudioItem,
-  format: StudioFormat,
-  lang: Language,
-  clubsById: Record<string, Club>
-): Promise<void> {
-  const res = await fetch(buildOgPosterUrl(item, format, lang));
-  if (!res.ok || !(res.headers.get('content-type') || '').includes('image/png')) {
-    throw new Error(`OG endpoint responded with ${res.status}`);
-  }
-  const objectUrl = URL.createObjectURL(await res.blob());
-  const link = document.createElement('a');
-  link.download = buildStudioFilename(item, format, lang, clubsById);
-  link.href = objectUrl;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 export async function exportStudioPosterPng(
@@ -99,26 +75,6 @@ export async function exportStudioPosterPng(
   lang: Language,
   clubsById: Record<string, Club>
 ): Promise<boolean> {
-  // Prefer high-resolution @vercel/og (Satori) PNG from backend API when available
-  try {
-    const ogUrl = buildOgPosterUrl(item, format, lang);
-    const res = await fetch(ogUrl);
-    if (res.ok && (res.headers.get('content-type') || '').includes('image/png')) {
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.download = buildStudioFilename(item, format, lang, clubsById);
-      link.href = objectUrl;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      return true;
-    }
-  } catch {
-    // Fall back to client-side Canvas export when standalone frontend is used
-  }
-
   try {
     const width = 1080;
     const height = format === '4:5' ? 1350 : 1920;
@@ -130,26 +86,26 @@ export async function exportStudioPosterPng(
 
     const t = TRANSLATIONS[lang];
 
-    // Obsidian base background
-    ctx.fillStyle = '#07090E';
+    // Deep Space Obsidian canvas
+    ctx.fillStyle = '#050507';
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle radial ambient glow
+    // Subtle Apple Sapphire & Champagne Gold ambient radial mesh glow
     const grad = ctx.createRadialGradient(
-      width * 0.85,
+      width * 0.84,
       height * 0.12,
       40,
-      width * 0.85,
+      width * 0.84,
       height * 0.12,
-      700
+      740
     );
-    grad.addColorStop(0, 'rgba(198, 255, 0, 0.22)');
-    grad.addColorStop(0.55, 'rgba(0, 229, 255, 0.08)');
-    grad.addColorStop(1, 'rgba(7, 9, 14, 0)');
+    grad.addColorStop(0, 'rgba(10, 132, 255, 0.28)');
+    grad.addColorStop(0.55, 'rgba(255, 179, 64, 0.12)');
+    grad.addColorStop(1, 'rgba(5, 5, 7, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    // Optional photo background for news
+    // Optional editorial photo background for news
     if (item.type === 'news' && item.data.imageUrl) {
       try {
         const img = new Image();
@@ -175,25 +131,25 @@ export async function exportStudioPosterPng(
         ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
 
         const scrim = ctx.createLinearGradient(0, 0, 0, height);
-        scrim.addColorStop(0, 'rgba(7,9,14,0.45)');
-        scrim.addColorStop(0.45, 'rgba(7,9,14,0.62)');
-        scrim.addColorStop(1, 'rgba(7,9,14,0.97)');
+        scrim.addColorStop(0, 'rgba(5,5,7,0.42)');
+        scrim.addColorStop(0.45, 'rgba(5,5,7,0.68)');
+        scrim.addColorStop(1, 'rgba(5,5,7,0.97)');
         ctx.fillStyle = scrim;
         ctx.fillRect(0, 0, width, height);
       } catch {
-        // Fallback already painted
+        // Fallback obsidian gradient already painted
       }
     }
 
-    // Outer frame accent
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(40, 40, width - 80, height - 80);
+    // Outer glass frame highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(42, 42, width - 84, height - 84);
 
     // Header brand strip
-    ctx.fillStyle = '#C6FF00';
-    ctx.font = '800 44px "Barlow Condensed", sans-serif';
-    ctx.fillText('PITCHPULSE', 84, 128);
+    ctx.fillStyle = '#F5F5F7';
+    ctx.font = '800 42px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(getBrandName(lang), 84, 126);
 
     const tagText =
       item.type === 'news'
@@ -202,31 +158,30 @@ export async function exportStudioPosterPng(
         ? t.studioModal.posterTransferTag
         : t.studioModal.posterPickTag;
 
-    ctx.fillStyle = '#00E5FF';
-    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#FFB340';
+    ctx.font = '700 26px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(tagText, width - 84, 124);
+    ctx.fillText(tagText, width - 84, 122);
     ctx.textAlign = 'left';
 
-    // Content block depending on type
-    const bottomAnchor = height - 120;
+    const bottomAnchor = height - 130;
 
     if (item.type === 'news') {
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 84px "Barlow Condensed", sans-serif';
+      ctx.font = '800 70px "Plus Jakarta Sans", -apple-system, sans-serif';
       const titleLines = wrapCanvasText(
         ctx,
-        item.data.title[lang].toUpperCase(),
+        item.data.graphicHeadline?.[lang] || item.data.title[lang],
         width - 168,
         4
       );
-      const startY = bottomAnchor - titleLines.length * 92 - 190;
+      const startY = bottomAnchor - titleLines.length * 86 - 200;
       titleLines.forEach((line, i) => {
-        ctx.fillText(line, 84, startY + i * 92);
+        ctx.fillText(line, 84, startY + i * 86);
       });
 
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = '500 32px Inter, sans-serif';
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '500 32px "Plus Jakarta Sans", -apple-system, sans-serif';
       const teaserLines = wrapCanvasText(
         ctx,
         item.data.teaser[lang],
@@ -234,81 +189,94 @@ export async function exportStudioPosterPng(
         3
       );
       teaserLines.forEach((line, i) => {
-        ctx.fillText(line, 84, startY + titleLines.length * 92 + 44 + i * 44);
+        ctx.fillText(line, 84, startY + titleLines.length * 86 + 44 + i * 44);
       });
     } else if (item.type === 'transfer') {
       const tr = item.data;
-      const fromClub = clubsById[tr.fromClubId]?.name ?? tr.fromClub ?? tr.fromClubId;
-      const toClub = clubsById[tr.toClubId]?.name ?? tr.toClub ?? tr.toClubId;
+      const fromClub = resolveClubDisplay(tr.fromClubId, tr.fromClub, clubsById, lang).name;
+      const toClub = resolveClubDisplay(tr.toClubId, tr.toClub, clubsById, lang).name;
 
-      ctx.fillStyle = tr.status === 'confirmed' ? '#C6FF00' : '#FF3B30';
-      ctx.fillRect(84, 280, 320, 62);
-      ctx.fillStyle = tr.status === 'confirmed' ? '#07090E' : '#FFFFFF';
-      ctx.font = '800 34px "Barlow Condensed", sans-serif';
+      ctx.fillStyle = tr.status === 'confirmed' ? '#FFB340' : '#FF375F';
+      ctx.fillRect(84, 280, 360, 62);
+      ctx.fillStyle = tr.status === 'confirmed' ? '#050507' : '#FFFFFF';
+      ctx.font = '800 30px "Plus Jakarta Sans", -apple-system, sans-serif';
       ctx.fillText(
         tr.status === 'confirmed'
           ? t.transfers.statusConfirmed
           : t.transfers.statusRumor,
         112,
-        323
+        322
       );
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 104px "Barlow Condensed", sans-serif';
-      ctx.fillText(tr.playerName.toUpperCase(), 84, 468);
+      ctx.font = '800 84px "Plus Jakarta Sans", -apple-system, sans-serif';
+      const playerLines = wrapCanvasText(ctx, tr.playerName, width - 168, 2);
+      playerLines.forEach((line, i) => {
+        ctx.fillText(line, 84, 460 + i * 96);
+      });
 
-      ctx.fillStyle = '#00E5FF';
-      ctx.font = '700 44px "JetBrains Mono", monospace';
-      ctx.fillText(`${fromClub}  →  ${toClub}`, 84, 560);
+      const afterPlayerY = 460 + playerLines.length * 96 + 28;
+      ctx.fillStyle = '#0A84FF';
+      ctx.font = '700 38px "JetBrains Mono", monospace';
+      const routeLines = wrapCanvasText(ctx, `${fromClub}  →  ${toClub}`, width - 168, 2);
+      routeLines.forEach((line, i) => {
+        ctx.fillText(line, 84, afterPlayerY + i * 52);
+      });
 
-      ctx.fillStyle = '#C6FF00';
-      ctx.font = '700 42px "JetBrains Mono", monospace';
-      ctx.fillText(
-        `${tr.fee[lang]}   |   ${tr.reliability}/10`,
-        84,
-        648
-      );
+      const feeY = afterPlayerY + routeLines.length * 52 + 46;
+      ctx.fillStyle = '#FFB340';
+      ctx.font = '700 40px "JetBrains Mono", monospace';
+      ctx.fillText(`${tr.fee[lang]}   |   ${tr.reliability}/10`, 84, feeY);
 
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = '500 34px Inter, sans-serif';
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '500 32px "Plus Jakarta Sans", -apple-system, sans-serif';
       const noteLines = wrapCanvasText(ctx, tr.sourceNote[lang], width - 168, 4);
       noteLines.forEach((line, i) => {
-        ctx.fillText(line, 84, 748 + i * 48);
+        ctx.fillText(line, 84, feeY + 86 + i * 48);
       });
     } else {
       const pick = item.data;
-      const home = clubsById[pick.homeClubId]?.name ?? pick.homeTeamName ?? pick.homeClubId;
-      const away = clubsById[pick.awayClubId]?.name ?? pick.awayTeamName ?? pick.awayClubId;
+      const home = resolveClubDisplay(pick.homeClubId, pick.homeTeamName, clubsById, lang).name;
+      const away = resolveClubDisplay(pick.awayClubId, pick.awayTeamName, clubsById, lang).name;
 
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = '600 30px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#A1A1AA';
+      ctx.font = '600 28px "JetBrains Mono", monospace';
       ctx.fillText(pick.kickoff[lang], 84, 300);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 84px "Barlow Condensed", sans-serif';
-      ctx.fillText(`${home.toUpperCase()} VS ${away.toUpperCase()}`, 84, 405);
+      ctx.font = '800 66px "Plus Jakarta Sans", -apple-system, sans-serif';
+      const matchLines = wrapCanvasText(
+        ctx,
+        `${home} vs ${away}`,
+        width - 168,
+        2
+      );
+      matchLines.forEach((line, i) => {
+        ctx.fillText(line, 84, 396 + i * 82);
+      });
 
-      ctx.fillStyle = '#00E5FF';
+      const probY = 396 + matchLines.length * 82 + 30;
+      ctx.fillStyle = '#0A84FF';
       ctx.font = '700 36px "JetBrains Mono", monospace';
       ctx.fillText(
         `${pick.probabilities.home}%  /  ${pick.probabilities.draw}%  /  ${pick.probabilities.away}%`,
         84,
-        490
+        probY
       );
 
-      // Recommended box
-      ctx.fillStyle = 'rgba(198,255,0,0.12)';
-      ctx.fillRect(84, 560, width - 168, 210);
-      ctx.strokeStyle = '#C6FF00';
+      const boxY = probY + 62;
+      ctx.fillStyle = 'rgba(255,179,64,0.12)';
+      ctx.fillRect(84, boxY, width - 168, 210);
+      ctx.strokeStyle = 'rgba(255,179,64,0.55)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(84, 560, width - 168, 210);
+      ctx.strokeRect(84, boxY, width - 168, 210);
 
-      ctx.fillStyle = '#C6FF00';
-      ctx.font = '800 32px "Barlow Condensed", sans-serif';
-      ctx.fillText(t.stats.recommendedPick.toUpperCase(), 118, 622);
+      ctx.fillStyle = '#FFB340';
+      ctx.font = '800 28px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(t.stats.recommendedPick.toUpperCase(), 118, boxY + 62);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 44px Inter, sans-serif';
+      ctx.font = '700 40px "Plus Jakarta Sans", -apple-system, sans-serif';
       const pickLines = wrapCanvasText(
         ctx,
         pick.recommendedPick[lang],
@@ -316,37 +284,31 @@ export async function exportStudioPosterPng(
         2
       );
       pickLines.forEach((line, i) => {
-        ctx.fillText(line, 118, 686 + i * 52);
+        ctx.fillText(line, 118, boxY + 126 + i * 50);
       });
 
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = '500 32px Inter, sans-serif';
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '500 32px "Plus Jakarta Sans", -apple-system, sans-serif';
       const ratLines = wrapCanvasText(ctx, pick.rationale[lang], width - 168, 4);
       ratLines.forEach((line, i) => {
-        ctx.fillText(line, 84, 850 + i * 46);
+        ctx.fillText(line, 84, boxY + 286 + i * 46);
       });
     }
 
     // Footer bar
-    ctx.fillStyle = '#64748B';
+    ctx.fillStyle = '#71717A';
     ctx.font = '600 22px "JetBrains Mono", monospace';
     ctx.fillText(
       item.type === 'pick'
         ? t.studioModal.posterDisclaimer
-        : 'PITCHPULSE.MEDIA  ·  BROADCAST EDITION',
+        : getBrandWatermark(lang),
       84,
       height - 76
     );
 
     const dataUrl = canvas.toDataURL('image/png');
     const link = document.createElement('a');
-    const slug =
-      item.type === 'news'
-        ? item.data.id
-        : item.type === 'transfer'
-        ? item.data.id
-        : item.data.id;
-    link.download = `pitchpulse-${slug}-${format.replace(':', 'x')}-${lang}.png`;
+    link.download = buildStudioFilename(item, format, lang, clubsById);
     link.href = dataUrl;
     document.body.appendChild(link);
     link.click();

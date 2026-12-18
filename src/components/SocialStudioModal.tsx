@@ -1,236 +1,354 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Copy,
   Download,
-  ListPlus,
+  Eye,
+  Film,
+  Instagram,
   Loader2,
-  PackageOpen,
-  Smartphone,
+  Package,
+  ShieldCheck,
   Sparkles,
-  Square,
   X,
 } from 'lucide-react';
 import type {
   Language,
+  MatchMathAnalytics,
   StudioFormat,
   StudioItem,
   TikTokScriptParts,
 } from '../types/portal';
-import { CLUBS_BY_ID } from '../data/mockData';
 import { TRANSLATIONS } from '../data/translations';
-import { buildStudioCopy, formatTikTokScriptForCopy } from '../utils/portalLogic';
+import { CLUBS_BY_ID } from '../data/catalog';
 import {
-  buildOgPosterUrl,
-  downloadOgPoster,
-  exportStudioPosterPng,
-} from '../utils/posterExport';
-import {
-  checkAdminAuthStatus,
-  loginAdmin,
-  logoutAdmin,
-  queueInstagramPost,
-} from '../utils/adminSession';
+  buildInstantStudioCopy,
+  buildStudioAiCacheKey,
+  downloadAppleGraphicPng,
+  extractMatchValuePosterData,
+  formatStudioTikTokScript,
+  getGraphicLayoutMetrics,
+  readStudioAiCache,
+  renderAppleGraphicToCanvas,
+  writeStudioAiCache,
+  type TikTokDurationSec,
+} from '../../services/appleGraphicGenerator';
+import { copyTextToClipboard } from '../utils/qolUtilities';
 
 interface SocialStudioModalProps {
   item: StudioItem | null;
   appLang: Language;
+  matchAnalytics?: MatchMathAnalytics;
   onClose: () => void;
-  onNotify: (message: string, tone?: 'lime' | 'cyan') => void;
-  onOpenAdminPanel?: () => void;
+  onNotify: (message: string, tone?: 'sapphire' | 'gold') => void;
 }
 
-export function SocialStudioModal({
+export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
   item,
   appLang,
+  matchAnalytics,
   onClose,
   onNotify,
-  onOpenAdminPanel,
-}: SocialStudioModalProps) {
+}) => {
   const [format, setFormat] = useState<StudioFormat>('4:5');
   const [posterLang, setPosterLang] = useState<Language>(appLang);
+  const [durationSec, setDurationSec] = useState<TikTokDurationSec>(15);
+  const [showSafeZones, setShowSafeZones] = useState(false);
+
   const [igCaption, setIgCaption] = useState('');
-  const [tiktokScript, setTiktokScript] = useState<TikTokScriptParts>({
+  const [tiktokParts, setTiktokParts] = useState<TikTokScriptParts>({
     hook: '',
     core: '',
     cta: '',
   });
+  const [isAiEnhanced, setIsAiEnhanced] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
+  const [isExportingPack, setIsExportingPack] = useState(false);
+  const [isRenderingCanvas, setIsRenderingCanvas] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'ig' | 'tt' | null>(null);
 
-  const [previewState, setPreviewState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [previewNonce, setPreviewNonce] = useState(0);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [busy, setBusy] = useState<'pack' | 'queue' | 'png' | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const uiT = TRANSLATIONS[appLang];
-  const previewUrl = item ? buildOgPosterUrl(item, format, posterLang) : '';
-
-  // Shimmer again whenever the graphic URL (item / format / language) changes
+  // Sync studio language & reset preview guides when opening a new item or switching app language
   useEffect(() => {
-    setPreviewState('loading');
-  }, [previewUrl, previewNonce]);
+    setPosterLang(appLang);
+    setShowSafeZones(false);
+  }, [appLang, item?.type, item?.data.id]);
 
-  // Verify signed HttpOnly admin session cookie
+  // Hydrate copy instantaneously on open / language / duration switch:
+  // 1) Check localStorage AI cache first (0 tokens!)
+  // 2) Otherwise build deterministic instant template copy (0 tokens!)
   useEffect(() => {
     if (!item) return;
+    setAiError(null);
+    const cacheKey = buildStudioAiCacheKey(item, posterLang, durationSec);
+    const cached = readStudioAiCache(cacheKey);
+    if (cached) {
+      setIgCaption(cached.igCaption);
+      setTiktokParts(cached.tiktokScript);
+      setIsAiEnhanced(true);
+      return;
+    }
+
+    const instant = buildInstantStudioCopy(
+      item,
+      posterLang,
+      durationSec,
+      CLUBS_BY_ID,
+      matchAnalytics
+    );
+    setIgCaption(instant.igCaption);
+    setTiktokParts(instant.tiktokScript);
+    setIsAiEnhanced(false);
+  }, [item, posterLang, durationSec, matchAnalytics]);
+
+  // Render live pixel-exact HTML5 Canvas preview whenever format, language, item, or safe-zone toggle changes
+  useEffect(() => {
+    if (!item || !canvasRef.current) return;
     let cancelled = false;
-    checkAdminAuthStatus().then((status) => {
-      if (!cancelled) setIsAdmin(status.authenticated);
+    setIsRenderingCanvas(true);
+
+    void renderAppleGraphicToCanvas(canvasRef.current, {
+      item,
+      format,
+      lang: posterLang,
+      clubsById: CLUBS_BY_ID,
+      matchAnalytics,
+      showSafeZoneGuides: format === '9:16' && showSafeZones,
+    }).finally(() => {
+      if (!cancelled) setIsRenderingCanvas(false);
     });
+
     return () => {
       cancelled = true;
     };
-  }, [item]);
+  }, [item, format, posterLang, matchAnalytics, showSafeZones]);
 
-  // Sync poster language with app language when modal opens for a new item
+  // Escape key & scroll lock
   useEffect(() => {
     if (!item) return;
-    setPosterLang(appLang);
-  }, [item, appLang]);
-
-  // Regenerate editable copy whenever item or posterLang changes
-  useEffect(() => {
-    if (!item) return;
-    const generated = buildStudioCopy(item, posterLang, CLUBS_BY_ID);
-    setIgCaption(generated.igCaption);
-    setTiktokScript(generated.tiktokScript);
-  }, [item, posterLang]);
-
-  // ESC & scroll lock
-  useEffect(() => {
-    if (!item) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    window.addEventListener('keydown', onKeyDown);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [item, onClose]);
 
+  const t = TRANSLATIONS[appLang];
+  const layoutMetrics = useMemo(() => getGraphicLayoutMetrics(format), [format]);
+
   if (!item) return null;
 
-  const writeClipboard = async (text: string): Promise<boolean> => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // fall through to legacy copy
-    }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
+  const handleCopyIg = async () => {
+    const ok = await copyTextToClipboard(igCaption);
+    if (ok) {
+      setCopiedKey('ig');
+      setTimeout(() => setCopiedKey((c) => (c === 'ig' ? null : c)), 1800);
+      onNotify(t.studioModal.toastIgCopied, 'sapphire');
+    } else {
+      onNotify(t.shareCopy.copyFailedToast, 'gold');
     }
   };
 
-  const copyToClipboard = async (text: string, toastMessage: string) => {
-    await writeClipboard(text);
-    onNotify(toastMessage, 'lime');
+  const handleCopyTikTok = async () => {
+    const formatted = formatStudioTikTokScript(tiktokParts, posterLang, durationSec);
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      setCopiedKey('tt');
+      setTimeout(() => setCopiedKey((c) => (c === 'tt' ? null : c)), 1800);
+      onNotify(t.studioModal.toastTiktokCopied, 'sapphire');
+    } else {
+      onNotify(t.shareCopy.copyFailedToast, 'gold');
+    }
   };
 
   const handleDownloadPng = async () => {
-    setBusy('png');
-    try {
-      await downloadOgPoster(item, format, posterLang, CLUBS_BY_ID);
-      onNotify(uiT.studioModal.toastPngDownloaded, 'cyan');
-    } catch {
-      // Canvas fallback keeps the download working without the API
-      const ok = await exportStudioPosterPng(item, format, posterLang, CLUBS_BY_ID);
-      onNotify(ok ? uiT.studioModal.toastPngDownloaded : uiT.studioModal.toastPngFailed, ok ? 'cyan' : 'lime');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleDownloadPack = async () => {
-    setBusy('pack');
-    if (format !== '9:16') setFormat('9:16');
-    const script = formatTikTokScriptForCopy(tiktokScript);
-    try {
-      await downloadOgPoster(item, '9:16', posterLang, CLUBS_BY_ID);
-    } catch {
-      await exportStudioPosterPng(item, '9:16', posterLang, CLUBS_BY_ID);
-    }
-    await writeClipboard(script);
-    onNotify(uiT.studioModal.toastPackReady, 'lime');
-    setBusy(null);
-  };
-
-  const handleAdminToggle = async () => {
-    if (isAdmin) {
-      await logoutAdmin();
-      setIsAdmin(false);
-      return;
-    }
-    const entered = window.prompt(uiT.studioModal.adminPrompt)?.trim();
-    if (!entered) return;
-    const res = await loginAdmin(entered);
-    if (res.ok) {
-      setIsAdmin(true);
-      onNotify(uiT.studioModal.toastAdminOn, 'lime');
-    } else {
-      onNotify(res.error || uiT.studioModal.toastAdminInvalid, 'cyan');
-    }
-  };
-
-  const handleQueue = async () => {
-    if (!isAdmin) return;
-    setBusy('queue');
-    const ok = await queueInstagramPost({
-      type: item.type,
-      itemId: item.data.id,
-      format: format === '9:16' ? 'tiktok' : 'ig',
+    if (isExportingPng) return;
+    setIsExportingPng(true);
+    const res = await downloadAppleGraphicPng({
+      item,
+      format,
       lang: posterLang,
-      caption: igCaption,
-      tiktokScript: formatTikTokScriptForCopy(tiktokScript),
-      graphicUrl: previewUrl,
+      clubsById: CLUBS_BY_ID,
+      matchAnalytics,
     });
-    onNotify(
-      ok ? uiT.studioModal.toastQueued : uiT.studioModal.toastQueueFailed,
-      ok ? 'lime' : 'cyan'
-    );
-    setBusy(null);
+    setIsExportingPng(false);
+    if (res.ok) {
+      onNotify(
+        `${t.studioModal.toastPngDownloaded} (${res.width}×${res.height})`,
+        'sapphire'
+      );
+    } else {
+      onNotify(t.studioModal.toastPngFailed, 'gold');
+    }
   };
+
+  const handleTikTokPack = async () => {
+    if (isExportingPack) return;
+    setIsExportingPack(true);
+    setFormat('9:16');
+    const formattedScript = formatStudioTikTokScript(
+      tiktokParts,
+      posterLang,
+      durationSec
+    );
+    const [copied, pngRes] = await Promise.all([
+      copyTextToClipboard(formattedScript),
+      downloadAppleGraphicPng({
+        item,
+        format: '9:16',
+        lang: posterLang,
+        clubsById: CLUBS_BY_ID,
+        matchAnalytics,
+      }),
+    ]);
+    setIsExportingPack(false);
+    if (pngRes.ok && copied) {
+      setCopiedKey('tt');
+      setTimeout(() => setCopiedKey((c) => (c === 'tt' ? null : c)), 2000);
+      onNotify(t.studioModal.toastPackReady, 'gold');
+    } else if (pngRes.ok) {
+      onNotify(t.studioModal.toastPngDownloaded, 'sapphire');
+    } else {
+      onNotify(t.studioModal.toastPngFailed, 'gold');
+    }
+  };
+
+  /**
+   * STRICT ON-DEMAND GEMINI AI COPYWRITER:
+   * Only runs when the user explicitly clicks "Ulepsz opis i skrypt przez Gemini AI (15s / 30s)".
+   * Saves the output into localStorage so reopening or switching languages never spends tokens twice.
+   */
+  const handleEnhanceWithGeminiAi = async () => {
+    if (isGeneratingAi) return;
+    setIsGeneratingAi(true);
+    setAiError(null);
+    try {
+      let headline = '';
+      let details = '';
+      if (item.type === 'news') {
+        headline = item.data.title[posterLang];
+        details = `${item.data.teaser[posterLang]} ${item.data.summary[posterLang]} (Source: ${item.data.sourceName})`;
+      } else if (item.type === 'transfer') {
+        const from =
+          CLUBS_BY_ID[item.data.fromClubId]?.name ??
+          item.data.fromClub ??
+          item.data.fromClubId;
+        const to =
+          CLUBS_BY_ID[item.data.toClubId]?.name ??
+          item.data.toClub ??
+          item.data.toClubId;
+        headline = `${item.data.playerName}: ${from} -> ${to}`;
+        details = `${item.data.fee[posterLang]} | Reliability ${item.data.reliability}/10 | ${item.data.sourceNote[posterLang]}`;
+      } else {
+        const summary = extractMatchValuePosterData(
+          item.data,
+          matchAnalytics,
+          CLUBS_BY_ID,
+          posterLang
+        );
+        headline = `${summary.homeName} vs ${summary.awayName} (${summary.leagueName})`;
+        details = `Kickoff: ${summary.kickoffText}. Top streak: ${summary.topStreakTeam} ${summary.topStreakLabel} (${summary.topStreakRatio}). Best Value: ${summary.bestValueLabel} (${summary.bestValueBadgeLine}). 1-X-2: ${summary.probabilities.home}%/${summary.probabilities.draw}%/${summary.probabilities.away}%.`;
+      }
+
+      const res = await fetch('/api/ai/social', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: item.type,
+          headline,
+          details,
+          targetLang: posterLang,
+          durationSec,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        igCaption?: string;
+        hook?: string;
+        core?: string;
+        cta?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+
+      const nextCaption = data.igCaption?.trim() || igCaption;
+      const nextScript: TikTokScriptParts = {
+        hook: data.hook?.trim() || tiktokParts.hook,
+        core: data.core?.trim() || tiktokParts.core,
+        cta: data.cta?.trim() || tiktokParts.cta,
+      };
+
+      setIgCaption(nextCaption);
+      setTiktokParts(nextScript);
+      setIsAiEnhanced(true);
+
+      const cacheKey = buildStudioAiCacheKey(item, posterLang, durationSec);
+      writeStudioAiCache(cacheKey, {
+        igCaption: nextCaption,
+        tiktokScript: nextScript,
+        cachedAt: new Date().toISOString(),
+        durationSec,
+      });
+
+      onNotify(t.studioModal.toastAiGenerated, 'gold');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI generation failed.';
+      setAiError(msg);
+      onNotify(msg, 'gold');
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
+
+  const templateBadge =
+    item.type === 'news'
+      ? t.studioModal.posterNewsTag
+      : item.type === 'transfer'
+      ? t.studioModal.posterTransferTag
+      : t.studioModal.posterPickTag;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/85 backdrop-blur-md"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-black/75 backdrop-blur-xl animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-modal-title"
+      data-testid="social-studio-modal"
+      onClick={onClose}
     >
       <div
-        className="relative w-full max-w-6xl max-h-[92dvh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-[#111520] border-t sm:border border-white/15 shadow-2xl"
+        className="relative w-full max-w-6xl max-h-[94vh] flex flex-col rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#0B0C10]/96 border border-black/10 dark:border-white/12 shadow-[0_32px_90px_rgba(0,0,0,0.55)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Header — always pinned and reachable */}
-        <div className="shrink-0 z-20 px-4 sm:px-7 py-3.5 sm:py-4 bg-[#111520]/95 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-[#C6FF00] text-[#07090E] flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" aria-hidden="true" />
-            </span>
+        {/* Top Frosted Glass Header */}
+        <div className="flex items-center justify-between gap-4 px-5 sm:px-7 py-4 border-b border-black/[0.06] dark:border-white/[0.08] bg-white/80 dark:bg-[#101219]/90 backdrop-blur-2xl shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0A84FF] via-[#5E5CE6] to-[#FFB340] flex items-center justify-center text-white shadow-md shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
             <div className="min-w-0">
-              <h2
-                id="studio-modal-title"
-                className="font-display font-extrabold uppercase text-xl sm:text-2xl leading-none text-white truncate"
-              >
-                {uiT.studioModal.title}
-              </h2>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                {uiT.studioModal.subtitle}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2
+                  id="studio-modal-title"
+                  className="font-display font-extrabold text-lg sm:text-xl tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] truncate"
+                >
+                  {t.studioModal.title}
+                </h2>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-[#0A84FF]/12 text-[#0A84FF] dark:text-[#64D2FF] border border-[#0A84FF]/25">
+                  {templateBadge}
+                </span>
+              </div>
+              <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                {t.studioModal.subtitle}
               </p>
             </div>
           </div>
@@ -238,331 +356,352 @@ export function SocialStudioModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label={uiT.studioModal.close}
-            className="w-10 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-white cursor-pointer shrink-0"
+            aria-label={t.studioModal.close}
+            className="w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.12] dark:hover:bg-white/[0.15] text-[#1D1D1F] dark:text-[#F5F5F7] flex items-center justify-center transition-colors shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Two-Column Studio Workspace — smooth internal scroll without horizontal overflow */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-safe">
-          <div className="p-4 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-7 items-start">
-          {/* LEFT COLUMN: Controls + Live Graphic Preview */}
-          <div className="lg:col-span-5 space-y-4 min-w-0">
-            {/* Format + Graphic Language Switchers */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div
-                role="group"
-                aria-label={uiT.studioModal.formatLabel}
-                className="inline-flex flex-wrap items-center p-1 rounded-xl bg-[#07090E] border border-white/10 max-w-full"
-              >
+        {/* Main 2-Column Workspace */}
+        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12">
+          {/* LEFT COLUMN: Live HTML5 Canvas Poster Preview + PNG Downloads */}
+          <div className="lg:col-span-5 p-4 sm:p-6 bg-[#ECECF0]/80 dark:bg-[#07080B] border-b lg:border-b-0 lg:border-r border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-4">
+            {/* Format & Language Controls */}
+            <div className="flex flex-col gap-2.5">
+              {/* Format Segmented Switch */}
+              <div className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.06] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => setFormat('4:5')}
-                  aria-pressed={format === '4:5'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  data-testid="studio-format-4-5"
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold transition-all ${
                     format === '4:5'
-                      ? 'bg-[#C6FF00] text-[#07090E]'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-white dark:bg-[#1C1D24] text-[#1D1D1F] dark:text-white shadow-sm'
+                      : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
                 >
-                  <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Instagram 4:5</span>
+                  <Instagram className="w-3.5 h-3.5 text-[#FFB340] shrink-0" />
+                  <span className="truncate">IG 4:5</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormat('9:16')}
-                  aria-pressed={format === '9:16'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  data-testid="studio-format-9-16"
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-semibold transition-all ${
                     format === '9:16'
-                      ? 'bg-[#C6FF00] text-[#07090E]'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-white dark:bg-[#1C1D24] text-[#1D1D1F] dark:text-white shadow-sm'
+                      : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
                 >
-                  <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>TikTok / Reels 9:16</span>
+                  <Film className="w-3.5 h-3.5 text-[#0A84FF] shrink-0" />
+                  <span className="truncate">TikTok 9:16</span>
                 </button>
               </div>
 
-              {/* Independent Poster Language Switcher */}
-              <div
-                role="group"
-                aria-label={uiT.studioModal.posterLangLabel}
-                className="inline-flex items-center p-1 rounded-xl bg-[#07090E] border border-white/10"
-              >
-                <button
-                  type="button"
-                  onClick={() => setPosterLang('pl')}
-                  aria-pressed={posterLang === 'pl'}
-                  className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold cursor-pointer ${
-                    posterLang === 'pl'
-                      ? 'bg-[#00E5FF] text-[#07090E]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
+              {/* Language Switch + Resolution Badge */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08]">
+                  {(['pl', 'en'] as const).map((lng) => (
+                    <button
+                      key={lng}
+                      type="button"
+                      onClick={() => setPosterLang(lng)}
+                      data-testid={`studio-lang-${lng}`}
+                      className={`px-3 py-1 rounded-[10px] text-[11px] font-bold uppercase tracking-wider transition-all ${
+                        posterLang === lng
+                          ? 'bg-[#0A84FF] text-white shadow-sm'
+                          : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
+                      }`}
+                    >
+                      {lng.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+
+                <span
+                  data-testid="studio-resolution-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-white/80 dark:bg-white/[0.06] text-[#1D1D1F] dark:text-[#D1D1D6] border border-black/[0.06] dark:border-white/[0.1]"
                 >
-                  PL
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPosterLang('en')}
-                  aria-pressed={posterLang === 'en'}
-                  className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold cursor-pointer ${
-                    posterLang === 'en'
-                      ? 'bg-[#00E5FF] text-[#07090E]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  EN
-                </button>
+                  {layoutMetrics.width} × {layoutMetrics.height} px
+                </span>
               </div>
+
+              {/* TikTok Safe Zone Preview Toggle (visible in 9:16 mode) */}
+              {format === '9:16' && (
+                <button
+                  type="button"
+                  onClick={() => setShowSafeZones((prev) => !prev)}
+                  data-testid="studio-safe-zones-toggle"
+                  className={`flex items-center justify-between gap-2 w-full px-3 py-2 rounded-xl text-[11px] font-semibold border transition-all ${
+                    showSafeZones
+                      ? 'bg-[#FF375F]/12 text-[#FF375F] border-[#FF375F]/35'
+                      : 'bg-white/70 dark:bg-white/[0.05] text-[#6E6E73] dark:text-[#A1A1AA] border-black/[0.06] dark:border-white/[0.08] hover:border-[#0A84FF]/40'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Eye className="w-3.5 h-3.5" />
+                    {t.studioModal.safeZonesToggle}
+                  </span>
+                  <span className="font-mono text-[10px] uppercase">
+                    {showSafeZones ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {/* Resolution Indicator */}
-            <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-400 px-1">
-              <span>
-                {format === '4:5'
-                  ? uiT.studioModal.formatIg
-                  : uiT.studioModal.formatTiktok}
-              </span>
-              <span className="text-[#00E5FF]">
-                {posterLang.toUpperCase()} PREVIEW
-              </span>
-            </div>
-
-            {/* Live Graphic Preview Frame */}
-            <div className="flex justify-center">
+            {/* Live Pixel-Exact HTML5 Canvas Stage */}
+            <div className="flex-1 flex items-center justify-center py-1">
               <div
-                data-testid="studio-poster-preview"
-                data-format={format}
-                data-lang={posterLang}
-                className={`w-full rounded-2xl overflow-hidden border border-white/20 shadow-2xl transition-all duration-200 ${
+                className={`relative rounded-[22px] overflow-hidden border border-black/15 dark:border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.45)] bg-[#050507] transition-all duration-300 ${
                   format === '4:5'
-                    ? 'max-w-[360px] aspect-[4/5]'
-                    : 'max-w-[310px] aspect-[9/16]'
+                    ? 'w-full max-w-[330px] aspect-[4/5]'
+                    : 'w-full max-w-[260px] aspect-[9/16]'
                 }`}
               >
-                <div className="relative w-full h-full bg-[#07090E]">
-                  {previewState !== 'error' && (
-                    <img
-                      key={`${previewUrl}-${previewNonce}`}
-                      src={previewUrl}
-                      alt={`${item.type} ${posterLang.toUpperCase()} ${format}`}
-                      onLoad={() => setPreviewState('ready')}
-                      onError={() => setPreviewState('error')}
-                      className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
-                        previewState === 'ready' ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    />
-                  )}
-                  {previewState === 'loading' && (
-                    <div
-                      role="status"
-                      aria-label={uiT.studioModal.previewLoading}
-                      className="absolute inset-0 overflow-hidden bg-[#111520]"
-                    >
-                      <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.4s_infinite] bg-gradient-to-r from-transparent via-white/10 to-transparent" />
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                        <Loader2 className="w-5 h-5 animate-spin text-[#C6FF00]" aria-hidden="true" />
-                        <span>{uiT.studioModal.previewLoading}</span>
-                      </div>
-                    </div>
-                  )}
-                  {previewState === 'error' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-xs text-slate-300">
-                      <span>{uiT.studioModal.previewError}</span>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewNonce((n) => n + 1)}
-                        className="px-3 py-1.5 rounded-lg bg-[#C6FF00] text-[#07090E] font-bold cursor-pointer"
-                      >
-                        {uiT.studioModal.retry}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <canvas
+                  ref={canvasRef}
+                  data-testid="apple-graphic-canvas"
+                  className="w-full h-full block object-contain"
+                />
+                {isRenderingCanvas && (
+                  <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 text-[#FFB340] animate-spin" />
+                  </div>
+                )}
               </div>
+            </div>
+
+            {/* Primary Download & Standout Gold/Sapphire "Paczka TikTok (PNG + Skrypt)" Buttons */}
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleTikTokPack()}
+                disabled={isExportingPack}
+                data-testid="studio-tiktok-pack-btn"
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#0A84FF] via-[#2F6BFF] to-[#FFB340] text-white font-bold text-sm shadow-[0_12px_28px_rgba(10,132,255,0.35)] hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {isExportingPack ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Package className="w-4 h-4" />
+                )}
+                <span>{t.studioModal.downloadPackBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleDownloadPng()}
+                disabled={isExportingPng}
+                data-testid="studio-download-png-btn"
+                className="w-full py-3 px-4 rounded-2xl bg-[#1D1D1F] dark:bg-white text-white dark:text-[#050507] font-bold text-xs sm:text-sm hover:opacity-90 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {isExportingPng ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>
+                  {t.studioModal.downloadPngBtn} ({layoutMetrics.width}×{layoutMetrics.height})
+                </span>
+              </button>
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Editable Caption + 15s TikTok Voiceover Script + Actions */}
-          <div className="lg:col-span-7 space-y-5 min-w-0">
-            {/* Editable Instagram Caption */}
-            <div className="space-y-2">
-              <label
-                htmlFor="studio-ig-caption"
-                className="block font-display font-bold uppercase tracking-wider text-sm text-slate-200"
+          {/* RIGHT COLUMN: Zero-Token Instant Copy + Strict On-Demand Gemini AI Enhancer */}
+          <div className="lg:col-span-7 p-4 sm:p-6 flex flex-col gap-5 bg-white/75 dark:bg-[#0D0F15]/90">
+            {/* Strict On-Demand AI Action Bar + 15s / 30s Duration Switch */}
+            <div className="rounded-2xl p-4 bg-[#F5F5F7] dark:bg-[#141720] border border-black/[0.06] dark:border-white/[0.09] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Zero-token vs Cached AI Status */}
+                <span
+                  data-testid="studio-copy-source-badge"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    isAiEnhanced
+                      ? 'bg-[#30D158]/12 text-[#1E8E3E] dark:text-[#30D158] border-[#30D158]/30'
+                      : 'bg-[#0A84FF]/10 text-[#0A84FF] dark:text-[#64D2FF] border-[#0A84FF]/25'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {isAiEnhanced
+                    ? t.studioModal.aiCachedBadge
+                    : t.studioModal.zeroTokenBadge}
+                </span>
+
+                {/* 15s / 30s Segmented Switch */}
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
+                    {t.studioModal.durationLabel}:
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08]">
+                    {([15, 30] as const).map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setDurationSec(sec)}
+                        data-testid={`studio-duration-${sec}`}
+                        className={`px-2.5 py-1 rounded-[10px] text-[11px] font-mono font-bold transition-all ${
+                          durationSec === sec
+                            ? 'bg-white dark:bg-[#232735] text-[#1D1D1F] dark:text-white shadow-sm'
+                            : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Explicit On-Demand Gemini AI Button */}
+              <button
+                type="button"
+                onClick={() => void handleEnhanceWithGeminiAi()}
+                disabled={isGeneratingAi}
+                data-testid="studio-ai-enhance-btn"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#0A84FF]/12 hover:bg-[#0A84FF]/20 dark:bg-[#0A84FF]/18 dark:hover:bg-[#0A84FF]/26 text-[#0066CC] dark:text-[#64D2FF] border border-[#0A84FF]/30 font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                {uiT.studioModal.igCaptionLabel}
-              </label>
+                {isGeneratingAi ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4 text-[#FFB340]" />
+                )}
+                <span>
+                  {isGeneratingAi
+                    ? t.studioModal.aiGeneratingBtn
+                    : isAiEnhanced
+                    ? `${t.studioModal.aiRegenerateBtn} (${durationSec}s)`
+                    : t.studioModal.aiGenerateBtn}
+                </span>
+              </button>
+
+              {aiError && (
+                <p className="text-xs text-[#FF375F] font-medium px-1">{aiError}</p>
+              )}
+            </div>
+
+            {/* Instagram Caption Card */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="studio-ig-caption"
+                  className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#A1A1AA] flex items-center gap-1.5"
+                >
+                  <Instagram className="w-3.5 h-3.5 text-[#FFB340]" />
+                  {t.studioModal.igCaptionLabel}
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[11px] font-mono text-[#86868B]">
+                    {igCaption.length} {t.studioModal.charCounter}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIg()}
+                    data-testid="studio-copy-ig-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.11] dark:hover:bg-white/[0.14] text-[#1D1D1F] dark:text-white transition-colors"
+                  >
+                    {copiedKey === 'ig' ? (
+                      <Check className="w-3.5 h-3.5 text-[#30D158]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {t.studioModal.copyIgBtn}
+                  </button>
+                </div>
+              </div>
               <textarea
                 id="studio-ig-caption"
                 rows={6}
                 value={igCaption}
                 onChange={(e) => setIgCaption(e.target.value)}
-                className="w-full rounded-xl bg-[#07090E] border border-white/15 p-3.5 text-sm text-slate-100 leading-relaxed focus:border-[#C6FF00] focus:outline-none resize-y"
+                className="w-full rounded-2xl p-3.5 text-sm leading-relaxed bg-[#F5F5F7] dark:bg-[#141720] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-2 focus:ring-[#0A84FF]/40 resize-y"
               />
-              <div
-                data-testid="ig-char-counter"
-                className={`text-right font-mono-num text-[11px] ${
-                  igCaption.length > 2200 ? 'text-[#FF3B30]' : 'text-slate-400'
-                }`}
-              >
-                {igCaption.length} / 2200 {uiT.studioModal.charCounter}
-              </div>
             </div>
 
-            {/* Editable 15s TikTok Voiceover Script */}
-            <div className="space-y-3 rounded-2xl bg-[#07090E]/80 border border-white/10 p-4 sm:p-5">
-              <div className="font-display font-bold uppercase tracking-wider text-sm text-[#00E5FF]">
-                {uiT.studioModal.tiktokScriptLabel}
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="tiktok-hook"
-                  className="block font-mono-num text-xs font-bold text-[#C6FF00]"
-                >
-                  {uiT.studioModal.hookLabel}
-                </label>
-                <textarea
-                  id="tiktok-hook"
-                  rows={2}
-                  value={tiktokScript.hook}
-                  onChange={(e) =>
-                    setTiktokScript((prev) => ({ ...prev, hook: e.target.value }))
-                  }
-                  className="w-full rounded-lg bg-[#111520] border border-white/10 px-3 py-2 text-sm text-slate-100 focus:border-[#C6FF00] focus:outline-none resize-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="tiktok-core"
-                  className="block font-mono-num text-xs font-bold text-[#00E5FF]"
-                >
-                  {uiT.studioModal.coreLabel}
-                </label>
-                <textarea
-                  id="tiktok-core"
-                  rows={3}
-                  value={tiktokScript.core}
-                  onChange={(e) =>
-                    setTiktokScript((prev) => ({ ...prev, core: e.target.value }))
-                  }
-                  className="w-full rounded-lg bg-[#111520] border border-white/10 px-3 py-2 text-sm text-slate-100 focus:border-[#C6FF00] focus:outline-none resize-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="tiktok-cta"
-                  className="block font-mono-num text-xs font-bold text-amber-400"
-                >
-                  {uiT.studioModal.ctaLabel}
-                </label>
-                <textarea
-                  id="tiktok-cta"
-                  rows={2}
-                  value={tiktokScript.cta}
-                  onChange={(e) =>
-                    setTiktokScript((prev) => ({ ...prev, cta: e.target.value }))
-                  }
-                  className="w-full rounded-lg bg-[#111520] border border-white/10 px-3 py-2 text-sm text-slate-100 focus:border-[#C6FF00] focus:outline-none resize-none"
-                />
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() =>
-                  copyToClipboard(igCaption, uiT.studioModal.toastIgCopied)
-                }
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Copy className="w-4 h-4 text-[#C6FF00]" aria-hidden="true" />
-                <span>{uiT.studioModal.copyIgBtn}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  copyToClipboard(
-                    formatTikTokScriptForCopy(tiktokScript),
-                    uiT.studioModal.toastTiktokCopied
-                  )
-                }
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Copy className="w-4 h-4 text-[#00E5FF]" aria-hidden="true" />
-                <span>{uiT.studioModal.copyTiktokBtn}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadPng}
-                disabled={busy !== null}
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#C6FF00] hover:bg-[#d6ff3d] text-xs font-extrabold text-[#07090E] transition-colors cursor-pointer whitespace-nowrap shadow-[0_0_24px_-8px_rgba(198,255,0,0.75)]"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span>{uiT.studioModal.downloadPngBtn}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadPack}
-                disabled={busy !== null}
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#00E5FF] hover:bg-[#4df0ff] disabled:opacity-60 text-xs font-extrabold text-[#07090E] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <PackageOpen className="w-4 h-4" aria-hidden="true" />
-                <span>{uiT.studioModal.downloadPackBtn}</span>
-              </button>
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleQueue}
-                  disabled={busy !== null || !igCaption.trim()}
-                  className="sm:col-span-2 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-60 border border-[#C6FF00]/50 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <ListPlus className="w-4 h-4 text-[#C6FF00]" aria-hidden="true" />
-                  <span>{busy === 'queue' ? uiT.studioModal.queueingBtn : uiT.studioModal.queueBtn}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-3 text-[11px]">
-              {isAdmin && (
-                <span className="px-1.5 py-0.5 rounded bg-[#C6FF00] text-[#07090E] font-mono-num font-bold">
-                  {uiT.studioModal.adminBadge}
+            {/* TikTok Script Card ([HOOK 0-3s], [TREŚĆ], [PYTANIE]) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#A1A1AA] flex items-center gap-1.5">
+                  <Film className="w-3.5 h-3.5 text-[#0A84FF]" />
+                  {t.studioModal.tiktokScriptLabel} ({durationSec}s)
                 </span>
-              )}
-              {onOpenAdminPanel && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenAdminPanel();
-                  }}
-                  className="text-[#00E5FF] hover:underline cursor-pointer"
+                  onClick={() => void handleCopyTikTok()}
+                  data-testid="studio-copy-tt-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#0A84FF]/12 hover:bg-[#0A84FF]/20 text-[#0066CC] dark:text-[#64D2FF] border border-[#0A84FF]/25 transition-colors"
                 >
-                  /admin
+                  {copiedKey === 'tt' ? (
+                    <Check className="w-3.5 h-3.5 text-[#30D158]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {t.studioModal.copyTiktokBtn}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handleAdminToggle}
-                className="text-slate-500 hover:text-slate-300 underline cursor-pointer"
-              >
-                {isAdmin ? uiT.studioModal.adminLogout : uiT.studioModal.adminLogin}
-              </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {/* [HOOK 0-3s] */}
+                <div className="rounded-2xl p-3 bg-[#F5F5F7] dark:bg-[#141720] border border-black/[0.07] dark:border-white/[0.09]">
+                  <label
+                    htmlFor="studio-tt-hook"
+                    className="block text-[11px] font-mono font-bold text-[#FFB340] mb-1.5"
+                  >
+                    {t.studioModal.hookLabel}
+                  </label>
+                  <textarea
+                    id="studio-tt-hook"
+                    rows={2}
+                    value={tiktokParts.hook}
+                    onChange={(e) =>
+                      setTiktokParts((prev) => ({ ...prev, hook: e.target.value }))
+                    }
+                    className="w-full bg-transparent text-sm leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none resize-none"
+                  />
+                </div>
+
+                {/* [TREŚĆ] */}
+                <div className="rounded-2xl p-3 bg-[#F5F5F7] dark:bg-[#141720] border border-black/[0.07] dark:border-white/[0.09]">
+                  <label
+                    htmlFor="studio-tt-core"
+                    className="block text-[11px] font-mono font-bold text-[#0A84FF] dark:text-[#64D2FF] mb-1.5"
+                  >
+                    {t.studioModal.coreLabel} ({durationSec === 30 ? '3-27s' : '3-12s'})
+                  </label>
+                  <textarea
+                    id="studio-tt-core"
+                    rows={durationSec === 30 ? 4 : 3}
+                    value={tiktokParts.core}
+                    onChange={(e) =>
+                      setTiktokParts((prev) => ({ ...prev, core: e.target.value }))
+                    }
+                    className="w-full bg-transparent text-sm leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none resize-y"
+                  />
+                </div>
+
+                {/* [PYTANIE] */}
+                <div className="rounded-2xl p-3 bg-[#F5F5F7] dark:bg-[#141720] border border-black/[0.07] dark:border-white/[0.09]">
+                  <label
+                    htmlFor="studio-tt-cta"
+                    className="block text-[11px] font-mono font-bold text-[#30D158] mb-1.5"
+                  >
+                    {t.studioModal.ctaLabel} ({durationSec === 30 ? '27-30s' : '12-15s'})
+                  </label>
+                  <textarea
+                    id="studio-tt-cta"
+                    rows={2}
+                    value={tiktokParts.cta}
+                    onChange={(e) =>
+                      setTiktokParts((prev) => ({ ...prev, cta: e.target.value }))
+                    }
+                    className="w-full bg-transparent text-sm leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none resize-none"
+                  />
+                </div>
+              </div>
             </div>
-          </div>
           </div>
         </div>
       </div>
     </div>
   );
-}
+};

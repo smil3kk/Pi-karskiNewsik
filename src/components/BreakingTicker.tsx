@@ -1,95 +1,223 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { Language, NewsArticle } from '../types/portal';
+import { useMemo } from 'react';
+import { TrendingUp } from 'lucide-react';
+import type {
+  Language,
+  MatchMathAnalytics,
+  MatchPick,
+  NewsArticle,
+} from '../types/portal';
 import { TRANSLATIONS } from '../data/translations';
+import { buildTickerItems, type TickerItem } from '../utils/liveAwareness';
 
 interface BreakingTickerProps {
   articles: NewsArticle[];
+  picks: MatchPick[];
+  analyticsMap: Record<string, MatchMathAnalytics>;
   lang: Language;
   onSelectArticle: (article: NewsArticle) => void;
+  onSelectMatch: (pick: MatchPick) => void;
+}
+
+function TickerItemButton({
+  item,
+  onSelectArticle,
+  onSelectMatch,
+  isDuplicate = false,
+}: {
+  item: TickerItem;
+  onSelectArticle: (article: NewsArticle) => void;
+  onSelectMatch: (pick: MatchPick) => void;
+  isDuplicate?: boolean;
+}) {
+  const tabIndex = isDuplicate ? -1 : 0;
+
+  if (item.kind === 'live-match') {
+    return (
+      <button
+        type="button"
+        tabIndex={tabIndex}
+        data-testid={isDuplicate ? undefined : 'ticker-live-match-item'}
+        onClick={() => onSelectMatch(item.pick)}
+        className="inline-flex items-center gap-2 px-3 py-1 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 whitespace-nowrap group"
+      >
+        <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wide text-[#D70039] dark:text-[#FF375F]">
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot"
+            aria-hidden="true"
+          />
+          <span>{item.badge}</span>
+        </span>
+        <span className="text-[12px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors">
+          {item.text}
+        </span>
+        <span className="font-mono-num tabular-nums text-[12px] font-bold text-[#0A84FF]">
+          {item.scoreText}
+        </span>
+      </button>
+    );
+  }
+
+  if (item.kind === 'value-pick') {
+    return (
+      <button
+        type="button"
+        tabIndex={tabIndex}
+        data-testid={isDuplicate ? undefined : 'ticker-value-pick-item'}
+        onClick={() => onSelectMatch(item.pick)}
+        className="inline-flex items-center gap-2 px-3 py-1 rounded-full hover:bg-[#FFB340]/[0.10] transition-colors cursor-pointer shrink-0 whitespace-nowrap group"
+      >
+        <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider text-[#9A5B00] dark:text-[#FFB340]">
+          <TrendingUp className="w-3 h-3" aria-hidden="true" />
+          <span>{item.badge}:</span>
+        </span>
+        <span className="text-[12px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#FFB340] transition-colors">
+          {item.text}
+        </span>
+        <span className="font-mono-num tabular-nums text-[11px] font-bold text-[#9A5B00] dark:text-[#FFB340]">
+          {item.edgeText}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      tabIndex={tabIndex}
+      data-testid={isDuplicate ? undefined : 'ticker-headline-item'}
+      onClick={() => onSelectArticle(item.article)}
+      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 whitespace-nowrap group"
+    >
+      <span className="text-[11px] font-semibold text-[#0066CC] dark:text-[#5AC8FA]">
+        {item.tag}
+      </span>
+      <span
+        className="text-black/25 dark:text-white/25 text-[10px]"
+        aria-hidden="true"
+      >
+        ·
+      </span>
+      <span className="text-[12px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] transition-colors">
+        {item.text}
+      </span>
+    </button>
+  );
 }
 
 export function BreakingTicker({
   articles,
+  picks,
+  analyticsMap,
   lang,
   onSelectArticle,
+  onSelectMatch,
 }: BreakingTickerProps) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
   const t = TRANSLATIONS[lang];
 
-  const items = articles.length > 0 ? articles : [];
-
-  useEffect(() => {
-    if (paused || items.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % items.length);
-    }, 5500);
-    return () => window.clearInterval(timer);
-  }, [paused, items.length]);
+  const items = useMemo(
+    () =>
+      buildTickerItems({
+        articles,
+        picks,
+        analyticsMap,
+        lang,
+        maxHeadlines: 10,
+      }),
+    [articles, picks, analyticsMap, lang]
+  );
 
   if (items.length === 0) return null;
 
-  const current = items[activeIndex % items.length];
+  const hasLiveMatches = items.some((i) => i.kind === 'live-match');
+  const badgeText = hasLiveMatches
+    ? t.liveAwareness.tickerLiveBadge
+    : t.liveAwareness.tickerBreakingBadge;
 
-  const handlePrev = () => {
-    setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
-  };
-
-  const handleNext = () => {
-    setActiveIndex((prev) => (prev + 1) % items.length);
-  };
+  // Dynamic duration so marquee pace stays smooth and calm regardless of item count
+  const durationSeconds = Math.max(36, Math.min(84, items.length * 6.5));
 
   return (
     <div
-      className="w-full bg-[#0C1018] border-b border-white/10"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocusCapture={() => setPaused(true)}
-      onBlurCapture={() => setPaused(false)}
+      data-testid="top-news-ticker"
+      role="region"
+      aria-label={t.liveAwareness.tickerAriaLabel}
+      className="sticky top-0 z-50 w-full h-[34px] bg-white/82 dark:bg-[#07080D]/86 backdrop-blur-2xl border-b border-black/[0.06] dark:border-white/[0.08] transition-colors"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#FF3B30] text-white font-display font-extrabold text-xs tracking-wider uppercase shrink-0">
-            <span
-              className="w-1.5 h-1.5 rounded-full bg-white animate-breaking-dot"
-              aria-hidden="true"
-            />
-            {t.breakingLabel}
-          </span>
-
-          <button
-            type="button"
-            onClick={() => onSelectArticle(current)}
-            className="text-left text-xs sm:text-[13px] font-medium text-slate-200 hover:text-[#C6FF00] transition-colors truncate min-w-0 flex-1 cursor-pointer"
-          >
-            <span className="font-mono-num text-[11px] text-slate-400 mr-2">
-              {current.publishedAgo[lang]}
-            </span>
-            <span>{current.title[lang]}</span>
-          </button>
+      <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center gap-2.5">
+        {/* Left Pinned Pulsing Coral LIVE / BREAKING Anchor */}
+        <div
+          data-testid="ticker-live-badge"
+          className="inline-flex items-center gap-1.5 px-2.5 h-[22px] rounded-full bg-[#FF375F] text-white text-[10px] font-bold tracking-wider uppercase shrink-0 shadow-[0_2px_10px_-2px_rgba(255,55,95,0.65)]"
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-white animate-breaking-dot"
+            aria-hidden="true"
+          />
+          <span>{badgeText}</span>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1 shrink-0">
-          <span className="font-mono-num text-[11px] text-slate-500 mr-1">
-            {activeIndex + 1}/{items.length}
-          </span>
-          <button
-            type="button"
-            onClick={handlePrev}
-            aria-label={t.prevHeadline}
-            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+        {/* Continuous GPU-Accelerated Infinite CSS Marquee (pauses gently on hover) */}
+        <div
+          data-testid="ticker-marquee-viewport"
+          className="ticker-marquee-viewport flex-1 min-w-0 h-full flex items-center"
+        >
+          <div
+            data-testid="ticker-marquee-track"
+            className="ticker-marquee-track items-center"
+            style={{ animationDuration: `${durationSeconds}s` }}
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleNext}
-            aria-label={t.nextHeadline}
-            className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+            {/* Primary Interactive Track */}
+            <div className="flex items-center gap-2 pr-4 shrink-0">
+              {items.map((item, idx) => (
+                <div key={item.id} className="inline-flex items-center gap-2 shrink-0">
+                  <TickerItemButton
+                    item={item}
+                    onSelectArticle={onSelectArticle}
+                    onSelectMatch={onSelectMatch}
+                  />
+                  {idx < items.length - 1 && (
+                    <span
+                      className="text-black/18 dark:text-white/20 text-[10px] select-none"
+                      aria-hidden="true"
+                    >
+                      /
+                    </span>
+                  )}
+                </div>
+              ))}
+              <span
+                className="text-black/18 dark:text-white/20 text-[10px] select-none pl-1"
+                aria-hidden="true"
+              >
+                /
+              </span>
+            </div>
+
+            {/* Seamless Infinite Loop Mirror (hidden from screen readers) */}
+            <div className="flex items-center gap-2 pr-4 shrink-0" aria-hidden="true">
+              {items.map((item, idx) => (
+                <div
+                  key={`${item.id}-dup`}
+                  className="inline-flex items-center gap-2 shrink-0"
+                >
+                  <TickerItemButton
+                    item={item}
+                    onSelectArticle={onSelectArticle}
+                    onSelectMatch={onSelectMatch}
+                    isDuplicate
+                  />
+                  {idx < items.length - 1 && (
+                    <span className="text-black/18 dark:text-white/20 text-[10px] select-none">
+                      /
+                    </span>
+                  )}
+                </div>
+              ))}
+              <span className="text-black/18 dark:text-white/20 text-[10px] select-none pl-1">
+                /
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

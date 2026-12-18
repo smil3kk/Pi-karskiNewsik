@@ -1,5 +1,12 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CLUBS, CLUBS_BY_ID } from '../data/catalog.ts';
+import type { MatchPick, NewsArticle, TransferRumor } from '../types/portal.ts';
+import {
+  extractJsonFromModelText,
+  normalizeLiveFootballPayload,
+  normalizeProbabilities,
+} from './liveDataParser.ts';
 import {
   addUniqueKeyword,
   buildPersonalizedFeed,
@@ -10,220 +17,249 @@ import {
   formatTikTokScriptForCopy,
   getReliabilityTone,
   normalizeKeyword,
-} from './portalLogic';
-import type { Club, NewsArticle, TransferRumor } from '../types/portal';
+} from './portalLogic.ts';
+import { resolveClubDisplay, resolveClubId } from './clubResolver.ts';
 
-const sampleClubs: Club[] = [
+const SAMPLE_ARTICLES: NewsArticle[] = [
   {
-    id: 'barca',
-    name: 'FC Barcelona',
-    shortName: 'FCB',
+    id: 'art-1',
     leagueId: 'la-liga',
-    country: { pl: 'Hiszpania', en: 'Spain' },
-    primaryColor: '#A50044',
-    secondaryColor: '#004D98',
-    stadium: 'Spotify Camp Nou',
-  },
-  {
-    id: 'arsenal',
-    name: 'Arsenal',
-    shortName: 'ARS',
-    leagueId: 'premier-league',
-    country: { pl: 'Anglia', en: 'England' },
-    primaryColor: '#EF0107',
-    secondaryColor: '#FFFFFF',
-    stadium: 'Emirates Stadium',
-  },
-];
-
-const clubsById = Object.fromEntries(sampleClubs.map((c) => [c.id, c]));
-
-const sampleArticles: NewsArticle[] = [
-  {
-    id: 'a1',
-    leagueId: 'la-liga',
-    clubIds: ['barca'],
-    keywords: ['Yamal', 'Lewandowski'],
+    clubIds: ['barcelona'],
+    keywords: ['Barcelona', 'Lewandowski'],
+    isHero: true,
+    isBreaking: true,
     imageAlt: { pl: 'Alt PL', en: 'Alt EN' },
-    publishedAgo: { pl: '10 min temu', en: '10m ago' },
-    minutesAgo: 10,
-    title: { pl: 'Yamal rozbija obronę rywali', en: 'Yamal tears through defense' },
-    highlightWord: { pl: 'rozbija', en: 'tears' },
+    publishedAgo: { pl: '15 min temu', en: '15m ago' },
+    minutesAgo: 15,
+    title: { pl: 'BARCELONA WYGRYWA HIT', en: 'BARCELONA WIN BIG CLASH' },
+    highlightWord: { pl: 'WYGRYWA', en: 'WIN' },
     teaser: { pl: 'Krótki opis PL', en: 'Short teaser EN' },
-    summary: { pl: 'Pełny opis PL', en: 'Full summary EN' },
-    takeaways: { pl: ['Punkt 1'], en: ['Point 1'] },
-    sourceName: 'Mundo Deportivo',
-    sourceUrl: 'https://example.com',
+    summary: { pl: 'Podsumowanie PL', en: 'Summary EN' },
+    takeaways: { pl: ['Wniosek 1'], en: ['Takeaway 1'] },
+    sourceName: 'Live Source',
+    sourceUrl: 'https://example.com/barca',
   },
   {
-    id: 'a2',
+    id: 'art-2',
     leagueId: 'premier-league',
     clubIds: ['arsenal'],
-    keywords: ['Saka'],
+    keywords: ['Arsenal', 'Saka'],
     imageAlt: { pl: 'Alt 2 PL', en: 'Alt 2 EN' },
-    publishedAgo: { pl: '30 min temu', en: '30m ago' },
-    minutesAgo: 30,
-    title: { pl: 'Arsenal naciska w wyścigu o tytuł', en: 'Arsenal push in title race' },
-    highlightWord: { pl: 'tytuł', en: 'title' },
-    teaser: { pl: 'Opis 2 PL', en: 'Teaser 2 EN' },
-    summary: { pl: 'Pełny opis 2 PL', en: 'Full summary 2 EN' },
-    takeaways: { pl: ['Punkt A'], en: ['Point A'] },
-    sourceName: 'The Athletic',
-    sourceUrl: 'https://example.com',
+    publishedAgo: { pl: '40 min temu', en: '40m ago' },
+    minutesAgo: 40,
+    title: { pl: 'ARSENAL LIDEREM', en: 'ARSENAL GO TOP' },
+    highlightWord: { pl: 'LIDEREM', en: 'TOP' },
+    teaser: { pl: 'Saka prowadzi Kanonierów', en: 'Saka leads the Gunners' },
+    summary: { pl: 'Podsumowanie 2 PL', en: 'Summary 2 EN' },
+    takeaways: { pl: ['Wniosek 2'], en: ['Takeaway 2'] },
+    sourceName: 'Live Source 2',
+    sourceUrl: 'https://example.com/arsenal',
   },
 ];
 
-const sampleTransfers: TransferRumor[] = [
+const SAMPLE_TRANSFERS: TransferRumor[] = [
   {
-    id: 't1',
+    id: 'tr-1',
     playerName: 'Florian Wirtz',
     position: 'CAM',
-    age: 23,
+    age: 22,
     status: 'confirmed',
-    fromClubId: 'arsenal',
-    toClubId: 'barca',
-    fee: { pl: '85 mln €', en: '€85M' },
+    fromClubId: 'Bayer Leverkusen',
+    toClubId: 'bayern',
+    fromClub: 'Bayer Leverkusen',
+    toClub: 'FC Bayern Munich',
+    fee: { pl: '€110M', en: '€110M' },
     reliability: 9,
-    sourceNote: { pl: 'Pełne porozumienie.', en: 'Full agreement.' },
-    sourceName: 'Fabrizio Romano',
-    updatedAgo: { pl: '15 min temu', en: '15m ago' },
-    keywords: ['Wirtz'],
+    sourceNote: { pl: 'Porozumienie osiągnięte.', en: 'Agreement reached.' },
+    sourceName: 'Kicker',
+    updatedAgo: { pl: '1 godz. temu', en: '1h ago' },
+    keywords: ['Wirtz', 'Bayern'],
   },
   {
-    id: 't2',
-    playerName: 'Nico Williams',
-    position: 'LW',
-    age: 24,
+    id: 'tr-2',
+    playerName: 'Jonathan David',
+    position: 'ST',
+    age: 25,
     status: 'rumor',
-    fromClubId: 'barca',
-    toClubId: 'arsenal',
-    fee: { pl: '58 mln €', en: '€58M' },
+    fromClubId: 'Lille',
+    toClubId: 'inter',
+    fromClub: 'Lille',
+    toClub: 'Inter Milan',
+    fee: { pl: 'Wolny transfer', en: 'Free transfer' },
     reliability: 6,
     sourceNote: { pl: 'Wstępne rozmowy.', en: 'Initial talks.' },
-    sourceName: 'Sky Sports',
-    updatedAgo: { pl: '1 godz. temu', en: '1h ago' },
-    keywords: ['Williams'],
+    sourceName: 'Gazzetta',
+    updatedAgo: { pl: '3 godz. temu', en: '3h ago' },
+    keywords: ['David', 'Inter'],
   },
 ];
 
-test('getReliabilityTone classifies 1-4 low, 5-7 medium, 8-10 high', () => {
-  assert.equal(getReliabilityTone(1), 'low');
-  assert.equal(getReliabilityTone(4), 'low');
-  assert.equal(getReliabilityTone(5), 'medium');
-  assert.equal(getReliabilityTone(7), 'medium');
-  assert.equal(getReliabilityTone(8), 'high');
-  assert.equal(getReliabilityTone(10), 'high');
+const SAMPLE_PICK: MatchPick = {
+  id: 'pick-1',
+  leagueId: 'ucl',
+  homeClubId: 'bayern',
+  awayClubId: 'arsenal',
+  kickoff: { pl: 'Wtorek, 21:00', en: 'Tuesday, 21:00 CET' },
+  homeForm: ['W', 'W', 'D', 'W', 'W'],
+  awayForm: ['W', 'D', 'W', 'L', 'W'],
+  probabilities: { home: 48, draw: 25, away: 27 },
+  odds: { home: '2.05', draw: '3.55', away: '3.60', over25: '1.75' },
+  keyStats: { pl: ['2.4 xG u siebie'], en: ['2.4 home xG'] },
+  recommendedPick: { pl: 'Obie drużyny strzelą (BTTS)', en: 'Both Teams To Score' },
+  confidence: 4,
+  rationale: { pl: 'Wysokie tempo obu ekip.', en: 'High attacking tempo from both sides.' },
+  isTopPick: true,
+  isPickOfDay: true,
+};
+
+test('filterNewsArticles filters by league and followed clubs/keywords', () => {
+  const onlyLaLiga = filterNewsArticles(SAMPLE_ARTICLES, 'la-liga', false, [], []);
+  assert.equal(onlyLaLiga.length, 1);
+  assert.equal(onlyLaLiga[0].id, 'art-1');
+
+  const onlyFollowed = filterNewsArticles(SAMPLE_ARTICLES, 'all', true, ['arsenal'], []);
+  assert.equal(onlyFollowed.length, 1);
+  assert.equal(onlyFollowed[0].id, 'art-2');
+
+  const byKeyword = filterNewsArticles(SAMPLE_ARTICLES, 'all', true, [], ['Lewandowski']);
+  assert.equal(byKeyword.length, 1);
+  assert.equal(byKeyword[0].id, 'art-1');
 });
 
-test('normalizeKeyword and addUniqueKeyword enforce deduplication and bounds', () => {
+test('filterTransfers handles confirmed (9-10), reliable (7+), journalist radar, and favorite clubs', () => {
+  const confirmed = filterTransfers(SAMPLE_TRANSFERS, 'confirmed', false);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].id, 'tr-1');
+
+  const reliableFlag = filterTransfers(SAMPLE_TRANSFERS, 'all', true);
+  assert.equal(reliableFlag.length, 1);
+  assert.equal(reliableFlag[0].reliability, 9);
+
+  const reliableFilter = filterTransfers(SAMPLE_TRANSFERS, 'reliable', false);
+  assert.equal(reliableFilter.length, 1);
+  assert.equal(reliableFilter[0].id, 'tr-1');
+
+  const withJournalist: TransferRumor[] = [
+    ...SAMPLE_TRANSFERS,
+    {
+      ...SAMPLE_TRANSFERS[1],
+      id: 'tr-3',
+      reliability: 8,
+      reliabilityTier: 'reliable',
+      isJournalistRadar: true,
+      matchedJournalists: ['Fabrizio Romano'],
+      mentionedClubs: [
+        {
+          id: 'arsenal',
+          name: 'Arsenal',
+          shortName: 'ARS',
+          primaryColor: '#EF0107',
+          secondaryColor: '#FFFFFF',
+        },
+      ],
+    },
+  ];
+
+  const journalistOnly = filterTransfers(withJournalist, 'journalists', false);
+  assert.equal(journalistOnly.length, 1);
+  assert.equal(journalistOnly[0].id, 'tr-3');
+
+  const favByMentioned = filterTransfers(
+    withJournalist,
+    'all',
+    false,
+    true,
+    ['arsenal'],
+    CLUBS_BY_ID
+  );
+  assert.equal(favByMentioned.length, 1);
+  assert.equal(favByMentioned[0].id, 'tr-3');
+
+  const favOnly = filterTransfers(
+    SAMPLE_TRANSFERS,
+    'all',
+    false,
+    true,
+    ['bayern'],
+    CLUBS_BY_ID
+  );
+  assert.equal(favOnly.length, 1);
+  assert.equal(favOnly[0].id, 'tr-1');
+});
+
+test('clubResolver resolves known aliases and synthesizes display clubs for external teams', () => {
+  assert.equal(resolveClubId('Bayern Monachium'), 'bayern');
+  assert.equal(resolveClubId('Real Madryt'), 'real-madrid');
+
+  const external = resolveClubDisplay('sporting-cp', 'Sporting CP', CLUBS_BY_ID, 'pl');
+  assert.equal(external.name, 'Sporting CP');
+  assert.equal(external.shortName, 'SC');
+
+  const freeAgentPl = resolveClubDisplay('free-agent', 'Free Agent', CLUBS_BY_ID, 'pl');
+  assert.equal(freeAgentPl.name, 'Wolny zawodnik');
+  assert.equal(freeAgentPl.shortName, 'WZ');
+});
+
+test('keyword normalization and personalized feed matching work cleanly', () => {
   assert.equal(normalizeKeyword('  '), null);
   assert.equal(normalizeKeyword('a'), null);
-  assert.equal(normalizeKeyword('  Lamine   Yamal '), 'Lamine Yamal');
+  assert.equal(normalizeKeyword('  Yamal  '), 'Yamal');
 
-  const list1 = addUniqueKeyword(['Lewandowski'], 'yamal');
-  assert.deepEqual(list1, ['Lewandowski', 'yamal']);
-  const list2 = addUniqueKeyword(list1, 'YAMAL');
-  assert.deepEqual(list2, ['Lewandowski', 'yamal']);
+  const next = addUniqueKeyword(['Yamal'], 'yamal');
+  assert.equal(next.length, 1);
+
+  const clubsMatched = filterClubs(CLUBS, 'Lech', 'all');
+  assert.equal(clubsMatched.length, 1);
+  assert.equal(clubsMatched[0].id, 'lech');
+
+  const feed = buildPersonalizedFeed(
+    SAMPLE_ARTICLES,
+    SAMPLE_TRANSFERS,
+    CLUBS_BY_ID,
+    ['bayern'],
+    ['Lewandowski']
+  );
+  assert.equal(feed.length, 2);
 });
 
-test('filterNewsArticles filters by league, followed clubs, and tracked keywords', () => {
-  const plOnly = filterNewsArticles(sampleArticles, 'premier-league', false, [], []);
-  assert.equal(plOnly.length, 1);
-  assert.equal(plOnly[0].id, 'a2');
+test('studio copy generation respects PL and EN languages with compliance disclaimer', () => {
+  assert.equal(getReliabilityTone(9), 'high');
+  assert.equal(getReliabilityTone(6), 'medium');
+  assert.equal(getReliabilityTone(3), 'low');
 
-  const byClub = filterNewsArticles(sampleArticles, 'all', true, ['barca'], []);
-  assert.equal(byClub.length, 1);
-  assert.equal(byClub[0].id, 'a1');
-
-  const byKeyword = filterNewsArticles(sampleArticles, 'all', true, [], ['Saka']);
-  assert.equal(byKeyword.length, 1);
-  assert.equal(byKeyword[0].id, 'a2');
+  const pickCopyPl = buildStudioCopy({ type: 'pick', data: SAMPLE_PICK }, 'pl', CLUBS_BY_ID);
+  assert.ok(pickCopyPl.igCaption.includes('18+'));
+  const formatted = formatTikTokScriptForCopy(pickCopyPl.tiktokScript);
+  assert.ok(formatted.includes('[HOOK 0–3s]'));
+  assert.ok(formatted.includes('[ENGAGEMENT CTA 12–15s]'));
 });
 
-test('filterTransfers filters by status, reliability >= 7, and Favorite Clubs (IDs and canonical names)', () => {
-  assert.equal(filterTransfers(sampleTransfers, 'all', false).length, 2);
-  assert.equal(filterTransfers(sampleTransfers, 'confirmed', false).length, 1);
-  assert.equal(filterTransfers(sampleTransfers, 'rumor', false).length, 1);
-  assert.equal(filterTransfers(sampleTransfers, 'all', true).length, 1);
-  assert.equal(filterTransfers(sampleTransfers, 'rumor', true).length, 0);
+test('liveDataParser extracts fenced JSON and normalizes Gemini live payloads cleanly', () => {
+  const fenced = '```json\n{"articles":[{"leagueId":"Premier League","clubNames":["Arsenal"],"titlePl":"ARSENAL WYGRYWA","titleEn":"ARSENAL WIN","teaserPl":"Opis","teaserEn":"Teaser"}],"transfers":[{"playerName":"Test Player","fromClub":"Chelsea","toClub":"Real Madrid","status":"rumor","reliability":14}],"picks":[{"leagueId":"ucl","homeTeam":"FC Barcelona","awayTeam":"Inter Milan","probHome":60,"probDraw":30,"probAway":30,"recommendedPickPl":"Powyżej 2.5 gola","recommendedPickEn":"Over 2.5 Goals","confidence":8}]}\n```';
 
-  // Favorite Clubs filter
-  const extraExternalTransfer: TransferRumor = {
-    id: 't3',
-    playerName: 'Jonathan Tah',
-    position: 'CB',
-    status: 'confirmed',
-    fromClubId: 'Wolny zawodnik / Free Agent',
-    toClubId: 'barcelona',
-    fromClub: 'Wolny zawodnik / Free Agent',
-    toClub: 'FC Barcelona',
-    fee: { pl: 'Wolny transfer', en: 'Free transfer' },
-    reliability: 9,
-    sourceNote: { pl: 'Potwierdzone.', en: 'Confirmed.' },
-    sourceName: 'Fabrizio Romano',
-    updatedAgo: { pl: '5 min temu', en: '5m ago' },
-    keywords: ['Tah'],
-  };
-  const allThree = [...sampleTransfers, extraExternalTransfer];
-  const barcaFav = filterTransfers(allThree, 'all', false, true, ['barca'], clubsById);
-  // Matches t1 (toClubId=barca), t2 (fromClubId=barca), and t3 (toClub="FC Barcelona" matches clubsById.barca.name)
-  assert.equal(barcaFav.length, 3);
+  const parsed = extractJsonFromModelText(fenced);
+  const normalized = normalizeLiveFootballPayload(
+    parsed,
+    [{ title: 'BBC Sport', url: 'https://www.bbc.com/sport/football' }],
+    '2026-12-17T12:00:00.000Z'
+  );
 
-  const arsenalConfirmed7Plus = filterTransfers(allThree, 'confirmed', true, true, ['arsenal'], clubsById);
-  assert.equal(arsenalConfirmed7Plus.length, 1);
-  assert.equal(arsenalConfirmed7Plus[0].id, 't1');
+  assert.equal(normalized.articles.length, 1);
+  assert.equal(normalized.articles[0].leagueId, 'premier-league');
+  assert.ok(normalized.articles[0].clubIds.includes('arsenal'));
+  assert.equal(normalized.articles[0].sourceUrl, 'https://www.bbc.com/sport/football');
 
-  const noFavorites = filterTransfers(allThree, 'all', false, true, [], clubsById);
-  assert.equal(noFavorites.length, 0);
-});
+  assert.equal(normalized.transfers.length, 1);
+  assert.equal(normalized.transfers[0].reliability, 10);
+  assert.equal(normalized.transfers[0].toClubId, 'real-madrid');
 
-test('filterClubs matches by name, shortName, stadium, and league', () => {
-  assert.equal(filterClubs(sampleClubs, 'emirates', 'all').length, 1);
-  assert.equal(filterClubs(sampleClubs, '', 'la-liga').length, 1);
-  assert.equal(filterClubs(sampleClubs, 'fcb', 'la-liga')[0].id, 'barca');
-});
+  assert.equal(normalized.picks.length, 1);
+  const probs = normalized.picks[0].probabilities;
+  assert.equal(probs.home + probs.draw + probs.away, 100);
+  assert.equal(normalized.picks[0].confidence, 5);
+  assert.equal(normalized.picks[0].homeClubId, 'barcelona');
+  assert.equal(normalized.picks[0].awayClubId, 'inter');
 
-test('buildPersonalizedFeed merges news and transfer matches cleanly', () => {
-  const feed = buildPersonalizedFeed(sampleArticles, sampleTransfers, clubsById, ['barca'], ['Saka']);
-  assert.equal(feed.length, 4);
-  assert.equal(feed.some((item) => item.kind === 'news' && item.news?.id === 'a2'), true);
-  assert.equal(feed.some((item) => item.kind === 'transfer' && item.transfer?.id === 't1'), true);
-});
-
-test('buildStudioCopy produces localized PL and EN social studio copy and uses AI transfer copy when present', () => {
-  const plCopy = buildStudioCopy({ type: 'transfer', data: sampleTransfers[0] }, 'pl', clubsById);
-  assert.match(plCopy.igCaption, /HERE WE GO! OFICJALNIE/);
-  assert.match(plCopy.igCaption, /85 mln €/);
-
-  const enCopy = buildStudioCopy({ type: 'transfer', data: sampleTransfers[0] }, 'en', clubsById);
-  assert.match(enCopy.igCaption, /HERE WE GO! DEAL AGREED/);
-  assert.match(enCopy.igCaption, /€85M/);
-
-  const aiTransfer: TransferRumor = {
-    ...sampleTransfers[0],
-    socialCopy: {
-      igCaption: {
-        pl: 'AI IG PL: Hit czy kit?',
-        en: 'AI IG EN: Smart move or overpriced?',
-      },
-      tiktokScript: {
-        pl: '[HOOK 0–3s]\nHook PL\n\n[CORE STORY 3–12s]\nCore PL\n\n[ENGAGEMENT CTA 12–15s]\nHit czy kit?',
-        en: '[HOOK 0–3s]\nHook EN\n\n[CORE STORY 3–12s]\nCore EN\n\n[ENGAGEMENT CTA 12–15s]\nSmart move or overpriced?',
-      },
-    },
-  };
-
-  const aiPlCopy = buildStudioCopy({ type: 'transfer', data: aiTransfer }, 'pl', clubsById);
-  assert.equal(aiPlCopy.igCaption, 'AI IG PL: Hit czy kit?');
-  assert.equal(aiPlCopy.tiktokScript.hook, 'Hook PL');
-  assert.equal(aiPlCopy.tiktokScript.cta, 'Hit czy kit?');
-
-  const aiEnCopy = buildStudioCopy({ type: 'transfer', data: aiTransfer }, 'en', clubsById);
-  assert.equal(aiEnCopy.igCaption, 'AI IG EN: Smart move or overpriced?');
-  assert.equal(aiEnCopy.tiktokScript.core, 'Core EN');
-
-  const formatted = formatTikTokScriptForCopy(enCopy.tiktokScript);
-  assert.match(formatted, /\[HOOK 0–3s\]/);
-  assert.match(formatted, /\[CORE STORY 3–12s\]/);
-  assert.match(formatted, /\[ENGAGEMENT CTA 12–15s\]/);
+  const normProb = normalizeProbabilities(1, 1, 1);
+  assert.equal(normProb.home + normProb.draw + normProb.away, 100);
 });
