@@ -109,9 +109,9 @@ export function PWAInstallControl({
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3.5 min-w-0">
                   <img
-                    src="/pwa-192x192.png"
-                    alt={brandName}
-                    className="w-12 h-12 rounded-[14px] shadow-[0_10px_24px_-8px_rgba(10,132,255,0.65)] shrink-0"
+                    src="/velogoal-icon.png"
+                    alt="VeloGoal"
+                    className="w-12 h-12 rounded-[14px] object-cover shadow-[0_10px_24px_-8px_rgba(10,132,255,0.65)] shrink-0"
                   />
                   <div className="min-w-0">
                     <h3 className="text-base font-bold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug">
