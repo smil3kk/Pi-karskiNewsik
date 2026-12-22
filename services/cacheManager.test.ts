@@ -6,7 +6,10 @@ import {
   formatPolandTimeHHMM,
   inspectPortalCacheStatus,
   isPortalCacheKey,
+  readStoredNewsViewMode,
   USER_CLUBS_STORAGE_KEY,
+  USER_NEWS_VIEW_MODE_STORAGE_KEY,
+  writeStoredNewsViewMode,
 } from './cacheManager';
 import { DIRECT_CACHE_KEY, STANDINGS_CACHE_PREFIX } from './directFeeds';
 import { TRANSLATION_CACHE_KEY } from './translator';
@@ -97,5 +100,20 @@ describe('cacheManager service (Antigravity-ready)', () => {
     // Personal user settings remain safely intact!
     assert.equal(store.has(USER_CLUBS_STORAGE_KEY), true);
     assert.equal(isPortalCacheKey(USER_CLUBS_STORAGE_KEY), false);
+  });
+
+  it('persists Home News View Mode (grid/list) in localStorage and preserves it across cache clears', () => {
+    const store = createMemoryStorage();
+    assert.equal(readStoredNewsViewMode(store), 'grid');
+
+    writeStoredNewsViewMode('list', store);
+    assert.equal(store.getItem(USER_NEWS_VIEW_MODE_STORAGE_KEY), 'list');
+    assert.equal(readStoredNewsViewMode(store), 'list');
+
+    clearAllPortalCaches(store);
+    assert.equal(readStoredNewsViewMode(store), 'list');
+
+    store.setItem(USER_NEWS_VIEW_MODE_STORAGE_KEY, 'invalid-mode');
+    assert.equal(readStoredNewsViewMode(store), 'grid');
   });
 });

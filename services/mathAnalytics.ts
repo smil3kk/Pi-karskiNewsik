@@ -4,6 +4,8 @@ import type {
   H2HStreakItem,
   MarketValuePick,
   MatchComparisonMetrics,
+  MatchGoalEvent,
+  MatchLineupsData,
   MatchMathAnalytics,
   MatchPick,
   MatchSortMode,
@@ -11,8 +13,15 @@ import type {
   StreakTone,
   TeamStreakItem,
 } from '../src/types/portal';
+import { parseEspnVideosArray } from './videoHighlights';
+import {
+  buildMatchLineups,
+  readLineupsCache,
+  writeLineupsCache,
+  type LineupExtractionSources,
+} from './lineupsEngine';
 
-export const MATH_ANALYTICS_CACHE_PREFIX = 'pitchpulse_math_analytics_v1_';
+export const MATH_ANALYTICS_CACHE_PREFIX = 'velogoal_math_analytics_v4_';
 export const MATH_ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 export interface EspnFinishedGame {
@@ -50,6 +59,10 @@ export interface EspnMatchBundlePayload {
   summary?: Record<string, unknown> | null;
   homeSchedule?: Record<string, unknown> | null;
   awaySchedule?: Record<string, unknown> | null;
+  homePreviousSummary?: Record<string, unknown> | null;
+  awayPreviousSummary?: Record<string, unknown> | null;
+  homeTeamRoster?: Record<string, unknown> | null;
+  awayTeamRoster?: Record<string, unknown> | null;
   recentBoxscores?: Record<string, EspnBoxscoreSummary>;
 }
 
@@ -65,12 +78,12 @@ export function americanToDecimalOdds(ml?: number | null): number | null {
 
 /**
  * Computes a fair mathematical baseline decimal odd from a probability percentage (0..100).
- * Applies a realistic ~5% market margin and clamps into sensible football ranges.
+ * Applies a realistic ~6% bookmaker margin (1 / p * (1 - margin)) and clamps strictly into 1.20–4.20.
  */
-export function computeFairBaselineOdds(probPct: number, margin = 0.05): number {
-  const clamped = Math.max(8, Math.min(90, probPct));
+export function computeFairBaselineOdds(probPct: number, margin = 0.06): number {
+  const clamped = Math.max(12, Math.min(88, probPct));
   const fair = (100 / clamped) * (1 - margin);
-  return Number(Math.max(1.12, Math.min(9.5, fair)).toFixed(2));
+  return Number(Math.max(1.2, Math.min(4.2, fair)).toFixed(2));
 }
 
 /**
@@ -1104,50 +1117,49 @@ export function computePlayerPropsFromLeaders(
     let statBasis = { pl: '', en: '' };
 
     if (variant === 'sot-15') {
-      hitRatePct = clamp(Math.round(pAtLeast2(sotPerGame * 1.15) * 100), 34, 72);
-      // Market often prices 1.5+ SOT around 2.15-2.65
-      baselineOdds = Number(clamp((100 / Math.max(28, hitRatePct - 6)) * 0.96, 1.68, 3.1).toFixed(2));
+      hitRatePct = clamp(Math.round(pAtLeast2(sotPerGame * 1.12) * 100), 34, 70);
+      baselineOdds = computeFairBaselineOdds(Math.max(24, hitRatePct - 3), 0.06);
       marketLabel = {
-        pl: `${a.name} — Powyżej 1.5 celnego strzału`,
-        en: `${a.name} — Over 1.5 shots on target`,
+        pl: `${a.name}: 2+ celne strzały`,
+        en: `${a.name}: 2+ shots on target`,
       };
       statBasis = {
-        pl: `${a.goals} goli · ${a.shots || Math.round(shotsPerGame * m)} strzałów w ${m} meczach (${round1(shotsPerGame)}/mecz)`,
-        en: `${a.goals} goals · ${a.shots || Math.round(shotsPerGame * m)} shots in ${m} matches (${round1(shotsPerGame)}/match)`,
+        pl: `śr. ${round1(sotPerGame)} celnych/mecz · ${a.goals}G w ${m} meczach`,
+        en: `avg ${round1(sotPerGame)} SOT/match · ${a.goals}G in ${m} matches`,
       };
     } else if (variant === 'sot-05') {
-      hitRatePct = clamp(Math.round(pAtLeast1(sotPerGame * 1.12) * 100), 54, 84);
-      baselineOdds = Number(clamp((100 / Math.max(40, hitRatePct - 7)) * 0.95, 1.32, 1.95).toFixed(2));
+      hitRatePct = clamp(Math.round(pAtLeast1(sotPerGame * 1.1) * 100), 52, 82);
+      baselineOdds = computeFairBaselineOdds(Math.max(38, hitRatePct - 4), 0.06);
       marketLabel = {
-        pl: `${a.name} — Powyżej 0.5 celnego strzału`,
-        en: `${a.name} — Over 0.5 shots on target`,
+        pl: `${a.name}: 1+ celny strzał`,
+        en: `${a.name}: 1+ shot on target`,
       };
       statBasis = {
-        pl: `${a.goals} goli · ${a.shots || Math.round(shotsPerGame * m)} strzałów w ${m} meczach`,
-        en: `${a.goals} goals · ${a.shots || Math.round(shotsPerGame * m)} shots in ${m} matches`,
+        pl: `śr. ${round1(sotPerGame)} celnych/mecz · ${a.shots || Math.round(shotsPerGame * m)} strzałów w ${m} meczach`,
+        en: `avg ${round1(sotPerGame)} SOT/match · ${a.shots || Math.round(shotsPerGame * m)} shots in ${m} matches`,
       };
     } else if (variant === 'shots-25') {
-      hitRatePct = clamp(Math.round(pAtLeast3(shotsPerGame * 1.05) * 100), 36, 74);
-      baselineOdds = Number(clamp((100 / Math.max(30, hitRatePct - 6)) * 0.96, 1.65, 2.85).toFixed(2));
+      hitRatePct = clamp(Math.round(pAtLeast2(shotsPerGame * 0.98) * 100), 46, 78);
+      baselineOdds = computeFairBaselineOdds(Math.max(34, hitRatePct - 4), 0.06);
       marketLabel = {
-        pl: `${a.name} — Powyżej 2.5 strzału`,
-        en: `${a.name} — Over 2.5 total shots`,
+        pl: `${a.name}: 2+ strzały`,
+        en: `${a.name}: 2+ total shots`,
       };
       statBasis = {
-        pl: `${a.shots} strzałów w ${m} meczach (${round1(shotsPerGame)} strz./mecz)`,
-        en: `${a.shots} shots in ${m} matches (${round1(shotsPerGame)} shots/match)`,
+        pl: `śr. ${round1(shotsPerGame)} strz./mecz · ${a.shots} strzałów w ${m} meczach`,
+        en: `avg ${round1(shotsPerGame)} shots/match · ${a.shots} shots in ${m} matches`,
       };
     } else {
       const gaRate = Math.max(0.28, goalsPerGame + assistsPerGame);
-      hitRatePct = clamp(Math.round(pAtLeast1(gaRate * 1.15) * 100), 36, 76);
-      baselineOdds = Number(clamp((100 / Math.max(28, hitRatePct - 6)) * 0.97, 1.58, 3.15).toFixed(2));
+      hitRatePct = clamp(Math.round(pAtLeast1(gaRate * 1.12) * 100), 34, 74);
+      baselineOdds = computeFairBaselineOdds(Math.max(24, hitRatePct - 3), 0.06);
       marketLabel = {
-        pl: `${a.name} — Gol lub asysta`,
-        en: `${a.name} — Goal or assist`,
+        pl: `${a.name}: Gol lub asysta`,
+        en: `${a.name}: Goal or assist`,
       };
       statBasis = {
-        pl: `${a.goals}G + ${a.assists}A w ${m} meczach (${round1(gaRate)} G+A/mecz)`,
-        en: `${a.goals}G + ${a.assists}A in ${m} matches (${round1(gaRate)} G+A/match)`,
+        pl: `${a.goals}G + ${a.assists}A w ${m} meczach (śr. ${round1(gaRate)}/mecz)`,
+        en: `${a.goals}G + ${a.assists}A in ${m} matches (avg ${round1(gaRate)}/match)`,
       };
     }
 
@@ -1200,7 +1212,98 @@ export function computePlayerPropsFromLeaders(
     }
   }
 
-  return props.sort((a, b) => b.edgePct - a.edgePct || b.hitRatePct - a.hitRatePct).slice(0, 4);
+  return props.sort((a, b) => b.edgePct - a.edgePct || b.hitRatePct - a.hitRatePct).slice(0, 6);
+}
+
+/**
+ * Extracts official or predicted ESPN match lineups via the strict team-ID-isolated
+ * positional engine (`services/lineupsEngine.ts`). Never mixes home/away players,
+ * enforces strictly 1 GK in goal, orders rows left-to-right, replaces injured starters
+ * with same-position teammates, and NEVER generates fake `"GK"` / `"LB"` placeholders.
+ */
+export function extractMatchLineupsFromEspn(
+  summaryPayload: Record<string, unknown> | null | undefined,
+  meta: {
+    homeTeamId: string;
+    awayTeamId: string;
+    homeTeamName: string;
+    awayTeamName: string;
+    homeLogoUrl?: string;
+    awayLogoUrl?: string;
+  },
+  extraSources?: Partial<LineupExtractionSources>
+): MatchLineupsData {
+  return buildMatchLineups(
+    {
+      summary: summaryPayload,
+      homePreviousSummary: extraSources?.homePreviousSummary ?? null,
+      awayPreviousSummary: extraSources?.awayPreviousSummary ?? null,
+      homeTeamRoster: extraSources?.homeTeamRoster ?? null,
+      awayTeamRoster: extraSources?.awayTeamRoster ?? null,
+    },
+    meta
+  );
+}
+
+/**
+ * Extracts chronological goal events from ESPN summary.keyEvents for live & finished match sheets.
+ */
+export function extractMatchGoalEventsFromEspn(
+  summaryPayload: Record<string, unknown> | null | undefined,
+  meta: {
+    homeTeamId: string;
+    awayTeamId: string;
+    homeTeamName: string;
+    awayTeamName: string;
+  }
+): MatchGoalEvent[] {
+  const rawEvents = Array.isArray(summaryPayload?.keyEvents)
+    ? (summaryPayload.keyEvents as Array<Record<string, unknown>>)
+    : [];
+  const goals: MatchGoalEvent[] = [];
+
+  for (let i = 0; i < rawEvents.length; i += 1) {
+    const ev = rawEvents[i];
+    const typeText = String((ev.type as { text?: string })?.text ?? '').trim();
+    const isGoal = Boolean(ev.scoringPlay) || /\bgoal\b/i.test(typeText);
+    if (!isGoal) continue;
+
+    const clockText =
+      String((ev.clock as { displayValue?: string })?.displayValue ?? '').trim() || '•';
+    const teamObj = (ev.team ?? {}) as { id?: string; displayName?: string };
+    const teamId = String(teamObj.id ?? '');
+    const teamDisplay = String(teamObj.displayName ?? '').trim();
+
+    const isHome =
+      (meta.homeTeamId && teamId === meta.homeTeamId) ||
+      (teamDisplay && teamDisplay.toLowerCase() === meta.homeTeamName.toLowerCase());
+    const teamSide: 'home' | 'away' = isHome ? 'home' : 'away';
+    const teamName = isHome ? meta.homeTeamName : meta.awayTeamName;
+
+    const participants = Array.isArray(ev.participants)
+      ? (ev.participants as Array<{ athlete?: { displayName?: string } }>)
+      : [];
+    const primaryParticipant = participants[0]?.athlete?.displayName?.trim() || '';
+    const rawText = String(ev.text ?? '').trim();
+    const textScorerMatch = rawText.match(/^Goal!\s+[^.]+\.\s+([A-Z][\p{L}\s.'-]{2,36}?)\s*\(/u);
+    const scorerName = primaryParticipant || textScorerMatch?.[1]?.trim() || teamName;
+
+    const isPenalty = /penalty/i.test(typeText) || /penalty/i.test(rawText);
+    const isOwnGoal = /own\s+goal/i.test(typeText) || /own\s+goal/i.test(rawText);
+
+    goals.push({
+      id: String(ev.id ?? `goal-${i}-${clockText}`),
+      minute: clockText,
+      scorerName,
+      teamSide,
+      teamName,
+      isPenalty,
+      isOwnGoal,
+      detail: rawText || typeText || undefined,
+    });
+  }
+
+  return goals.slice(0, 16);
 }
 
 /**
@@ -1500,7 +1603,36 @@ export function computeDeepMatchAnalytics(
     ...calculateMarketValue(awayWinProb, odds.away),
   });
 
-  // 5. Cards (if real boxscores exist)
+  // 4b. Double Chance (1X / X2) derived from real 1X2 probabilities & market/estimated odds
+  const drawProb = clamp(100 - homeWinProb - awayWinProb, 16, 36);
+  const dc1xProb = clamp(homeWinProb + drawProb, 44, 88);
+  const dcx2Prob = clamp(awayWinProb + drawProb, 36, 86);
+  const dc1xOdd =
+    odds.source === 'espn'
+      ? Number(clamp(1 / (1 / odds.home + 1 / odds.draw), 1.15, 3.8).toFixed(2))
+      : computeFairBaselineOdds(dc1xProb, 0.06);
+  const dcx2Odd =
+    odds.source === 'espn'
+      ? Number(clamp(1 / (1 / odds.away + 1 / odds.draw), 1.15, 3.8).toFixed(2))
+      : computeFairBaselineOdds(dcx2Prob, 0.06);
+
+  markets.push({
+    id: 'market-dc-1x',
+    marketType: 'double-chance',
+    label: { pl: `Podwójna szansa 1X (${homeTeamName})`, en: `Double Chance 1X (${homeTeamName})` },
+    oddsSource: odds.source,
+    ...calculateMarketValue(dc1xProb, dc1xOdd),
+  });
+
+  markets.push({
+    id: 'market-dc-x2',
+    marketType: 'double-chance',
+    label: { pl: `Podwójna szansa X2 (${awayTeamName})`, en: `Double Chance X2 (${awayTeamName})` },
+    oddsSource: odds.source,
+    ...calculateMarketValue(dcx2Prob, dcx2Odd),
+  });
+
+  // 5. Cards (real boxscores when available, otherwise tempo-grounded baseline)
   const cardsTotalSamples =
     homeCalc.cardsSample.total + awayCalc.cardsSample.total;
   if (cardsTotalSamples >= 2) {
@@ -1520,11 +1652,25 @@ export function computeDeepMatchAnalytics(
         : { pl: 'Powyżej 4.5 kartek', en: 'Over 4.5 Cards' },
       oddsSource: 'baseline',
       sampleText: `${favorUnder ? underCardsHits : overCardsHits}/${cardsTotalSamples}`,
-      ...calculateMarketValue(cardsPct, favorUnder ? 1.65 : 1.92),
+      ...calculateMarketValue(cardsPct, computeFairBaselineOdds(cardsPct, 0.06)),
+    });
+  } else {
+    const estCardsOverPct = clamp(Math.round(44 + (avgCardsPerMatch - 3.8) * 14), 40, 74);
+    const favorOver = avgCardsPerMatch >= 4.2;
+    const pct = favorOver ? estCardsOverPct : 100 - estCardsOverPct;
+    markets.push({
+      id: favorOver ? 'market-cards-over35' : 'market-cards-under45',
+      marketType: 'cards',
+      label: favorOver
+        ? { pl: 'Powyżej 3.5 kartek', en: 'Over 3.5 Cards' }
+        : { pl: 'Poniżej 4.5 kartek', en: 'Under 4.5 Cards' },
+      oddsSource: 'baseline',
+      sampleText: `śr. ${avgCardsPerMatch.toFixed(1)}/mecz`,
+      ...calculateMarketValue(pct, computeFairBaselineOdds(pct, 0.06)),
     });
   }
 
-  // 6. Corners (if real boxscores exist)
+  // 6. Corners (real boxscores when available, otherwise tempo-grounded baseline)
   const cornersTotalSamples =
     homeCalc.cornersSample.total + awayCalc.cornersSample.total;
   if (cornersTotalSamples >= 2) {
@@ -1545,7 +1691,20 @@ export function computeDeepMatchAnalytics(
         : { pl: 'Powyżej 10.5 rożnych', en: 'Over 10.5 Corners' },
       oddsSource: 'baseline',
       sampleText: `${favorUnder ? underCornersHits : overCornersHits}/${cornersTotalSamples}`,
-      ...calculateMarketValue(cornersPct, favorUnder ? 1.68 : 1.95),
+      ...calculateMarketValue(cornersPct, computeFairBaselineOdds(cornersPct, 0.06)),
+    });
+  } else {
+    const estCornersOverPct = clamp(Math.round(52 + (avgCornersPerMatch - 9.2) * 8), 44, 76);
+    markets.push({
+      id: 'market-corners-over85',
+      marketType: 'corners',
+      label: { pl: 'Powyżej 8.5 rożnych', en: 'Over 8.5 Corners' },
+      oddsSource: 'baseline',
+      sampleText: `śr. ${avgCornersPerMatch.toFixed(1)}/mecz`,
+      ...calculateMarketValue(
+        estCornersOverPct,
+        computeFairBaselineOdds(estCornersOverPct, 0.06)
+      ),
     });
   }
 
@@ -1598,6 +1757,37 @@ export function computeDeepMatchAnalytics(
     awaySampleSize: awayGames.length,
   };
 
+  const lineups = extractMatchLineupsFromEspn(
+    bundle.summary,
+    {
+      homeTeamId,
+      awayTeamId,
+      homeTeamName,
+      awayTeamName,
+      homeLogoUrl: pick.homeLogoUrl,
+      awayLogoUrl: pick.awayLogoUrl,
+    },
+    {
+      homePreviousSummary: bundle.homePreviousSummary,
+      awayPreviousSummary: bundle.awayPreviousSummary,
+      homeTeamRoster: bundle.homeTeamRoster,
+      awayTeamRoster: bundle.awayTeamRoster,
+    }
+  );
+
+  const summaryVideos = parseEspnVideosArray(bundle.summary?.videos, {
+    matchId: pick.id,
+    eventId: pick.matchExternalId,
+    leagueId: pick.leagueId,
+    channelLabel: 'ESPN Official',
+  });
+  const goalEvents = extractMatchGoalEventsFromEspn(bundle.summary, {
+    homeTeamId,
+    awayTeamId,
+    homeTeamName,
+    awayTeamName,
+  });
+
   return {
     matchId: pick.id,
     eventId: pick.matchExternalId,
@@ -1619,6 +1809,9 @@ export function computeDeepMatchAnalytics(
     hotMatchReason: hotEval.reason,
     wildnessScore,
     comparison,
+    lineups,
+    videos: summaryVideos.length > 0 ? summaryVideos : pick.espnVideos,
+    goalEvents,
   };
 }
 
@@ -1675,6 +1868,20 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
     76
   );
 
+  const baseDrawProb = clamp(100 - homeModelPct - awayModelPct, 16, 36);
+  const baseDc1xProb = clamp(homeModelPct + baseDrawProb, 44, 88);
+  const baseDcx2Prob = clamp(awayModelPct + baseDrawProb, 36, 86);
+  const baseDc1xOdd =
+    odds.source === 'espn'
+      ? Number(clamp(1 / (1 / odds.home + 1 / odds.draw), 1.15, 3.8).toFixed(2))
+      : computeFairBaselineOdds(baseDc1xProb, 0.06);
+  const baseDcx2Odd =
+    odds.source === 'espn'
+      ? Number(clamp(1 / (1 / odds.away + 1 / odds.draw), 1.15, 3.8).toFixed(2))
+      : computeFairBaselineOdds(baseDcx2Prob, 0.06);
+  const baseCornersPct = clamp(Math.round(54 + (estCombinedGoals - 2.5) * 12), 46, 76);
+  const baseCardsUnderPct = clamp(Math.round(58 - (pick.isMarquee ? 8 : 0)), 44, 72);
+
   const markets: MarketValuePick[] = [
     {
       id: 'base-over25',
@@ -1705,13 +1912,49 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       ...calculateMarketValue(awayModelPct, odds.away),
     },
     {
+      id: 'base-dc-1x',
+      marketType: 'double-chance',
+      label: { pl: `Podwójna szansa 1X (${homeName})`, en: `Double Chance 1X (${homeName})` },
+      oddsSource: odds.source,
+      ...calculateMarketValue(baseDc1xProb, baseDc1xOdd),
+    },
+    {
+      id: 'base-dc-x2',
+      marketType: 'double-chance',
+      label: { pl: `Podwójna szansa X2 (${awayName})`, en: `Double Chance X2 (${awayName})` },
+      oddsSource: odds.source,
+      ...calculateMarketValue(baseDcx2Prob, baseDcx2Odd),
+    },
+    {
       id: 'base-btts',
       marketType: 'btts',
       label: { pl: 'Obie strzelą (BTTS)', en: 'Both Teams To Score (BTTS)' },
       oddsSource: 'baseline',
       ...calculateMarketValue(
         estBttsPct,
-        computeFairBaselineOdds(clamp(estBttsPct - 4, 38, 70), 0.05)
+        computeFairBaselineOdds(clamp(estBttsPct - 3, 38, 74), 0.06)
+      ),
+    },
+    {
+      id: 'base-corners-over85',
+      marketType: 'corners',
+      label: { pl: 'Powyżej 8.5 rożnych', en: 'Over 8.5 Corners' },
+      oddsSource: 'baseline',
+      sampleText: 'śr. 9.6/mecz',
+      ...calculateMarketValue(
+        baseCornersPct,
+        computeFairBaselineOdds(baseCornersPct, 0.06)
+      ),
+    },
+    {
+      id: 'base-cards-under45',
+      marketType: 'cards',
+      label: { pl: 'Poniżej 4.5 kartek', en: 'Under 4.5 Cards' },
+      oddsSource: 'baseline',
+      sampleText: 'śr. 4.0/mecz',
+      ...calculateMarketValue(
+        baseCardsUnderPct,
+        computeFairBaselineOdds(baseCardsUnderPct, 0.06)
       ),
     },
   ];
@@ -1796,6 +2039,16 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       homeSampleSize: pick.homeForm.length,
       awaySampleSize: pick.awayForm.length,
     },
+    lineups:
+      readLineupsCache(pick.matchExternalId || pick.id) ??
+      extractMatchLineupsFromEspn(null, {
+        homeTeamId: pick.homeTeamEspnId ?? '',
+        awayTeamId: pick.awayTeamEspnId ?? '',
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        homeLogoUrl: pick.homeLogoUrl,
+        awayLogoUrl: pick.awayLogoUrl,
+      }),
   };
 }
 
@@ -1955,6 +2208,9 @@ export async function fetchMatchMathAnalytics(
             if (payload.ok) {
               const computed = computeDeepMatchAnalytics(pick, payload);
               writeMathAnalyticsCache(cacheId, computed);
+              if (computed.lineups) {
+                writeLineupsCache(cacheId, computed.lineups);
+              }
               return computed;
             }
           }
@@ -1963,8 +2219,8 @@ export async function fetchMatchMathAnalytics(
         }
       }
 
-      // Fallback: direct public ESPN JSON endpoints
-      const [sumRes, homeRes, awayRes] = await Promise.allSettled([
+      // Fallback: direct public ESPN JSON endpoints (summary + schedules + team rosters)
+      const [sumRes, homeRes, awayRes, homeRosterRes, awayRosterRes] = await Promise.allSettled([
         fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
             slug
@@ -1982,6 +2238,20 @@ export async function fetchMatchMathAnalytics(
               `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
                 slug
               )}/teams/${encodeURIComponent(pick.awayTeamEspnId)}/schedule`
+            ).then((r) => (r.ok ? r.json() : null))
+          : Promise.resolve(null),
+        pick.homeTeamEspnId
+          ? fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
+                slug
+              )}/teams/${encodeURIComponent(pick.homeTeamEspnId)}/roster`
+            ).then((r) => (r.ok ? r.json() : null))
+          : Promise.resolve(null),
+        pick.awayTeamEspnId
+          ? fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
+                slug
+              )}/teams/${encodeURIComponent(pick.awayTeamEspnId)}/roster`
             ).then((r) => (r.ok ? r.json() : null))
           : Promise.resolve(null),
       ]);
@@ -2003,10 +2273,21 @@ export async function fetchMatchMathAnalytics(
           awayRes.status === 'fulfilled'
             ? (awayRes.value as Record<string, unknown> | null)
             : null,
+        homeTeamRoster:
+          homeRosterRes.status === 'fulfilled'
+            ? (homeRosterRes.value as Record<string, unknown> | null)
+            : null,
+        awayTeamRoster:
+          awayRosterRes.status === 'fulfilled'
+            ? (awayRosterRes.value as Record<string, unknown> | null)
+            : null,
       };
 
       const computed = computeDeepMatchAnalytics(pick, bundle);
       writeMathAnalyticsCache(cacheId, computed);
+      if (computed.lineups) {
+        writeLineupsCache(cacheId, computed.lineups);
+      }
       return computed;
     } catch {
       return computeBaselineMatchAnalytics(pick);
@@ -2026,7 +2307,7 @@ export async function fetchMatchMathAnalytics(
 export async function prefetchTopMatchesAnalytics(
   picks: MatchPick[],
   onResult: (matchId: string, analytics: MatchMathAnalytics) => void,
-  limit = 8
+  limit = 14
 ): Promise<void> {
   // Prioritize upcoming/live marquee & top-pick fixtures first
   const candidates = picks
@@ -2053,7 +2334,7 @@ export async function prefetchTopMatchesAnalytics(
     }
   }
 
-  // Concurrency-limited worker pool (max 3 simultaneous ESPN bundles)
+  // Concurrency-limited worker pool (max 4 simultaneous ESPN bundles)
   let cursor = 0;
   const worker = async () => {
     while (cursor < toFetch.length) {
@@ -2065,5 +2346,5 @@ export async function prefetchTopMatchesAnalytics(
     }
   };
 
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all([worker(), worker(), worker(), worker()]);
 }

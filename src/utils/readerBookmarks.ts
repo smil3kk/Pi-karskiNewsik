@@ -1,4 +1,9 @@
 import type { Language, NewsArticle, TransferRumor } from '../types/portal';
+import {
+  getArticleDisplayBody,
+  getArticleDisplaySummary,
+  getArticleDisplayTitle,
+} from '../../services/translator';
 
 export const BOOKMARKS_STORAGE_KEY = 'pitchpulse_bookmarks_v1';
 export const NIGHT_READING_STORAGE_KEY = 'pitchpulse_night_reading_v1';
@@ -54,8 +59,11 @@ export function extractQuickSummaryBullets(
     candidates.push(cleaned);
   };
 
-  // 1. First mine sentences directly from the translated full summary & teaser
-  const combinedProse = [article.summary?.[lang] ?? '', article.teaser?.[lang] ?? '']
+  // 1. First mine sentences directly from the translated full body & summary
+  const combinedProse = [
+    getArticleDisplayBody(article, lang),
+    getArticleDisplaySummary(article, lang),
+  ]
     .filter(Boolean)
     .join('\n');
 
@@ -76,7 +84,7 @@ export function extractQuickSummaryBullets(
   }
 
   // 3. Honest metadata fallbacks (never fabricated claims)
-  const fallback1 = article.title?.[lang] || article.title?.en || '';
+  const fallback1 = getArticleDisplayTitle(article, lang);
   const fallback2 =
     lang === 'pl'
       ? `Zweryfikowana depesza z redakcji ${article.sourceName}${article.sourceHandle ? ` (${article.sourceHandle})` : ''} · ${article.publishedAgo.pl}.`

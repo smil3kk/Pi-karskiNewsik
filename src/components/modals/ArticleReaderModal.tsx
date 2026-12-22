@@ -34,8 +34,15 @@ import {
   splitEditorialParagraphs,
   writeNightReadingPref,
 } from '../../utils/readerBookmarks';
+import {
+  articleNeedsTranslation,
+  getArticleDisplayBody,
+  getArticleDisplaySummary,
+  getArticleDisplayTitle,
+} from '../../../services/translator';
 import { ClubCrest } from '../ClubCrest';
 import { MediaFrame } from '../MediaFrame';
+import { Shimmer } from '../ui/Skeletons';
 
 export type ReaderMode = 'summary' | 'deep';
 
@@ -43,6 +50,7 @@ export interface ArticleReaderModalProps {
   article: NewsArticle | null;
   lang: Language;
   initialMode?: ReaderMode;
+  isTranslating?: boolean;
   isBookmarked?: boolean;
   onToggleBookmark?: (article: NewsArticle) => void;
   onCopyArticleShare?: (article: NewsArticle) => Promise<boolean> | void;
@@ -55,6 +63,7 @@ export function ArticleReaderModal({
   article,
   lang,
   initialMode = 'summary',
+  isTranslating = false,
   isBookmarked = false,
   onToggleBookmark,
   onCopyArticleShare,
@@ -181,9 +190,15 @@ export function ArticleReaderModal({
 
         // Pure zero-token 3-bullet extraction from translated RSS text
         const summaryBullets = extractQuickSummaryBullets(article, lang);
-        const fullTranslatedProse =
-          (article.summary?.[lang] || article.teaser?.[lang] || '').trim();
+        const fullTranslatedProse = (
+          getArticleDisplayBody(article, lang) ||
+          getArticleDisplaySummary(article, lang)
+        ).trim();
         const editorialParagraphs = splitEditorialParagraphs(fullTranslatedProse);
+        const isArticlePendingPl =
+          lang === 'pl' &&
+          isTranslating &&
+          articleNeedsTranslation(article, 'pl');
         const hasValidSourceUrl = Boolean(
           article.sourceUrl && /^https?:\/\//i.test(article.sourceUrl)
         );
@@ -207,7 +222,7 @@ export function ArticleReaderModal({
         const displayHeadline =
           mode === 'deep' && deepExpansion?.headline
             ? deepExpansion.headline
-            : article.title[lang];
+            : getArticleDisplayTitle(article, lang);
 
         // Palette tokens — Warm Sepia-Obsidian (#12110E / #E6DFD3 / 18px) when Night Mode is ON
         const sheetClasses = nightMode
@@ -248,7 +263,7 @@ export function ArticleReaderModal({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/58 dark:bg-black/80 backdrop-blur-xl"
             onClick={onClose}
             data-testid="article-reader-modal"
@@ -260,28 +275,41 @@ export function ArticleReaderModal({
             <motion.div
               key={`article-reader-sheet-${article.id}`}
               data-testid="article-reader-sheet"
-              initial={{ opacity: 0, scale: 0.96, y: 18 }}
+              initial={{ opacity: 0, scale: 0.98, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 12 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-              className={`relative w-full max-w-3xl max-h-[93dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[30px] backdrop-blur-2xl border-t sm:border transition-colors duration-150 ${sheetClasses}`}
+              exit={{ opacity: 0, scale: 0.98, y: 16 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className={`relative w-full max-w-[calc(100vw-24px)] sm:max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden rounded-[26px] sm:rounded-[30px] backdrop-blur-2xl border transition-colors duration-150 will-change-transform ${sheetClasses}`}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Top-Edge Live Reading Progress Bar */}
+              {/* Top-Edge Razor-Thin Glowing Sapphire Reading Progress Bar */}
               <div
-                className={`absolute top-0 inset-x-0 h-[3px] z-40 ${
-                  nightMode ? 'bg-[#E6DFD3]/[0.08]' : 'bg-black/[0.06] dark:bg-white/[0.08]'
+                className={`absolute top-0 inset-x-0 h-[2.5px] z-40 ${
+                  nightMode ? 'bg-[#E6DFD3]/[0.08]' : 'bg-black/[0.05] dark:bg-white/[0.07]'
                 }`}
                 aria-hidden="true"
               >
                 <div
                   data-testid="reading-progress-bar"
-                  className={`h-full transition-[width] duration-150 ease-out ${
+                  className={`h-full rounded-r-full transition-[width] duration-150 ease-out ${
                     nightMode
-                      ? 'bg-gradient-to-r from-[#D9A760] via-[#E6C792] to-[#E6DFD3]'
-                      : 'bg-gradient-to-r from-[#0A84FF] via-[#5AC8FA] to-[#FFB340]'
+                      ? 'bg-gradient-to-r from-[#D9A760] via-[#E6C792] to-[#F5E6CC] shadow-[0_0_10px_rgba(217,167,96,0.75)]'
+                      : 'bg-gradient-to-r from-[#0A84FF] via-[#5AC8FA] to-[#0A84FF] shadow-[0_0_12px_rgba(10,132,255,0.85)]'
                   }`}
                   style={{ width: `${readProgress}%` }}
+                />
+              </div>
+
+              {/* Mobile iOS Bottom-Sheet Drag Handle */}
+              <div
+                className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+                aria-hidden="true"
+              >
+                <span
+                  data-testid="sheet-drag-handle"
+                  className={`w-10 h-1 rounded-full ${
+                    nightMode ? 'bg-[#E6DFD3]/25' : 'bg-black/20 dark:bg-white/20'
+                  }`}
                 />
               </div>
 
@@ -316,6 +344,14 @@ export function ArticleReaderModal({
                         <ShieldCheck className="w-2.5 h-2.5" aria-hidden="true" />
                       )}
                       <span>TIER {article.sourceTier}</span>
+                    </span>
+                  )}
+                  {isArticlePendingPl && (
+                    <span
+                      data-testid="translating-pill"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0A84FF]/14 border border-[#0A84FF]/30 text-[10px] font-semibold text-[#0066CC] dark:text-[#5AC8FA] animate-pulse shrink-0"
+                    >
+                      Tłumaczenie...
                     </span>
                   )}
                 </div>
@@ -659,21 +695,21 @@ export function ArticleReaderModal({
                       {isExpandingDeep && (
                         <div
                           data-testid="deep-article-loading"
-                          className={`rounded-[22px] border p-6 space-y-4 ${cardSurfaceClasses}`}
+                          aria-busy="true"
+                          aria-label={t.articleModal.deepLoadingTitle}
+                          className={`rounded-[22px] border p-6 space-y-5 ${cardSurfaceClasses}`}
                         >
-                          <div
-                            className={`flex items-center gap-2.5 text-xs font-semibold ${
-                              nightMode ? 'text-[#E6C792]' : 'text-[#0A84FF]'
-                            }`}
-                          >
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                            <span>{t.articleModal.deepLoadingTitle}</span>
+                          <span className="sr-only">{t.articleModal.deepLoadingTitle}</span>
+                          <div className="flex items-center justify-between gap-3">
+                            <Shimmer className="h-3.5 w-48 rounded-full" />
+                            <Shimmer className="h-5 w-20 rounded-full" />
                           </div>
                           {[0, 1, 2].map((idx) => (
-                            <div key={idx} className="space-y-2 animate-pulse">
-                              <div className="h-4 w-44 rounded bg-current opacity-15" />
-                              <div className="h-3.5 w-full rounded bg-current opacity-10" />
-                              <div className="h-3.5 w-11/12 rounded bg-current opacity-10" />
+                            <div key={idx} className="space-y-2.5">
+                              <Shimmer className="h-4 w-44 rounded-lg" />
+                              <Shimmer className="h-3.5 w-full rounded-lg" />
+                              <Shimmer className="h-3.5 w-11/12 rounded-lg" />
+                              <Shimmer className="h-3.5 w-3/4 rounded-lg" />
                             </div>
                           ))}
                         </div>

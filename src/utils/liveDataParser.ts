@@ -201,7 +201,7 @@ export function normalizeLiveFootballPayload(
 
     const groundedMatch = groundedSources[idx % Math.max(1, groundedSources.length)];
     const sourceUrl = sanitizeHttpUrl(item.sourceUrl, groundedMatch?.url ?? defaultSourceUrl);
-    const sourceName = asNonEmptyString(item.sourceName, groundedMatch?.title ?? 'PitchPulse Live');
+    const sourceName = asNonEmptyString(item.sourceName, groundedMatch?.title ?? 'VeloGoal Live');
 
     const editorialImage = LEAGUE_EDITORIAL_IMAGES[leagueId];
 

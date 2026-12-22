@@ -1,5 +1,10 @@
 import type { Language, NewsArticle } from '../src/types/portal';
 import type { GroundedSource } from '../src/utils/liveDataParser';
+import {
+  getArticleDisplayBody,
+  getArticleDisplaySummary,
+  getArticleDisplayTitle,
+} from './translator';
 
 export interface DeepArticleSection {
   id: 'what_happened' | 'background_context' | 'insider_reaction' | 'what_means_next';
@@ -285,13 +290,15 @@ export function writeDeepArticleCache(
 const SOURCE_PREFIX_RE = /^(źródło|source)\s*:/i;
 
 export function buildCardTldrBullets(article: NewsArticle, lang: Language): [string, string, string] {
+  const displayBody = getArticleDisplayBody(article, lang);
+  const displaySummary = getArticleDisplaySummary(article, lang);
   const rawExisting = (article.takeaways?.[lang] ?? [])
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && !/kliknij|click "/i.test(s));
 
   const factualExisting = rawExisting.filter((s) => !SOURCE_PREFIX_RE.test(s));
 
-  const sentences = (article.summary?.[lang] || article.teaser?.[lang] || '')
+  const sentences = (displayBody || displaySummary || '')
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 16 && !SOURCE_PREFIX_RE.test(s));
@@ -305,11 +312,11 @@ export function buildCardTldrBullets(article: NewsArticle, lang: Language): [str
     merged.push(line.trim());
   };
 
-  for (const s of factualExisting) {
+  for (const s of sentences) {
     if (merged.length >= 3) break;
     pushUnique(s);
   }
-  for (const s of sentences) {
+  for (const s of factualExisting) {
     if (merged.length >= 3) break;
     pushUnique(s);
   }
@@ -352,8 +359,8 @@ export async function fetchDeepArticleExpansion(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       articleId: article.id,
-      title: article.title[lang],
-      summary: article.summary[lang] || article.teaser[lang],
+      title: getArticleDisplayTitle(article, lang),
+      summary: getArticleDisplayBody(article, lang) || getArticleDisplaySummary(article, lang),
       sourceName: article.sourceName,
       sourceUrl: article.sourceUrl,
       leagueLabel,

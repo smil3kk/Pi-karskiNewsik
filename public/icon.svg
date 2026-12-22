@@ -38,9 +38,14 @@
     <rect x="98" y="98" width="316" height="316" rx="84" fill="none" stroke="url(#rimGrad)" stroke-width="3" />
   </g>
 
-  <!-- Crisp White Pulse Lightning Bolt -->
+  <!-- Crisp White VeloGoal Geometric V Speed-Wing Emblem -->
   <path
-    d="M277 148L185 276H254L242 364L334 236H265L277 148Z"
+    d="M158 174H212L256 300L314 174H358L278 352H234L158 174Z"
     fill="#FFFFFF"
+  />
+  <path
+    d="M276 174H358L342 206H262L276 174Z"
+    fill="#FFFFFF"
+    fill-opacity="0.55"
   />
 </svg>

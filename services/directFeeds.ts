@@ -9,11 +9,13 @@ import type {
   StandingZone,
   TransferRumor,
 } from '../src/types/portal';
-import { CLUBS, CLUBS_BY_ID, LEAGUES_BY_ID } from '../src/data/catalog';
+import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../src/data/catalog';
+import { getClubCrestUrl, getLeagueLogoUrl } from '../config/crests';
 import { formatRelativeTime, resolveClubId } from '../src/utils/clubResolver';
 import type { GroundedSource } from '../src/utils/liveDataParser';
 import {
   buildEspnDateWindow,
+  filterMatchesToSevenDayWindow,
   formatPolandKickoff,
   isMarqueeMatch,
   toPolandDateKey,
@@ -22,10 +24,47 @@ import {
   isTransferStoryText,
   parseRawRssItemToTransfer,
 } from './transferParser';
+import {
+  filterGenuineTransfers,
+  isGenuineTransferCandidate,
+  stripFeedFooterJunk,
+} from './transferFilter';
+import {
+  canonicalizeDedupeUrl,
+  deduplicateNewsArticles,
+  deduplicateTransfers,
+} from './deduplicator';
+import {
+  cleanRawText,
+  isNativePolishText,
+  purgeLegacyTranslationAndFeedCaches,
+} from './translator';
+import {
+  detectClubIdsFromTitleAndSummary,
+  detectPrimaryClub,
+  findClubMatchesOrdered,
+  isRoundupHeadline,
+} from '../src/utils/clubMatcher';
+import { parseEspnVideosArray } from './videoHighlights';
+import {
+  filterMensMatches,
+  filterMensNewsArticles,
+  filterMensTransfers,
+  isStrictMensFootballItem,
+} from './mensFootballFilter';
 
-export const DIRECT_CACHE_KEY = 'pitchpulse_direct_feeds_v6';
+export {
+  detectClubIdsFromTitleAndSummary,
+  detectPrimaryClub,
+  findClubMatchesOrdered,
+  isRoundupHeadline,
+};
+
+export const DIRECT_CACHE_KEY = 'velogoal_feeds_v8';
+export const TRANSFERS_CACHE_KEY = 'velogoal_transfers_v8';
 export const DIRECT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-export const MATCHES_CACHE_KEY = 'pitchpulse_espn_matches_v3';
+export const RSS_FETCH_TIMEOUT_MS = 5000; // Strict 5000ms ceiling per feed
+export const MATCHES_CACHE_KEY = 'velogoal_matches_v8';
 export const MATCHES_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const STANDINGS_CACHE_PREFIX = 'pitchpulse_espn_standings_v1_';
 export const STANDINGS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -36,6 +75,7 @@ export interface DirectFeedBundle {
   picks: MatchPick[];
   fetchedAt: string;
   groundedSources: GroundedSource[];
+  espnDiagnostic?: string;
 }
 
 export interface RawRssItem {
@@ -45,31 +85,34 @@ export interface RawRssItem {
   description: string;
   fullBody?: string;
   thumbnail?: string;
+  categories?: string[];
   sourceName: string;
   sourceLang: Language;
   sourceTier: number;
+  sourceBadge?: 'OPTA';
   footballFilterOnly?: boolean;
 }
 
-interface RssFeedConfig {
+export interface RssFeedConfig {
   url: string;
   sourceName: string;
   sourceLang: Language;
   sourceTier: number; // 1-10 base reliability
+  sourceBadge?: 'OPTA';
   footballFilterOnly?: boolean;
 }
 
 export const RSS_FEED_SOURCES: RssFeedConfig[] = [
-  // Native Polish football feeds first
+  // === Polish Football & Transfers ===
   {
-    url: 'https://www.meczyki.pl/rss/newsy.xml',
-    sourceName: 'Meczyki.pl',
+    url: 'https://transfery.info/rss',
+    sourceName: 'Transfery.info',
     sourceLang: 'pl',
     sourceTier: 8,
   },
   {
-    url: 'https://transfery.info/rss/wszystkie.xml',
-    sourceName: 'Transfery.info',
+    url: 'https://www.meczyki.pl/rss',
+    sourceName: 'Meczyki',
     sourceLang: 'pl',
     sourceTier: 8,
   },
@@ -80,12 +123,34 @@ export const RSS_FEED_SOURCES: RssFeedConfig[] = [
     sourceTier: 8,
     footballFilterOnly: true,
   },
-  // International football-only feeds
   {
-    url: 'https://feeds.bbci.co.uk/sport/football/rss.xml',
-    sourceName: 'BBC Sport',
+    url: 'https://goal.pl/feed/',
+    sourceName: 'Goal.pl',
+    sourceLang: 'pl',
+    sourceTier: 8,
+  },
+  {
+    url: 'https://sport.tvp.pl/rss/pilka-nozna',
+    sourceName: 'TVP Sport Piłka',
+    sourceLang: 'pl',
+    sourceTier: 8,
+    footballFilterOnly: true,
+  },
+
+  // === Fast Transfer & Insider Aggregators (Romano, Plettenberg, Ornstein, Di Marzio) ===
+  {
+    url: 'https://www.teamtalk.com/feed',
+    sourceName: 'TEAMtalk',
     sourceLang: 'en',
-    sourceTier: 9,
+    sourceTier: 7,
+    footballFilterOnly: true,
+  },
+  {
+    url: 'https://talksport.com/football/feed/',
+    sourceName: 'talkSPORT',
+    sourceLang: 'en',
+    sourceTier: 7,
+    footballFilterOnly: true,
   },
   {
     url: 'https://www.skysports.com/rss/12040',
@@ -95,23 +160,63 @@ export const RSS_FEED_SOURCES: RssFeedConfig[] = [
     footballFilterOnly: true,
   },
   {
-    url: 'https://www.theguardian.com/football/rss',
-    sourceName: 'The Guardian',
+    url: 'https://feeds.bbci.co.uk/sport/football/rss.xml',
+    sourceName: 'BBC Sport',
     sourceLang: 'en',
     sourceTier: 9,
   },
+
+  // === Global, Stats & Top-5 League Specialists ===
   {
     url: 'https://www.espn.com/espn/rss/soccer/news',
-    sourceName: 'ESPN FC',
+    sourceName: 'ESPN Soccer',
     sourceLang: 'en',
     sourceTier: 8,
   },
   {
-    url: 'https://www.90min.com/posts.rss',
-    sourceName: '90min',
+    url: 'https://theanalyst.com/feed/',
+    sourceName: 'Opta Analyst',
     sourceLang: 'en',
-    sourceTier: 7,
+    sourceTier: 9,
+    sourceBadge: 'OPTA',
     footballFilterOnly: true,
+  },
+  {
+    url: 'https://www.football-espana.net/feed/',
+    sourceName: 'Football España',
+    sourceLang: 'en',
+    sourceTier: 8,
+  },
+  {
+    url: 'https://www.getfootballnewsgermany.com/feed/',
+    sourceName: 'GFNG Bundesliga',
+    sourceLang: 'en',
+    sourceTier: 8,
+  },
+  {
+    url: 'https://football-italia.net/feed/',
+    sourceName: 'Football Italia',
+    sourceLang: 'en',
+    sourceTier: 8,
+  },
+  {
+    url: 'https://www.getfootballnewsfrance.com/feed/',
+    sourceName: 'GFFN Ligue 1',
+    sourceLang: 'en',
+    sourceTier: 8,
+  },
+  {
+    url: 'https://e00-marca.uecdn.es/rss/en/football/international-football.xml',
+    sourceName: 'Marca',
+    sourceLang: 'en',
+    sourceTier: 8,
+    footballFilterOnly: true,
+  },
+  {
+    url: 'https://www.theguardian.com/football/rss',
+    sourceName: 'The Guardian',
+    sourceLang: 'en',
+    sourceTier: 9,
   },
 ];
 
@@ -245,7 +350,8 @@ const NON_FOOTBALL_PATTERNS: RegExp[] = [
   /\bkolarstw/i,
   /lekkoatletyk/i,
   /p[łl]ywani/i,
-  /\/(?:darts|cricket|rugby|tennis|f1|formula-1|golf|boxing|snooker|nba|nfl|nhl|cycling|racing|ufc|mma)\//i,
+  /\bhandball\b|pi[łl]k[aąei]\s+r[ęe]czn|szczypiorni/i,
+  /\/(?:darts|cricket|rugby|tennis|f1|formula-1|golf|boxing|snooker|nba|nfl|nhl|cycling|racing|ufc|mma|handball)\//i,
 ];
 
 const FOOTBALL_SIGNALS: RegExp[] = [
@@ -290,43 +396,156 @@ const FOOTBALL_SIGNALS: RegExp[] = [
 ];
 
 export function stripHtml(raw: string): string {
-  if (!raw) return '';
-  return raw
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<\/(?:p|div|li|br|h[1-6])>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&#(\d+);/g, (_m, code) => {
-      const n = Number(code);
-      return Number.isFinite(n) ? String.fromCharCode(n) : '';
-    })
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return cleanRawText(raw);
+}
+
+const TRACKING_PIXEL_OR_ICON_RE =
+  /(?:^|[/?&._-])(?:1x1|pixel|spacer|blank\.gif|favicon|apple-touch-icon|tracking|beacon|gravatar|emoji)(?:[/?&._-]|$)/i;
+
+function isTinyOrIconUrl(url: string): boolean {
+  if (TRACKING_PIXEL_OR_ICON_RE.test(url)) return true;
+  if (/\.ico(?:$|\?)/i.test(url)) return true;
+  // Reject explicit tiny query dimensions on non-upgradable hosts (e.g. w=16, width=100)
+  const isUpgradableHost =
+    /ichef\.bbci\.co\.uk|a\.espncdn\.com|i[0-3]\.wp\.com/i.test(url);
+  if (!isUpgradableHost) {
+    const m = url.match(/[?&](?:w|width)=(\d+)(?:&|$)/i);
+    if (m) {
+      const w = Number.parseInt(m[1], 10);
+      if (Number.isFinite(w) && w > 0 && w < 200) return true;
+    }
+  }
+  return false;
+}
+
+export function upgradeThumbnailResolution(
+  url?: string,
+  explicitWidth?: number
+): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  if (typeof explicitWidth === 'number' && explicitWidth > 0 && explicitWidth < 200) {
+    return undefined;
+  }
+  if (isTinyOrIconUrl(trimmed)) return undefined;
+
+  // BBC RSS feeds return 240px / 320px / 480px thumbnails by default; ichef serves crisp 976px HD at the same path
+  if (/ichef\.bbci\.co\.uk/i.test(trimmed)) {
+    return trimmed.replace(
+      /(\/(?:ace\/standard|news|onesport\/cps|images\/ic)\/)(?:140|160|200|240|304|320|400|460|480|512|624|640)(\/)/i,
+      '$1976$2'
+    );
+  }
+
+  // ESPN combiner / media URLs: ensure crisp w=960 (never small thumbnails)
+  if (/a\.espncdn\.com/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const isCombiner = parsed.pathname.includes('/combiner/i');
+      const existingW = Number.parseInt(
+        parsed.searchParams.get('w') || parsed.searchParams.get('width') || '0',
+        10
+      );
+      if (isCombiner || (Number.isFinite(existingW) && existingW > 0 && existingW < 800)) {
+        parsed.searchParams.set('w', '960');
+        parsed.searchParams.delete('width');
+        // Remove fixed small height so ESPN preserves aspect ratio cleanly at w=960
+        const existingH = Number.parseInt(parsed.searchParams.get('h') || '0', 10);
+        if (Number.isFinite(existingH) && existingH > 0 && existingH < 540) {
+          parsed.searchParams.delete('h');
+        }
+        return parsed.toString();
+      }
+    } catch {
+      // Keep original if URL parsing fails
+    }
+  }
+
+  // WordPress Photon CDN (i0.wp.com / i1.wp.com / i2.wp.com) small widths -> 960px
+  if (/i[0-3]\.wp\.com/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const existingW = Number.parseInt(parsed.searchParams.get('w') || '0', 10);
+      if (Number.isFinite(existingW) && existingW > 0 && existingW < 600) {
+        parsed.searchParams.set('w', '960');
+        return parsed.toString();
+      }
+    } catch {
+      // Keep original
+    }
+  }
+
+  return trimmed;
+}
+
+export interface MediaCandidate {
+  url: string;
+  width: number;
+}
+
+/**
+ * Inspects ALL RSS media candidates (<media:content>, <media:thumbnail>, <enclosure>)
+ * and ALWAYS picks the largest width (preferring width >= 600), rejecting tiny <200px pixels.
+ */
+export function pickLargestMediaCandidate(
+  candidates: MediaCandidate[]
+): string | undefined {
+  const valid: Array<{ url: string; width: number }> = [];
+
+  for (const c of candidates) {
+    const rawUrl = (c.url || '').trim();
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+    const width = Number.isFinite(c.width) && c.width > 0 ? c.width : 0;
+    if (width > 0 && width < 200) continue;
+    const upgraded = upgradeThumbnailResolution(rawUrl, width || undefined);
+    if (!upgraded) continue;
+
+    // Infer URL width hint when XML width attribute was omitted (e.g. Guardian ?width=1000 or BBC /976/)
+    let effectiveWidth = width;
+    if (effectiveWidth === 0) {
+      const qWidth = upgraded.match(/[?&](?:w|width)=(\d{2,4})(?:&|$)/i);
+      const pathWidth = upgraded.match(/\/(\d{3,4})\//);
+      const inferred = Number.parseInt(qWidth?.[1] || pathWidth?.[1] || '0', 10);
+      if (Number.isFinite(inferred) && inferred >= 200) {
+        effectiveWidth = inferred;
+      }
+    }
+    valid.push({ url: upgraded, width: effectiveWidth });
+  }
+
+  if (valid.length === 0) return undefined;
+
+  // Prefer candidates with explicit/inferred width >= 600, picking the largest width
+  const hdCandidates = valid.filter((c) => c.width >= 600);
+  const pool = hdCandidates.length > 0 ? hdCandidates : valid;
+  pool.sort((a, b) => b.width - a.width);
+  return pool[0].url;
 }
 
 function extractFirstImgSrc(html: string): string | undefined {
-  const match = html.match(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
-  return match?.[1];
-}
-
-function upgradeThumbnailResolution(url?: string): string | undefined {
-  if (!url || !/^https?:\/\//i.test(url)) return undefined;
-  // BBC RSS feeds return 240px thumbnails by default; ichef supports crisp 976px HD at the same path
-  if (url.includes('ichef.bbci.co.uk/ace/standard/240/')) {
-    return url.replace('/ace/standard/240/', '/ace/standard/976/');
+  const matches = html.matchAll(/<img\b[^>]*>/gi);
+  const candidates: MediaCandidate[] = [];
+  for (const m of matches) {
+    const tag = m[0];
+    const srcMatch = tag.match(/\bsrc=["'](https?:\/\/[^"']+)["']/i);
+    if (!srcMatch?.[1]) continue;
+    const wMatch = tag.match(/\bwidth=["']?(\d+)["']?/i);
+    candidates.push({
+      url: srcMatch[1],
+      width: wMatch ? Number.parseInt(wMatch[1], 10) : 0,
+    });
   }
-  return url;
+  return pickLargestMediaCandidate(candidates);
 }
 
-export function isTransferStory(title: string, description: string): boolean {
-  return isTransferStoryText(title, description);
+export function isTransferStory(
+  title: string,
+  description: string,
+  sourceName = '',
+  sourceUrl = ''
+): boolean {
+  return isTransferStoryText(title, description, sourceName, sourceUrl);
 }
 
 export function containsNonFootballKeyword(text: string): boolean {
@@ -340,6 +559,19 @@ export function hasFootballSignal(text: string): boolean {
 }
 
 export function isStrictFootballItem(item: RawRssItem): boolean {
+  // Step 0: Strict men's football only — drop ALL women's football across URLs, tags, titles & descriptions
+  if (
+    !isStrictMensFootballItem({
+      link: item.link,
+      categories: item.categories,
+      title: item.title,
+      description: item.description,
+      fullBody: item.fullBody,
+    })
+  ) {
+    return false;
+  }
+
   const haystack = `${item.title} ${item.link} ${item.description}`;
   // Step 1: Hard reject any non-football sport keyword across EVERY feed
   if (containsNonFootballKeyword(haystack)) {
@@ -468,9 +700,19 @@ const TIER1_SOURCES = new Set([
   'The Guardian',
   'Sky Sports',
   'ESPN FC',
+  'ESPN Soccer',
+  'Opta Analyst',
+  'Football España',
+  'GFNG Bundesliga',
+  'Football Italia',
+  'GFFN Ligue 1',
+  'Marca',
+  'Meczyki',
   'Meczyki.pl',
   'Transfery.info',
   'Weszło',
+  'Goal.pl',
+  'TVP Sport Piłka',
 ]);
 
 export function estimateReadingMinutes(text: string): number {
@@ -518,17 +760,103 @@ export function scoreArticleForTopStories(article: NewsArticle): number {
     score += 6;
   }
 
+  // 6. Gentle demotion for generic multi-match roundups so focused club stories lead the Bento
+  if (isRoundupHeadline(article.title.en) || isRoundupHeadline(article.title.pl)) {
+    score -= 10;
+  }
+
   return score;
 }
 
 /**
- * Selects the top 6–8 verified football stories ranked by editorial impact score.
+ * Anti-flood source balancer:
+ * Interleaves articles so NO single source (e.g. The Guardian) occupies:
+ * - more than `maxConsecutive` (default 2) consecutive cards, OR
+ * - more than `maxShareInTopWindow` (default 35%) of the top visible window (`topWindowSize`).
+ * Drops ZERO articles — gracefully relaxes constraints only if remaining items share one source.
+ */
+export function balanceArticlesBySource(
+  articles: NewsArticle[],
+  options?: {
+    maxConsecutive?: number;
+    maxShareInTopWindow?: number;
+    topWindowSize?: number;
+  }
+): NewsArticle[] {
+  if (articles.length <= 2) return [...articles];
+
+  const maxConsecutive = Math.max(1, options?.maxConsecutive ?? 2);
+  const topWindowSize = Math.max(
+    3,
+    Math.min(articles.length, options?.topWindowSize ?? 15)
+  );
+  const maxShare = options?.maxShareInTopWindow ?? 0.35;
+  const maxPerSourceInTopWindow = Math.max(
+    1,
+    Math.floor(topWindowSize * maxShare)
+  );
+
+  const remaining = [...articles];
+  const result: NewsArticle[] = [];
+  const topWindowCounts = new Map<string, number>();
+
+  const createsConsecutiveOverflow = (sourceName: string): boolean => {
+    if (result.length < maxConsecutive) return false;
+    for (let i = 1; i <= maxConsecutive; i += 1) {
+      if (result[result.length - i].sourceName !== sourceName) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  while (remaining.length > 0) {
+    const inTopWindow = result.length < topWindowSize;
+
+    // Pass 1: obey BOTH consecutive cap AND top-window 35% share cap
+    let pickIdx = remaining.findIndex((item) => {
+      if (createsConsecutiveOverflow(item.sourceName)) return false;
+      if (inTopWindow) {
+        const count = topWindowCounts.get(item.sourceName) ?? 0;
+        if (count >= maxPerSourceInTopWindow) return false;
+      }
+      return true;
+    });
+
+    // Pass 2: if all remaining sources exceed the 35% top-window cap, still avoid >2 consecutive
+    if (pickIdx === -1) {
+      pickIdx = remaining.findIndex(
+        (item) => !createsConsecutiveOverflow(item.sourceName)
+      );
+    }
+
+    // Pass 3: all remaining items belong to the exact same source — append in order
+    if (pickIdx === -1) {
+      pickIdx = 0;
+    }
+
+    const [chosen] = remaining.splice(pickIdx, 1);
+    if (inTopWindow) {
+      topWindowCounts.set(
+        chosen.sourceName,
+        (topWindowCounts.get(chosen.sourceName) ?? 0) + 1
+      );
+    }
+    result.push(chosen);
+  }
+
+  return result;
+}
+
+/**
+ * Selects the top 6–8 verified football stories ranked by editorial impact score,
+ * balanced across sources so no single publisher floods the Bento Hero / Top Stories.
  */
 export function selectTopStories(
   articles: NewsArticle[],
   maxCount = 8
 ): NewsArticle[] {
-  return [...articles]
+  const ranked = [...articles]
     .map((article) => ({
       article,
       score:
@@ -537,14 +865,20 @@ export function selectTopStories(
           : scoreArticleForTopStories(article),
     }))
     .sort((a, b) => b.score - a.score || a.article.minutesAgo - b.article.minutesAgo)
-    .slice(0, maxCount)
     .map((entry) => entry.article);
+
+  return balanceArticlesBySource(ranked, {
+    maxConsecutive: 2,
+    maxShareInTopWindow: 0.35,
+    topWindowSize: Math.max(maxCount, 8),
+  }).slice(0, maxCount);
 }
 
 export function detectLeagueFromText(
   text: string,
   clubIds: string[],
-  sourceLang: Language
+  sourceLang: Language,
+  sourceName = ''
 ): Exclude<LeagueId, 'all'> {
   const lower = text.toLowerCase();
   if (
@@ -553,7 +887,8 @@ export function detectLeagueFromText(
     lower.includes('uefa') ||
     lower.includes('europa league') ||
     /lig[aię]\s+europy/i.test(lower) ||
-    /lig[aię]\s+konferencji/i.test(lower)
+    /lig[aię]\s+konferencji/i.test(lower) ||
+    /european\s+football|pi[łl]ka\s+no[żz]na\s+w\s+europie/i.test(lower)
   ) {
     return 'ucl';
   }
@@ -592,52 +927,22 @@ export function detectLeagueFromText(
 
   for (const clubId of clubIds) {
     const club = CLUBS_BY_ID[clubId];
-    if (club) return club.leagueId;
+    if (club && club.leagueId !== 'national-teams') return club.leagueId;
   }
+
+  const srcLower = sourceName.toLowerCase();
+  if (srcLower.includes('españa') || srcLower.includes('espana') || srcLower.includes('marca')) return 'la-liga';
+  if (srcLower.includes('bundesliga') || srcLower.includes('gfng')) return 'bundesliga';
+  if (srcLower.includes('italia')) return 'serie-a';
+  if (srcLower.includes('ligue 1') || srcLower.includes('gffn') || srcLower.includes('france')) return 'ligue-1';
 
   return sourceLang === 'pl' ? 'ekstraklasa' : 'premier-league';
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function hasStandaloneTerm(text: string, term: string): boolean {
-  const re = new RegExp(
-    `(?:^|[^\\p{L}\\p{N}])${escapeRegExp(term)}(?=$|[^\\p{L}\\p{N}])`,
-    'iu'
-  );
-  return re.test(text);
-}
-
 export function detectClubIdsFromText(text: string): string[] {
-  const matched: string[] = [];
-  for (const club of CLUBS) {
-    const baseName = club.name.toLowerCase();
-    const shortName = baseName.replace(/^fc\s+/, '');
-    const idName = club.id.replace(/-/g, ' ');
-    const candidates = [baseName, shortName, idName].filter((c) => c.length >= 4);
-
-    const isMatch =
-      candidates.some((c) => hasStandaloneTerm(text, c)) ||
-      (club.id === 'man-city' && hasStandaloneTerm(text, 'man city')) ||
-      (club.id === 'man-utd' && hasStandaloneTerm(text, 'man united')) ||
-      (club.id === 'man-utd' && hasStandaloneTerm(text, 'man utd')) ||
-      (club.id === 'psg' && hasStandaloneTerm(text, 'psg')) ||
-      (club.id === 'barcelona' &&
-        (hasStandaloneTerm(text, 'barca') || hasStandaloneTerm(text, 'barça'))) ||
-      (club.id === 'real-madrid' && hasStandaloneTerm(text, 'real madrid')) ||
-      (club.id === 'bayern' && hasStandaloneTerm(text, 'bayern')) ||
-      (club.id === 'dortmund' &&
-        (hasStandaloneTerm(text, 'bvb') || hasStandaloneTerm(text, 'dortmund'))) ||
-      (club.id === 'lech' && hasStandaloneTerm(text, 'lech')) ||
-      (club.id === 'legia' && hasStandaloneTerm(text, 'legia'));
-
-    if (isMatch && !matched.includes(club.id)) {
-      matched.push(club.id);
-    }
-  }
-  return matched.slice(0, 3);
+  return findClubMatchesOrdered(text)
+    .slice(0, 3)
+    .map((m) => m.clubId);
 }
 
 
@@ -716,15 +1021,34 @@ export function parseRssXmlToRawItems(
           rawContentEncoded.length > rawDesc.length ? rawContentEncoded : rawDesc
         );
 
-        const enclosureUrl = node.querySelector('enclosure')?.getAttribute('url');
-        const mediaThumb =
-          node.getElementsByTagName('media:thumbnail')[0]?.getAttribute('url') ||
-          node.getElementsByTagName('media:content')[0]?.getAttribute('url');
+        // Inspect ALL <media:content>, <media:thumbnail>, and <enclosure> tags — pick largest width (preferring >= 600px)
+        const mediaNodes = [
+          ...Array.from(node.getElementsByTagName('media:content')),
+          ...Array.from(node.getElementsByTagName('media:thumbnail')),
+          ...Array.from(node.querySelectorAll('enclosure')),
+        ];
+        const mediaCandidates: MediaCandidate[] = [];
+        for (const mNode of mediaNodes) {
+          const mUrl = mNode.getAttribute('url') || '';
+          if (!/^https?:\/\//i.test(mUrl)) continue;
+          const mType = (mNode.getAttribute('type') || '').toLowerCase();
+          if (mType && !mType.startsWith('image/') && mNode.tagName.toLowerCase() === 'enclosure') {
+            continue;
+          }
+          const w = Number.parseInt(mNode.getAttribute('width') || '0', 10) || 0;
+          mediaCandidates.push({ url: mUrl, width: w });
+        }
+
         const thumbnail =
-          mediaThumb ||
-          enclosureUrl ||
+          pickLargestMediaCandidate(mediaCandidates) ||
           extractFirstImgSrc(rawContentEncoded || rawDesc) ||
           undefined;
+
+        const categories = Array.from(node.querySelectorAll('category'))
+          .map((el) =>
+            stripHtml(el.getAttribute('term') || el.textContent || '').trim()
+          )
+          .filter(Boolean);
 
         if (title && link) {
           items.push({
@@ -733,12 +1057,12 @@ export function parseRssXmlToRawItems(
             pubDate,
             description,
             fullBody,
-            thumbnail: upgradeThumbnailResolution(
-              thumbnail && /^https?:\/\//i.test(thumbnail) ? thumbnail : undefined
-            ),
+            thumbnail,
+            categories: categories.length > 0 ? categories : undefined,
             sourceName: config.sourceName,
             sourceLang: config.sourceLang,
             sourceTier: config.sourceTier,
+            sourceBadge: config.sourceBadge,
             footballFilterOnly: config.footballFilterOnly,
           });
         }
@@ -749,7 +1073,7 @@ export function parseRssXmlToRawItems(
     }
   }
 
-  // Regex fallback (used in Node.js unit tests or non-strict XML)
+  // Regex fallback (used in Node.js unit tests or non-strict XML): scan ALL media tags for largest width!
   const itemMatches = xmlText.match(/<item[\s\S]*?<\/item>/gi) ?? [];
   for (const block of itemMatches.slice(0, 18)) {
     const getTag = (tag: string) => {
@@ -765,12 +1089,42 @@ export function parseRssXmlToRawItems(
     const fullBody = stripHtml(
       rawEncoded.length > rawDesc.length ? rawEncoded : rawDesc
     );
-    const mediaMatch = block.match(
-      /<(?:media:thumbnail|media:content|enclosure)[^>]+url=["'](https?:\/\/[^"']+)["']/i
+
+    const mediaTagMatches = block.matchAll(
+      /<(?:media:content|media:thumbnail|enclosure)\b[^>]*>/gi
     );
-    const thumbnail = upgradeThumbnailResolution(
-      mediaMatch?.[1] || extractFirstImgSrc(rawEncoded || rawDesc)
-    );
+    const regexCandidates: MediaCandidate[] = [];
+    for (const m of mediaTagMatches) {
+      const tag = m[0];
+      const urlMatch = tag.match(/\burl=["'](https?:\/\/[^"']+)["']/i);
+      if (!urlMatch?.[1]) continue;
+      const typeMatch = tag.match(/\btype=["']([^"']+)["']/i);
+      if (
+        /^<enclosure/i.test(tag) &&
+        typeMatch?.[1] &&
+        !typeMatch[1].toLowerCase().startsWith('image/')
+      ) {
+        continue;
+      }
+      const widthMatch = tag.match(/\bwidth=["']?(\d+)["']?/i);
+      regexCandidates.push({
+        url: urlMatch[1],
+        width: widthMatch ? Number.parseInt(widthMatch[1], 10) : 0,
+      });
+    }
+
+    const thumbnail =
+      pickLargestMediaCandidate(regexCandidates) ||
+      extractFirstImgSrc(rawEncoded || rawDesc) ||
+      undefined;
+
+    const categories: string[] = [];
+    for (const cm of block.matchAll(/<category\b([^>]*)>([\s\S]*?)<\/category>/gi)) {
+      const termMatch = cm[1]?.match(/\bterm=["']([^"']+)["']/i);
+      const val = stripHtml(termMatch?.[1] || cm[2] || '').trim();
+      if (val) categories.push(val);
+    }
+
     if (title && link) {
       items.push({
         title,
@@ -779,9 +1133,11 @@ export function parseRssXmlToRawItems(
         description,
         fullBody,
         thumbnail,
+        categories: categories.length > 0 ? categories : undefined,
         sourceName: config.sourceName,
         sourceLang: config.sourceLang,
         sourceTier: config.sourceTier,
+        sourceBadge: config.sourceBadge,
         footballFilterOnly: config.footballFilterOnly,
       });
     }
@@ -792,7 +1148,7 @@ export function parseRssXmlToRawItems(
 
 async function fetchWithTimeout(
   url: string,
-  timeoutMs = 7500
+  timeoutMs = RSS_FETCH_TIMEOUT_MS
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -810,6 +1166,7 @@ type Rss2JsonItem = {
   description?: string;
   content?: string;
   thumbnail?: string;
+  categories?: string[];
   enclosure?: { link?: string; thumbnail?: string };
 };
 
@@ -827,6 +1184,9 @@ function mapRss2JsonItems(
         item.enclosure?.link ||
         item.enclosure?.thumbnail ||
         extractFirstImgSrc(rawContent || rawDesc);
+      const categories = Array.isArray(item.categories)
+        ? item.categories.map((c) => stripHtml(String(c || '')).trim()).filter(Boolean)
+        : [];
       return {
         title: stripHtml(item.title ?? ''),
         link: (item.link ?? '').trim(),
@@ -834,82 +1194,117 @@ function mapRss2JsonItems(
         description: stripHtml(rawDesc || rawContent),
         fullBody: stripHtml(richest),
         thumbnail: upgradeThumbnailResolution(thumb),
+        categories: categories.length > 0 ? categories : undefined,
         sourceName: config.sourceName,
         sourceLang: config.sourceLang,
         sourceTier: config.sourceTier,
+        sourceBadge: config.sourceBadge,
         footballFilterOnly: config.footballFilterOnly,
       };
     })
     .filter((item) => Boolean(item.title && item.link));
 }
 
-async function fetchSingleRssFeed(config: RssFeedConfig): Promise<RawRssItem[]> {
-  // Primary in full-stack browser mode: same-origin server RSS relay
-  // (performs direct XML -> rss2json -> allorigins cleanly server-side with zero CORS/422 console noise)
-  if (typeof window !== 'undefined') {
-    try {
-      const serverRes = await fetchWithTimeout(
-        `/api/feeds/rss?url=${encodeURIComponent(config.url)}`,
-        8000
-      );
-      if (serverRes.ok) {
-        const json = (await serverRes.json()) as {
-          ok?: boolean;
-          xml?: string;
-          rss2jsonItems?: Rss2JsonItem[];
-        };
-        if (json.ok && Array.isArray(json.rss2jsonItems) && json.rss2jsonItems.length > 0) {
-          return mapRss2JsonItems(json.rss2jsonItems, config);
+/**
+ * Fetches a single RSS feed with a strict 5000ms total timeout ceiling
+ * so a slow or failing publisher NEVER delays the page. Failed feeds are skipped silently.
+ */
+async function fetchSingleRssFeed(
+  config: RssFeedConfig,
+  timeoutMs = RSS_FETCH_TIMEOUT_MS
+): Promise<RawRssItem[]> {
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(0, deadline - Date.now());
+
+  const runAttempt = async (): Promise<RawRssItem[]> => {
+    // Primary in full-stack browser mode: same-origin server RSS relay (0 CORS noise)
+    if (typeof window !== 'undefined') {
+      const budget = remaining();
+      if (budget >= 400) {
+        try {
+          const serverRes = await fetchWithTimeout(
+            `/api/feeds/rss?url=${encodeURIComponent(config.url)}`,
+            budget
+          );
+          if (serverRes.ok) {
+            const json = (await serverRes.json()) as {
+              ok?: boolean;
+              xml?: string;
+              rss2jsonItems?: Rss2JsonItem[];
+            };
+            if (json.ok && json.xml) {
+              const parsed = parseRssXmlToRawItems(json.xml, config);
+              if (parsed.length > 0) return parsed;
+            }
+            if (json.ok && Array.isArray(json.rss2jsonItems) && json.rss2jsonItems.length > 0) {
+              return mapRss2JsonItems(json.rss2jsonItems, config);
+            }
+            if (json.ok === false) {
+              return [];
+            }
+          }
+        } catch {
+          // Silently skip or fall through if static deployment without /api/feeds/rss
         }
-        if (json.ok && json.xml) {
-          const parsed = parseRssXmlToRawItems(json.xml, config);
+      }
+    }
+
+    // Fallback #1 (static/serverless): raw XML proxy within remaining 5000ms budget
+    const xmlBudget = remaining();
+    if (xmlBudget >= 500) {
+      try {
+        const fallbackUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(
+          config.url
+        )}`;
+        const res = await fetchWithTimeout(fallbackUrl, xmlBudget);
+        if (res.ok) {
+          const xml = await res.text();
+          const parsed = parseRssXmlToRawItems(xml, config);
           if (parsed.length > 0) return parsed;
         }
-        // Server explicitly checked direct + rss2json + allorigins and feed is currently down
-        if (json.ok === false) {
-          return [];
+      } catch {
+        // Fall through to rss2json if time remains
+      }
+    }
+
+    // Fallback #2: free rss2json JSON proxy within remaining 5000ms budget
+    const jsonBudget = remaining();
+    if (jsonBudget >= 500) {
+      try {
+        const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(
+          config.url
+        )}`;
+        const res = await fetchWithTimeout(proxyUrl, jsonBudget);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            status?: string;
+            items?: Rss2JsonItem[];
+          };
+          if (data.status === 'ok' && Array.isArray(data.items) && data.items.length > 0) {
+            return mapRss2JsonItems(data.items, config);
+          }
         }
-      }
-    } catch {
-      // Fall through to public client-side proxies when /api/feeds/rss is not available
-    }
-  }
-
-  // Fallback #1 (static/serverless): free rss2json JSON proxy
-  try {
-    const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(
-      config.url
-    )}`;
-    const res = await fetchWithTimeout(proxyUrl, 6500);
-    if (res.ok) {
-      const data = (await res.json()) as {
-        status?: string;
-        items?: Rss2JsonItem[];
-      };
-      if (data.status === 'ok' && Array.isArray(data.items) && data.items.length > 0) {
-        return mapRss2JsonItems(data.items, config);
+      } catch {
+        // Gracefully skip unreachable feed
       }
     }
-  } catch {
-    // Fall through to allorigins proxy
-  }
 
-  // Fallback #2: free allorigins raw XML proxy
+    return [];
+  };
+
+  let hardTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const fallbackUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(
-      config.url
-    )}`;
-    const res = await fetchWithTimeout(fallbackUrl, 6500);
-    if (res.ok) {
-      const xml = await res.text();
-      const parsed = parseRssXmlToRawItems(xml, config);
-      if (parsed.length > 0) return parsed;
-    }
+    return await Promise.race([
+      runAttempt(),
+      new Promise<RawRssItem[]>((resolve) => {
+        hardTimer = setTimeout(() => resolve([]), timeoutMs);
+      }),
+    ]);
   } catch {
-    // Gracefully skip unreachable feed
+    return [];
+  } finally {
+    if (hardTimer) clearTimeout(hardTimer);
   }
-
-  return [];
 }
 
 export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
@@ -922,22 +1317,14 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
     .filter(isStrictFootballItem)
     .sort((a, b) => parseMinutesAgo(a.pubDate) - parseMinutesAgo(b.pubDate));
 
-  // 2. Strict deduplication by normalized URL AND >65% title overlap
+  // 2. Early pass URL deduplication using strict canonical URL (protocol/www/query/hash stripped)
   const seenUrls = new Set<string>();
-  const acceptedTitles: string[] = [];
   const deduped: RawRssItem[] = [];
 
   for (const item of verifiedFootball) {
-    const normUrl = normalizeArticleUrl(item.link);
+    const normUrl = canonicalizeDedupeUrl(item.link) || normalizeArticleUrl(item.link);
     if (normUrl && seenUrls.has(normUrl)) continue;
-
-    const isTitleDup = acceptedTitles.some(
-      (existing) => computeTitleOverlap(existing, item.title) > 0.65
-    );
-    if (isTitleDup) continue;
-
     if (normUrl) seenUrls.add(normUrl);
-    acceptedTitles.push(item.title);
     deduped.push(item);
   }
 
@@ -953,61 +1340,98 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
       });
     }
 
+    const rawCleanTitle = cleanRawText(item.title);
+    const rawCleanDesc = cleanRawText(item.description);
+    const rawCleanFullBody = cleanRawText(item.fullBody ?? '');
+
+    // Check strict transfer gate BEFORE stripping footer junk so Guardian liveblog headers
+    // ("Today's fixtures | Tables | Top scorers | Email...") are immediately hard-rejected!
+    const isTransfer = isGenuineTransferCandidate({
+      title: rawCleanTitle,
+      description: rawCleanDesc,
+      sourceName: item.sourceName,
+      sourceUrl: item.link,
+      categories: item.categories,
+    });
+
+    // Now strip messy nav/footer junk from title & body before display or translation
+    const cleanTitle = stripFeedFooterJunk(rawCleanTitle) || rawCleanTitle;
+    const cleanDesc = stripFeedFooterJunk(rawCleanDesc);
+    const cleanFullBody = stripFeedFooterJunk(rawCleanFullBody);
     const richBody =
-      item.fullBody && item.fullBody.length >= item.description.length
-        ? item.fullBody
-        : item.description;
-    const leadText = `${item.title} ${item.description.slice(0, 280)}`;
-    const fullText = `${item.title} ${richBody}`;
-    const primaryClubIds = detectClubIdsFromText(leadText);
-    const clubIds =
-      primaryClubIds.length > 0 ? primaryClubIds : detectClubIdsFromText(fullText);
-    const leagueId = detectLeagueFromText(leadText, clubIds, item.sourceLang);
+      cleanFullBody && cleanFullBody.length >= cleanDesc.length
+        ? cleanFullBody
+        : cleanDesc;
+    const detectedLang: Language = isNativePolishText(
+      `${cleanTitle} ${cleanDesc.slice(0, 220)}`,
+      item.link,
+      item.sourceName
+    )
+      ? 'pl'
+      : item.sourceLang;
+    const isRoundup = isRoundupHeadline(cleanTitle);
+    // Title-first, earliest-position club detection with roundup hijacking protection
+    const clubIds = detectClubIdsFromTitleAndSummary(cleanTitle, cleanDesc);
+    const leagueContextText = isRoundup
+      ? cleanTitle
+      : `${cleanTitle} ${cleanDesc.slice(0, 220)}`;
+    const leagueId = detectLeagueFromText(
+      leagueContextText,
+      clubIds,
+      detectedLang,
+      item.sourceName
+    );
     const minutesAgo = parseMinutesAgo(item.pubDate);
     const relTime = formatRelativeTime(
       Number.isFinite(Date.parse(item.pubDate))
         ? new Date(Date.parse(item.pubDate)).toISOString()
         : new Date().toISOString()
     );
-    const teaserBase = item.description.length > 0 ? item.description : item.title;
+    const teaserBase = cleanDesc.length > 0 ? cleanDesc : cleanTitle;
     const teaserText =
       teaserBase.length > 235
         ? `${teaserBase.slice(0, 232).trim()}…`
         : teaserBase;
-    const summaryText = richBody.length > 0 ? richBody : item.title;
-    const highlight = pickHighlightWord(item.title);
-    const keywords = extractKeywordsFromText(item.title, clubIds);
-    const readingMinutes = estimateReadingMinutes(`${item.title} ${summaryText}`);
+    const summaryText = richBody.length > 0 ? richBody : cleanTitle;
+    const highlight = pickHighlightWord(cleanTitle);
+    const keywords = extractKeywordsFromText(cleanTitle, clubIds);
+    const readingMinutes = estimateReadingMinutes(`${cleanTitle} ${summaryText}`);
 
-    const isTransfer = isTransferStory(item.title, item.description);
-
-    // Route verified transfer stories through our deterministic 120-club + reliability scorer (ZERO Gemini tokens)
-    if (isTransfer && transfers.length < 32) {
+    // Route strictly-verified transfer stories through our 124-club + reliability scorer (ZERO Gemini tokens)
+    if (isTransfer && transfers.length < 36) {
       transfers.push(
         parseRawRssItemToTransfer(
           {
-            title: item.title,
+            title: cleanTitle,
             link: item.link,
             pubDate: item.pubDate,
-            description: item.description,
+            description: cleanDesc,
             fullBody: richBody,
+            imageUrl: item.thumbnail,
             sourceName: item.sourceName,
-            sourceLang: item.sourceLang,
+            sourceLang: detectedLang,
           },
-          transfers.length === 0
+          false
         )
       );
     }
 
-    // Keep full chronological verified football stream (up to 42 articles) for "Wszystkie newsy" + Top Stories scoring
-    if (articles.length < 42) {
+    // Collect a wide multi-source candidate pool (up to 120 articles) across all 17 feeds before deduplicating & source-balancing
+    if (articles.length < 120) {
       const bodySentences = summaryText
         .split(/(?<=[.!?])\s+/)
         .map((s) => s.trim())
         .filter((s) => s.length >= 16);
 
+      const resolvedBadge: 'OPTA' | undefined =
+        item.sourceBadge === 'OPTA' ||
+        /opta\s*analyst/i.test(item.sourceName) ||
+        /theanalyst\.com/i.test(item.link)
+          ? 'OPTA'
+          : undefined;
+
       const baseArticle: NewsArticle = {
-        id: makeStableId('news', item.link || item.title),
+        id: makeStableId('news', item.link || cleanTitle),
         leagueId,
         clubIds,
         keywords,
@@ -1016,16 +1440,17 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
         imageUrl: item.thumbnail,
         useTacticalVisual: !item.thumbnail,
         imageAlt: {
-          pl: item.title,
-          en: item.title,
+          pl: cleanTitle,
+          en: cleanTitle,
         },
         publishedAgo: relTime,
         minutesAgo,
         readingMinutes,
         title: {
-          pl: item.title,
-          en: item.title,
+          pl: cleanTitle,
+          en: cleanTitle,
         },
+        titlePl: detectedLang === 'pl' ? cleanTitle : undefined,
         highlightWord: {
           pl: highlight,
           en: highlight,
@@ -1034,10 +1459,12 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
           pl: teaserText,
           en: teaserText,
         },
+        summaryPl: detectedLang === 'pl' ? teaserText : undefined,
         summary: {
           pl: summaryText,
           en: summaryText,
         },
+        bodyPl: detectedLang === 'pl' ? summaryText : undefined,
         takeaways: {
           pl: [
             ...(bodySentences.slice(0, 2)),
@@ -1051,7 +1478,9 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
         sourceName: item.sourceName,
         sourceUrl: item.link,
         sourceTier: item.sourceTier >= 8 ? 1 : 2,
-        originalLang: item.sourceLang,
+        sourceBadge: resolvedBadge,
+        originalLang: detectedLang,
+        translatedLangs: detectedLang === 'pl' ? { pl: true } : { en: true },
         aiEnhanced: false,
       };
       baseArticle.topScore = scoreArticleForTopStories(baseArticle);
@@ -1059,11 +1488,25 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
     }
   }
 
-  // Pick the highest-scoring story with a real photo as the Hero Story
+  // Apply bulletproof 4-layer deduplicator + anti-flood source balancing (max 2 consecutive, <=30% top window)
+  const dedupedArticles = balanceArticlesBySource(
+    deduplicateNewsArticles(articles),
+    {
+      maxConsecutive: 2,
+      maxShareInTopWindow: 0.3,
+      topWindowSize: 15,
+    }
+  ).slice(0, 64);
+
+  // Pick the highest-scoring non-roundup story with a real photo as the Hero Story
   let bestHeroIdx = -1;
   let bestHeroScore = -1;
-  articles.forEach((a, idx) => {
-    const score = (a.topScore ?? 0) + (a.imageUrl ? 25 : 0);
+  dedupedArticles.forEach((a, idx) => {
+    a.isHero = false;
+    a.isBreaking = false;
+    const roundupPenalty =
+      isRoundupHeadline(a.title.en) || isRoundupHeadline(a.title.pl) ? -30 : 0;
+    const score = (a.topScore ?? 0) + (a.imageUrl ? 25 : 0) + roundupPenalty;
     if (score > bestHeroScore) {
       bestHeroScore = score;
       bestHeroIdx = idx;
@@ -1071,17 +1514,22 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
   });
 
   if (bestHeroIdx >= 0) {
-    articles[bestHeroIdx].isHero = true;
-    const topBreaking = selectTopStories(articles, 5);
+    dedupedArticles[bestHeroIdx].isHero = true;
+    const topBreaking = selectTopStories(dedupedArticles, 5);
     const breakingIds = new Set(topBreaking.map((a) => a.id));
-    articles.forEach((a) => {
+    dedupedArticles.forEach((a) => {
       if (breakingIds.has(a.id)) a.isBreaking = true;
     });
   }
 
+  // Strict title-only filter + 4-layer deduplication (URL, Normalized Title, >=45% Overlap, Same-Player Lock)
+  const finalizedTransfers = deduplicateTransfers(
+    filterGenuineTransfers(transfers)
+  ).slice(0, 32);
+
   return {
-    articles,
-    transfers,
+    articles: dedupedArticles,
+    transfers: finalizedTransfers,
     sources: Array.from(sourceMap.values()),
   };
 }
@@ -1122,6 +1570,11 @@ function computeFormProbabilities(
 }
 
 export interface EspnScoreboardPayload {
+  leagues?: Array<{
+    id?: string;
+    name?: string;
+    logos?: Array<{ href?: string }>;
+  }>;
   events?: Array<{
     id?: string;
     date?: string;
@@ -1156,6 +1609,7 @@ export interface EspnScoreboardPayload {
         records?: Array<{ summary?: string }>;
         team?: {
           id?: string;
+          name?: string;
           displayName?: string;
           shortDisplayName?: string;
           abbreviation?: string;
@@ -1173,149 +1627,286 @@ function americanOddsToDecimalString(ml?: number): string | undefined {
   return dec.toFixed(2);
 }
 
+/**
+ * Strictly zero-padded ESPN date range query `YYYYMMDD-YYYYMMDD` in Europe/Warsaw
+ * covering the exact 7-day calendar strip: Yesterday (-1 day) through +5 days.
+ */
+export function buildZeroPaddedEspnRange(
+  now: Date = new Date(),
+  daysBefore = 1,
+  daysAfter = 5
+): string {
+  return buildEspnDateWindow(now, daysBefore, daysAfter).rangeParam;
+}
+
+export interface SafeJsonFetchResult<T> {
+  data: T | null;
+  error?: string;
+  via?: 'direct' | 'allorigins' | 'corsproxy';
+}
+
+/**
+ * Bulletproof JSON fetcher for ESPN endpoints:
+ * 1) Direct fetch(url) first (ESPN sends Access-Control-Allow-Origin: *)
+ * 2) Retry via https://api.allorigins.win/raw?url=...
+ * 3) Retry via https://corsproxy.io/?...
+ */
+export async function fetchJsonSafe<T>(
+  url: string,
+  timeoutMs = 6500,
+  fetchFn: typeof fetch = fetch
+): Promise<SafeJsonFetchResult<T>> {
+  const attempts: Array<{ via: 'direct' | 'allorigins' | 'corsproxy'; target: string }> = [
+    { via: 'direct', target: url },
+    {
+      via: 'allorigins',
+      target: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+    },
+    {
+      via: 'corsproxy',
+      target: `https://corsproxy.io/?${encodeURIComponent(url)}`,
+    },
+  ];
+
+  const errors: string[] = [];
+
+  for (const attempt of attempts) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(attempt.target, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        errors.push(`${attempt.via}: HTTP ${res.status}`);
+        continue;
+      }
+      const text = await res.text();
+      if (!text || text.trim().startsWith('<')) {
+        errors.push(`${attempt.via}: non-JSON response`);
+        continue;
+      }
+      const parsed = JSON.parse(text) as T;
+      return { data: parsed, via: attempt.via };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'timeout'
+            : err.message
+          : 'network/CORS error';
+      errors.push(`${attempt.via}: ${msg}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { data: null, error: errors.join(' | ') };
+}
+
+/**
+ * Merges multiple ESPN scoreboard payloads for the same league and deduplicates events by `event.id`.
+ */
+export function mergeEspnScoreboardPayloads(
+  payloads: Array<EspnScoreboardPayload | null | undefined>
+): EspnScoreboardPayload {
+  const seenIds = new Set<string>();
+  const mergedEvents: NonNullable<EspnScoreboardPayload['events']> = [];
+  let leaguesMeta: EspnScoreboardPayload['leagues'];
+
+  for (const payload of payloads) {
+    if (!payload) continue;
+    if (!leaguesMeta && Array.isArray(payload.leagues) && payload.leagues.length > 0) {
+      leaguesMeta = payload.leagues;
+    }
+    const evs = Array.isArray(payload.events) ? payload.events : [];
+    for (const ev of evs) {
+      if (!ev || typeof ev !== 'object') continue;
+      const id = ev.id ? String(ev.id) : '';
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      mergedEvents.push(ev);
+    }
+  }
+
+  return {
+    leagues: leaguesMeta,
+    events: mergedEvents,
+  };
+}
+
 export function parseEspnScoreboard(
   payload: EspnScoreboardPayload,
   leagueId: Exclude<LeagueId, 'all'>,
   espnLeagueSlug?: string
 ): MatchPick[] {
   const events = Array.isArray(payload?.events) ? payload.events : [];
+  const apiLeagueLogoUrl = payload?.leagues?.[0]?.logos?.[0]?.href;
+  const leagueLogoUrl = getLeagueLogoUrl(leagueId, apiLeagueLogoUrl);
   const results: MatchPick[] = [];
   const seenIds = new Set<string>();
 
-  for (const ev of events.slice(0, 28)) {
-    const comp = ev.competitions?.[0];
-    const competitors = comp?.competitors ?? [];
-    const homeComp = competitors.find((c) => c.homeAway === 'home') ?? competitors[0];
-    const awayComp = competitors.find((c) => c.homeAway === 'away') ?? competitors[1];
-    if (!homeComp?.team?.displayName || !awayComp?.team?.displayName) continue;
+  for (const ev of events.slice(0, 100)) {
+    try {
+      const comp = ev?.competitions?.[0];
+      const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
+      const homeComp = competitors.find((c) => c?.homeAway === 'home') ?? competitors[0];
+      const awayComp = competitors.find((c) => c?.homeAway === 'away') ?? competitors[1];
+      const homeTeamName =
+        homeComp?.team?.displayName ||
+        homeComp?.team?.shortDisplayName ||
+        homeComp?.team?.name ||
+        '';
+      const awayTeamName =
+        awayComp?.team?.displayName ||
+        awayComp?.team?.shortDisplayName ||
+        awayComp?.team?.name ||
+        '';
+      if (!homeTeamName || !awayTeamName) continue;
 
-    const homeTeamName = homeComp.team.displayName;
-    const awayTeamName = awayComp.team.displayName;
-    const matchId = `espn-${leagueId}-${ev.id ?? makeStableId('m', `${homeTeamName}-${awayTeamName}-${ev.date ?? ''}`)}`;
-    if (seenIds.has(matchId)) continue;
-    seenIds.add(matchId);
+      const matchId = `espn-${leagueId}-${ev?.id ?? makeStableId('m', `${homeTeamName}-${awayTeamName}-${ev?.date ?? ''}`)}`;
+      if (seenIds.has(matchId)) continue;
+      seenIds.add(matchId);
 
-    const homeClubId = resolveClubId(homeTeamName) ?? makeStableId('club', homeTeamName);
-    const awayClubId = resolveClubId(awayTeamName) ?? makeStableId('club', awayTeamName);
+      const homeClubId = resolveClubId(homeTeamName) ?? makeStableId('club', homeTeamName);
+      const awayClubId = resolveClubId(awayTeamName) ?? makeStableId('club', awayTeamName);
 
-    const rawState = ev.status?.type?.state;
-    const matchState: 'pre' | 'in' | 'post' =
-      rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
+      const rawState = ev?.status?.type?.state;
+      const matchState: 'pre' | 'in' | 'post' =
+        rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
 
-    const homeForm = parseFormString(homeComp.form);
-    const awayForm = parseFormString(awayComp.form);
-    const probabilities = computeFormProbabilities(homeForm, awayForm);
+      const homeForm = parseFormString(homeComp?.form);
+      const awayForm = parseFormString(awayComp?.form);
+      const probabilities = computeFormProbabilities(homeForm, awayForm);
 
-    const rawOdds = comp?.odds?.[0];
-    const oddsLine = rawOdds?.details;
-    const realHomeOdd = americanOddsToDecimalString(rawOdds?.homeTeamOdds?.moneyLine);
-    const realDrawOdd = americanOddsToDecimalString(rawOdds?.drawOdds?.moneyLine);
-    const realAwayOdd = americanOddsToDecimalString(rawOdds?.awayTeamOdds?.moneyLine);
-    const realOver25Odd =
-      rawOdds?.overUnder === 2.5
-        ? americanOddsToDecimalString(rawOdds?.overOdds)
-        : undefined;
-    const realUnder25Odd =
-      rawOdds?.overUnder === 2.5
-        ? americanOddsToDecimalString(rawOdds?.underOdds)
-        : undefined;
+      const rawOdds = comp?.odds?.[0];
+      const oddsLine = rawOdds?.details;
+      const realHomeOdd = americanOddsToDecimalString(rawOdds?.homeTeamOdds?.moneyLine);
+      const realDrawOdd = americanOddsToDecimalString(rawOdds?.drawOdds?.moneyLine);
+      const realAwayOdd = americanOddsToDecimalString(rawOdds?.awayTeamOdds?.moneyLine);
+      const realOver25Odd =
+        rawOdds?.overUnder === 2.5
+          ? americanOddsToDecimalString(rawOdds?.overOdds)
+          : undefined;
+      const realUnder25Odd =
+        rawOdds?.overUnder === 2.5
+          ? americanOddsToDecimalString(rawOdds?.underOdds)
+          : undefined;
 
-    const homeRecord = homeComp.records?.[0]?.summary;
-    const awayRecord = awayComp.records?.[0]?.summary;
-    const venue = comp?.venue?.fullName?.trim() || undefined;
-    const homeTeamEspnId = homeComp.team.id ?? homeComp.id;
-    const awayTeamEspnId = awayComp.team.id ?? awayComp.id;
+      const homeRecord = homeComp?.records?.[0]?.summary;
+      const awayRecord = awayComp?.records?.[0]?.summary;
+      const venue = comp?.venue?.fullName?.trim() || undefined;
+      const homeTeamEspnId = homeComp?.team?.id ?? homeComp?.id;
+      const awayTeamEspnId = awayComp?.team?.id ?? awayComp?.id;
 
-    const impliedOdd = (pct: number) =>
-      pct > 0 ? Math.max(1.12, Math.min(9.5, 96 / pct)).toFixed(2) : '—';
+      const impliedOdd = (pct: number) =>
+        pct > 0 ? Math.max(1.12, Math.min(9.5, 96 / pct)).toFixed(2) : '—';
 
-    const favoredTeam =
-      probabilities.home >= probabilities.away ? homeTeamName : awayTeamName;
+      const favoredTeam =
+        probabilities.home >= probabilities.away ? homeTeamName : awayTeamName;
 
-    const keyStatsPl: string[] = [];
-    const keyStatsEn: string[] = [];
-    if (homeRecord && awayRecord) {
-      keyStatsPl.push(`Bilans: ${homeRecord} vs ${awayRecord}`);
-      keyStatsEn.push(`Records: ${homeRecord} vs ${awayRecord}`);
+      const keyStatsPl: string[] = [];
+      const keyStatsEn: string[] = [];
+      if (homeRecord && awayRecord) {
+        keyStatsPl.push(`Bilans: ${homeRecord} vs ${awayRecord}`);
+        keyStatsEn.push(`Records: ${homeRecord} vs ${awayRecord}`);
+      }
+      if (oddsLine) {
+        keyStatsPl.push(`Linia ESPN: ${oddsLine}`);
+        keyStatsEn.push(`ESPN Line: ${oddsLine}`);
+      }
+      if (keyStatsPl.length === 0) {
+        keyStatsPl.push(`Forma ost. 5: ${homeComp?.form || 'N/A'} vs ${awayComp?.form || 'N/A'}`);
+        keyStatsEn.push(`Last 5 form: ${homeComp?.form || 'N/A'} vs ${awayComp?.form || 'N/A'}`);
+      }
+
+      const kickoffIso = ev?.date ?? '';
+      const dateKey = kickoffIso ? toPolandDateKey(kickoffIso) : undefined;
+      const kickoff = formatPolandKickoff(
+        kickoffIso,
+        matchState,
+        ev?.status?.displayClock,
+        ev?.status?.type?.shortDetail
+      );
+      const marquee = isMarqueeMatch(homeTeamName, awayTeamName, leagueId);
+
+      results.push({
+        id: matchId,
+        matchExternalId: ev?.id,
+        leagueId,
+        leagueLogoUrl,
+        espnLeagueSlug: espnLeagueSlug ?? LEAGUES_BY_ID[leagueId]?.espnSlug,
+        homeClubId,
+        awayClubId,
+        homeTeamEspnId,
+        awayTeamEspnId,
+        homeTeamName,
+        awayTeamName,
+        homeLogoUrl: getClubCrestUrl(homeClubId, homeComp?.team?.logo, homeTeamName),
+        awayLogoUrl: getClubCrestUrl(awayClubId, awayComp?.team?.logo, awayTeamName),
+        homeScore: homeComp?.score,
+        awayScore: awayComp?.score,
+        matchState,
+        liveClock: ev?.status?.displayClock,
+        statusDetail: ev?.status?.type?.shortDetail || ev?.status?.type?.description,
+        homeRecord,
+        awayRecord,
+        kickoff,
+        kickoffIso: kickoffIso || undefined,
+        dateKey,
+        venue,
+        isMarquee: marquee,
+        homeForm,
+        awayForm,
+        probabilities,
+        odds: {
+          home: realHomeOdd ?? impliedOdd(probabilities.home),
+          draw: realDrawOdd ?? impliedOdd(probabilities.draw),
+          away: realAwayOdd ?? impliedOdd(probabilities.away),
+          over25: realOver25Odd ?? '1.85',
+          under25: realUnder25Odd ?? '1.95',
+        },
+        oddsAvailable: Boolean(oddsLine || realHomeOdd || realOver25Odd),
+        keyStatBadge: {
+          pl: keyStatsPl[0],
+          en: keyStatsEn[0],
+        },
+        keyStats: {
+          pl: keyStatsPl,
+          en: keyStatsEn,
+        },
+        recommendedPick: {
+          pl: `Przewaga modelu: ${favoredTeam}`,
+          en: `Math model edge: ${favoredTeam}`,
+        },
+        confidence: Math.abs(probabilities.home - probabilities.away) >= 18 ? 4 : 3,
+        rationale: {
+          pl: `Oficjalny terminarz i statystyki ESPN obliczone czystym modelem matematycznym z aktualnej formy oraz bilansu drużyn.`,
+          en: `Official ESPN fixture data evaluated with our pure-math model from live team form, standings, and market odds.`,
+        },
+        valueScore:
+          Math.max(probabilities.home, probabilities.away) + (marquee ? 8 : 0),
+        isTopPick: false,
+        isPickOfDay: false,
+        aiAnalyzed: false,
+        espnVideos: parseEspnVideosArray(
+          [
+            ...((ev as { videos?: unknown[] })?.videos ?? []),
+            ...((comp as { highlights?: unknown[] })?.highlights ?? []),
+          ],
+          {
+            matchId,
+            eventId: ev?.id,
+            leagueId,
+            channelLabel: 'ESPN Official',
+          }
+        ),
+      });
+    } catch {
+      // Skip malformed event without dropping the rest of the league scoreboard
+      continue;
     }
-    if (oddsLine) {
-      keyStatsPl.push(`Linia ESPN: ${oddsLine}`);
-      keyStatsEn.push(`ESPN Line: ${oddsLine}`);
-    }
-    if (keyStatsPl.length === 0) {
-      keyStatsPl.push(`Forma ost. 5: ${homeComp.form || 'N/A'} vs ${awayComp.form || 'N/A'}`);
-      keyStatsEn.push(`Last 5 form: ${homeComp.form || 'N/A'} vs ${awayComp.form || 'N/A'}`);
-    }
-
-    const kickoffIso = ev.date ?? '';
-    const dateKey = kickoffIso ? toPolandDateKey(kickoffIso) : undefined;
-    const kickoff = formatPolandKickoff(
-      kickoffIso,
-      matchState,
-      ev.status?.displayClock,
-      ev.status?.type?.shortDetail
-    );
-    const marquee = isMarqueeMatch(homeTeamName, awayTeamName, leagueId);
-
-    results.push({
-      id: matchId,
-      matchExternalId: ev.id,
-      leagueId,
-      espnLeagueSlug: espnLeagueSlug ?? LEAGUES_BY_ID[leagueId]?.espnSlug,
-      homeClubId,
-      awayClubId,
-      homeTeamEspnId,
-      awayTeamEspnId,
-      homeTeamName,
-      awayTeamName,
-      homeLogoUrl: homeComp.team.logo,
-      awayLogoUrl: awayComp.team.logo,
-      homeScore: homeComp.score,
-      awayScore: awayComp.score,
-      matchState,
-      liveClock: ev.status?.displayClock,
-      statusDetail: ev.status?.type?.shortDetail || ev.status?.type?.description,
-      homeRecord,
-      awayRecord,
-      kickoff,
-      kickoffIso: kickoffIso || undefined,
-      dateKey,
-      venue,
-      isMarquee: marquee,
-      homeForm,
-      awayForm,
-      probabilities,
-      odds: {
-        home: realHomeOdd ?? impliedOdd(probabilities.home),
-        draw: realDrawOdd ?? impliedOdd(probabilities.draw),
-        away: realAwayOdd ?? impliedOdd(probabilities.away),
-        over25: realOver25Odd ?? '1.85',
-        under25: realUnder25Odd ?? '1.95',
-      },
-      oddsAvailable: Boolean(oddsLine || realHomeOdd || realOver25Odd),
-      keyStatBadge: {
-        pl: keyStatsPl[0],
-        en: keyStatsEn[0],
-      },
-      keyStats: {
-        pl: keyStatsPl,
-        en: keyStatsEn,
-      },
-      recommendedPick: {
-        pl: `Bazowa przewaga formy: ${favoredTeam}`,
-        en: `Baseline form edge: ${favoredTeam}`,
-      },
-      confidence: Math.abs(probabilities.home - probabilities.away) >= 18 ? 4 : 3,
-      rationale: {
-        pl: `Oficjalne dane meczowe ESPN. Kliknij „Analizuj ten mecz AI”, aby uzyskać pogłębioną analizę taktyczną i rekomendację Gemini.`,
-        en: `Live ESPN fixture telemetry. Click "Analyze Match with AI" to generate a deep tactical Gemini breakdown.`,
-      },
-      valueScore:
-        Math.max(probabilities.home, probabilities.away) + (marquee ? 8 : 0),
-      isTopPick: false,
-      isPickOfDay: false,
-      aiAnalyzed: false,
-    });
   }
 
   return results;
@@ -1346,7 +1937,15 @@ export function readMatchesCache(
       return null;
     }
     if (parsed.picks.length === 0) return null;
-    return parsed;
+    const windowedPicks = filterMatchesToSevenDayWindow(
+      parsed.picks,
+      new Date(nowMs)
+    );
+    if (windowedPicks.length === 0) return null;
+    return {
+      ...parsed,
+      picks: windowedPicks,
+    };
   } catch {
     return null;
   }
@@ -1369,27 +1968,51 @@ export function writeMatchesCache(
 export async function fetchEspnMatches(forceRefresh = false): Promise<{
   picks: MatchPick[];
   sources: GroundedSource[];
+  diagnosticError?: string;
 }> {
   if (!forceRefresh) {
     const cached = readMatchesCache();
-    if (cached) {
+    if (cached && cached.picks.length > 0) {
       return { picks: cached.picks, sources: cached.sources };
     }
   }
 
   const allPicks: MatchPick[] = [];
+  const seenGlobalMatchIds = new Set<string>();
   const sources: GroundedSource[] = [];
+  const diagnosticErrors: string[] = [];
 
-  // Primary: CORS-free same-origin 11-league, 5-day ESPN relay on our Express server
+  const pushUniquePicks = (parsed: MatchPick[], label: string) => {
+    let added = 0;
+    for (const pick of parsed) {
+      const dedupeKey = pick.matchExternalId || pick.id;
+      if (seenGlobalMatchIds.has(dedupeKey)) continue;
+      seenGlobalMatchIds.add(dedupeKey);
+      allPicks.push(pick);
+      added += 1;
+    }
+    if (added > 0 && !sources.some((s) => s.title === label)) {
+      sources.push({
+        title: label,
+        url: 'https://www.espn.com/soccer/scoreboard',
+      });
+    }
+  };
+
+  const now = new Date();
+  const { rangeParam, dayParams } = buildEspnDateWindow(now, 1, 5);
+
+  // Strategy 1: Same-origin Express ESPN relay (strict 7-day Europe/Warsaw ?dates=YYYYMMDD-YYYYMMDD&limit=100)
   if (typeof window !== 'undefined') {
     try {
       const res = await fetchWithTimeout(
         `/api/feeds/espn${forceRefresh ? '?force=1' : ''}`,
-        11000
+        9500
       );
       if (res.ok) {
         const payload = (await res.json()) as {
           ok?: boolean;
+          error?: string;
           leagues?: Array<{
             leagueId: Exclude<LeagueId, 'all'>;
             slug?: string;
@@ -1404,56 +2027,80 @@ export async function fetchEspnMatches(forceRefresh = false): Promise<{
               entry.leagueId,
               entry.slug
             );
-            if (parsed.length > 0) {
-              allPicks.push(...parsed);
-              sources.push({
-                title: entry.label,
-                url: 'https://www.espn.com/soccer/scoreboard',
-              });
-            }
+            pushUniquePicks(
+              filterMatchesToSevenDayWindow(parsed, now),
+              entry.label
+            );
           }
+        } else if (payload.error) {
+          diagnosticErrors.push(`/api/feeds/espn: ${payload.error}`);
         }
+      } else {
+        diagnosticErrors.push(`/api/feeds/espn: HTTP ${res.status}`);
       }
-    } catch {
-      // Fall through to public proxy fallback below
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'timeout'
+            : err.message
+          : 'network error';
+      diagnosticErrors.push(`/api/feeds/espn: ${msg}`);
     }
   }
 
-  // Fallback for static / serverless environments without /api/feeds/espn
+  // Strategy 2: Bulletproof direct client ESPN fetch (direct -> allorigins -> corsproxy)
+  // Strictly fetches ONLY `?dates=startYYYYMMDD-endYYYYMMDD&limit=100` (falling back to per-day `?dates=YYYYMMDD&limit=100` if ESPN returns HTTP 400 on range queries; NEVER plain /scoreboard)
   if (allPicks.length === 0) {
-    const { rangeParam } = buildEspnDateWindow();
     const settled = await Promise.allSettled(
       ESPN_SCOREBOARD_ENDPOINTS.map(async (cfg) => {
-        const rangeUrl = `${cfg.endpoint}?dates=${rangeParam}`;
-        const tryUrls = [rangeUrl, cfg.endpoint];
-        for (const target of tryUrls) {
-          try {
-            const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(
-              target
-            )}`;
-            const res = await fetchWithTimeout(proxyUrl, 7000);
-            if (!res.ok) continue;
-            const json = (await res.json()) as EspnScoreboardPayload;
-            const parsed = parseEspnScoreboard(json, cfg.leagueId, cfg.slug);
-            if (parsed.length > 0) return { picks: parsed, cfg };
-          } catch {
-            // Try next URL
+        const rangeRes = await fetchJsonSafe<EspnScoreboardPayload>(
+          `${cfg.endpoint}?dates=${rangeParam}&limit=100`,
+          6500
+        );
+
+        let mergedPayload: EspnScoreboardPayload | null = rangeRes.data;
+        if (!mergedPayload) {
+          const perDay = await Promise.all(
+            dayParams.map((dayParam) =>
+              fetchJsonSafe<EspnScoreboardPayload>(
+                `${cfg.endpoint}?dates=${dayParam}&limit=100`,
+                5500
+              )
+            )
+          );
+          const validPayloads = perDay.map((r) => r.data).filter(Boolean);
+          if (validPayloads.length > 0) {
+            mergedPayload = mergeEspnScoreboardPayloads(validPayloads);
           }
         }
-        return { picks: [] as MatchPick[], cfg };
+
+        const parsed = mergedPayload
+          ? filterMatchesToSevenDayWindow(
+              parseEspnScoreboard(mergedPayload, cfg.leagueId, cfg.slug),
+              now
+            )
+          : [];
+        const error = parsed.length === 0 ? rangeRes.error : undefined;
+        return { picks: parsed, cfg, error };
       })
     );
 
     for (const res of settled) {
-      if (res.status === 'fulfilled' && res.value.picks.length > 0) {
-        allPicks.push(...res.value.picks);
-        sources.push({
-          title: res.value.cfg.label,
-          url: 'https://www.espn.com/soccer/scoreboard',
-        });
+      if (res.status === 'fulfilled') {
+        if (res.value.picks.length > 0) {
+          pushUniquePicks(res.value.picks, res.value.cfg.label);
+        } else if (res.value.error) {
+          diagnosticErrors.push(`${res.value.cfg.slug}: ${res.value.error}`);
+        }
       }
     }
   }
+
+  // Enforce strict 7-day Europe/Warsaw window + event.id deduplication as a final invariant
+  const strictWindowedPicks = filterMatchesToSevenDayWindow(allPicks, now);
+  allPicks.length = 0;
+  allPicks.push(...strictWindowedPicks);
 
   // Sort: live matches first, then upcoming chronologically (earliest first), then finished (latest first)
   const stateRank = (s?: 'pre' | 'in' | 'post') =>
@@ -1496,13 +2143,21 @@ export async function fetchEspnMatches(forceRefresh = false): Promise<{
     });
   }
 
-  return { picks: allPicks, sources };
+  const diagnosticError =
+    allPicks.length === 0
+      ? diagnosticErrors.slice(0, 3).join(' · ') ||
+        'ESPN API zwróciło 0 meczów (brak zaplanowanych spotkań lub blokada sieciowa).'
+      : undefined;
+
+  return { picks: allPicks, sources, diagnosticError };
 }
 
 export interface EspnStandingsPayload {
   name?: string;
+  logos?: Array<{ href?: string }>;
   children?: Array<{
     name?: string;
+    logos?: Array<{ href?: string }>;
     standings?: {
       entries?: EspnRawStandingEntry[];
     };
@@ -1606,7 +2261,11 @@ export function parseEspnStandings(
           entry.team?.abbreviation ??
           entry.team?.shortDisplayName?.slice(0, 3).toUpperCase() ??
           'FC',
-        logoUrl: entry.team?.logos?.[0]?.href,
+        logoUrl: getClubCrestUrl(
+          entry.team?.id,
+          entry.team?.logos?.[0]?.href,
+          entry.team?.displayName ?? entry.team?.shortDisplayName
+        ),
         played,
         wins,
         draws,
@@ -1622,8 +2281,12 @@ export function parseEspnStandings(
     })
     .sort((a, b) => a.rank - b.rank);
 
+  const apiLeagueLogo =
+    payload?.logos?.[0]?.href ?? container?.logos?.[0]?.href;
+
   return {
     leagueId,
+    leagueLogoUrl: getLeagueLogoUrl(leagueId, apiLeagueLogo),
     slug,
     title: container?.name || payload?.name || LEAGUES_BY_ID[leagueId]?.name.en || leagueId,
     fetchedAt: new Date().toISOString(),
@@ -1748,6 +2411,9 @@ export function readDirectFeedsCache(
   nowMs = Date.now()
 ): DirectFeedBundle | null {
   if (!storage) return null;
+  if ('removeItem' in storage && 'key' in storage && 'length' in storage) {
+    purgeLegacyTranslationAndFeedCaches(storage as Storage);
+  }
   try {
     const raw = storage.getItem(DIRECT_CACHE_KEY);
     if (!raw) return null;
@@ -1772,7 +2438,40 @@ export function readDirectFeedsCache(
     ) {
       return null;
     }
-    return parsed;
+    // Sanitize cached articles, transfers & matches through men's-only filter + strict title-only transfer gate + 4-layer deduplicator
+    const cleanArticles = deduplicateNewsArticles(
+      filterMensNewsArticles(parsed.articles)
+    );
+    const articleImageByUrl = new Map<string, string>();
+    for (const a of cleanArticles) {
+      if (a.sourceUrl && a.imageUrl) {
+        articleImageByUrl.set(
+          canonicalizeDedupeUrl(a.sourceUrl) || normalizeArticleUrl(a.sourceUrl),
+          a.imageUrl
+        );
+      }
+    }
+    const hydratedTransfers = filterGenuineTransfers(
+      filterMensTransfers(parsed.transfers)
+    ).map((tr) => {
+      const lookupUrl = tr.sourceUrl
+        ? canonicalizeDedupeUrl(tr.sourceUrl) || normalizeArticleUrl(tr.sourceUrl)
+        : '';
+      const hydratedImage =
+        tr.imageUrl || (lookupUrl ? articleImageByUrl.get(lookupUrl) : undefined);
+      return hydratedImage && hydratedImage !== tr.imageUrl
+        ? { ...tr, imageUrl: hydratedImage }
+        : tr;
+    });
+    const finalizedTransfers = deduplicateTransfers(hydratedTransfers);
+    const cleanPicks = filterMensMatches(parsed.picks);
+
+    return {
+      ...parsed,
+      articles: cleanArticles,
+      transfers: finalizedTransfers,
+      picks: cleanPicks,
+    };
   } catch {
     return null;
   }
@@ -1799,15 +2498,23 @@ export function writeDirectFeedsCache(
  */
 export async function fetchDirectFootballFeeds(options?: {
   forceRefresh?: boolean;
+  onMatchesReady?: (picks: MatchPick[], sources: GroundedSource[]) => void;
 }): Promise<DirectFeedBundle> {
   if (!options?.forceRefresh) {
     const cached = readDirectFeedsCache();
-    if (cached) return cached;
+    if (cached && cached.picks.length > 0) return cached;
   }
+
+  const espnPromise = fetchEspnMatches(Boolean(options?.forceRefresh)).then((res) => {
+    if (res.picks.length > 0) {
+      options?.onMatchesReady?.(res.picks, res.sources);
+    }
+    return res;
+  });
 
   const [rssResults, espnResult] = await Promise.all([
     Promise.allSettled(RSS_FEED_SOURCES.map((cfg) => fetchSingleRssFeed(cfg))),
-    fetchEspnMatches(Boolean(options?.forceRefresh)),
+    espnPromise,
   ]);
 
   const rawRssItems: RawRssItem[] = [];
@@ -1831,6 +2538,7 @@ export async function fetchDirectFootballFeeds(options?: {
     picks: espnResult.picks,
     fetchedAt: new Date().toISOString(),
     groundedSources,
+    espnDiagnostic: espnResult.diagnosticError,
   };
 
   if (
@@ -1841,7 +2549,8 @@ export async function fetchDirectFootballFeeds(options?: {
     writeDirectFeedsCache(bundle);
   } else {
     throw new Error(
-      'Unable to reach live RSS or ESPN endpoints right now. Please try refreshing in a moment.'
+      espnResult.diagnosticError ||
+        'Unable to reach live RSS or ESPN endpoints right now. Please try refreshing in a moment.'
     );
   }
 

@@ -179,7 +179,7 @@ test('computeH2HStreaks and computePlayerPropsFromLeaders parse real ESPN summar
   });
   assert.equal(props.length, 2);
   assert.ok(props[0].marketLabel.pl.includes('Harry Kane') || props[1].marketLabel.pl.includes('Harry Kane'));
-  assert.ok(props.some((p) => p.marketLabel.pl.includes('Powyżej 1.5 celnego strzału')));
+  assert.ok(props.some((p) => p.marketLabel.pl.includes('2+ celne strzały')));
   assert.ok(props.some((p) => p.marketLabel.pl.includes('Gol lub asysta')));
 });
 

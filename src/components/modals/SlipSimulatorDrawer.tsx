@@ -118,14 +118,25 @@ export function SlipSimulatorDrawer({
           aria-modal="true"
           aria-labelledby="slip-drawer-title"
           data-testid="slip-simulator-drawer"
-          className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/55 backdrop-blur-md ios-backdrop-enter"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
-          <div className="w-full max-w-md h-full bg-[#F5F5F7]/96 dark:bg-[#101118]/96 backdrop-blur-2xl border-l border-black/[0.08] dark:border-white/[0.10] shadow-[0_24px_80px_rgba(0,0,0,0.55)] flex flex-col">
+          <div className="ios-sheet-enter w-full sm:max-w-md max-h-[92dvh] sm:max-h-none sm:h-full rounded-t-[28px] sm:rounded-none bg-[#F5F5F7]/96 dark:bg-[#101118]/96 backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-black/[0.08] dark:border-white/[0.10] shadow-[0_24px_80px_rgba(0,0,0,0.55)] flex flex-col overflow-hidden">
+            {/* Mobile iOS Bottom-Sheet Drag Handle */}
+            <div
+              className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+              aria-hidden="true"
+            >
+              <span
+                data-testid="sheet-drag-handle"
+                className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+              />
+            </div>
+
             {/* Header */}
-            <div className="px-5 py-4 border-b border-black/[0.07] dark:border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
+            <div className="px-5 pt-3.5 sm:pt-4 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="w-9 h-9 rounded-2xl bg-[#0A84FF]/14 border border-[#0A84FF]/30 text-[#0A84FF] inline-flex items-center justify-center shrink-0">
                   <Receipt className="w-4 h-4" aria-hidden="true" />

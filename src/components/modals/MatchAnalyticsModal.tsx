@@ -1,29 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
-  AlertTriangle,
   BarChart3,
-  Brain,
   Check,
+  ChevronDown,
   Flame,
-  Loader2,
   MapPin,
+  Play,
   Plus,
   RefreshCw,
   Sparkles,
-  TrendingUp,
+  Target,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import type {
   FormResult,
   Language,
+  MarketValuePick,
   MatchMathAnalytics,
   MatchPick,
   StreakTone,
   StudioItem,
+  VideoHighlightItem,
 } from '../../types/portal';
+import {
+  buildGoalSiteMatchUrl,
+  buildGoalSiteSearchPhrase,
+  copyGoalSearchPhraseSafely,
+  findHighlightForMatch,
+  getGoalBridgeToastMessage,
+} from '../../../services/videoHighlights';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
+import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { TRANSLATIONS } from '../../data/translations';
 import { resolveClubDisplay } from '../../utils/clubResolver';
 import { formatLiveCountdown } from '../../utils/matchSchedule';
@@ -34,8 +43,13 @@ import {
   type SlipLeg,
 } from '../../utils/analyticalTools';
 import { ClubCrest } from '../ClubCrest';
+import { LeagueLogo } from '../LeagueLogo';
+import { MatchHighlightCard } from '../MatchHighlightCard';
+import { MatchLineupsTab } from '../MatchLineupsTab';
+import { TeamCrest } from '../TeamCrest';
+import { Shimmer } from '../ui/Skeletons';
 
-export type MatchSheetTab = 'streaks' | 'props' | 'comparison';
+export type MatchSheetTab = 'lineups' | 'stats' | 'picks';
 
 interface MatchAnalyticsModalProps {
   pick: MatchPick | null;
@@ -43,14 +57,16 @@ interface MatchAnalyticsModalProps {
   isLoadingDeep: boolean;
   lang: Language;
   nowMs: number;
-  isAnalyzingAi: boolean;
-  aiError?: string;
+  initialTab?: MatchSheetTab;
   onClose: () => void;
   onRefreshDeep: (pick: MatchPick) => void;
-  onAnalyzeAi: (pick: MatchPick) => void;
   onOpenStudio: (item: StudioItem) => void;
   slipLegs?: SlipLeg[];
   onToggleSlipLeg?: (leg: SlipLeg) => void;
+  videoHighlights?: VideoHighlightItem[];
+  customGoalSiteUrl?: string;
+  onPlayVideo?: (video: VideoHighlightItem) => void;
+  onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
 }
 
 function getRatioBadgeClasses(tone: StreakTone): string {
@@ -66,10 +82,6 @@ function getRatioBadgeClasses(tone: StreakTone): string {
   }
 }
 
-function formatEdge(edgePct: number): string {
-  return edgePct >= 0 ? `+${edgePct}%` : `${edgePct}%`;
-}
-
 function SheetFormDots({
   form,
   letters,
@@ -78,54 +90,24 @@ function SheetFormDots({
   letters: { W: string; D: string; L: string };
 }) {
   return (
-    <div className="inline-flex items-center gap-1">
+    <div className="inline-flex items-center gap-0.5 sm:gap-1 shrink-0">
       {form.map((res, idx) => {
         const cls =
           res === 'W'
             ? 'bg-[#30D158]/18 text-[#1C8D3E] dark:text-[#30D158] border-[#30D158]/40'
             : res === 'D'
-            ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#515154] dark:text-[#A1A1AA] border-black/[0.08] dark:border-white/[0.12]'
-            : 'bg-[#FF375F]/15 text-[#D70039] dark:text-[#FF375F] border-[#FF375F]/35';
+              ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#515154] dark:text-[#A1A1AA] border-black/[0.08] dark:border-white/[0.12]'
+              : 'bg-[#FF375F]/15 text-[#D70039] dark:text-[#FF375F] border-[#FF375F]/35';
         return (
           <span
             key={idx}
-            className={`w-5 h-5 rounded-full border font-mono-num text-[10px] font-bold inline-flex items-center justify-center ${cls}`}
+            className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border font-mono-num text-[8.5px] sm:text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${cls}`}
           >
             {letters[res]}
           </span>
         );
       })}
     </div>
-  );
-}
-
-function MiniClubBadge({
-  logoUrl,
-  name,
-}: {
-  logoUrl?: string;
-  name: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  if (!logoUrl || failed) {
-    return (
-      <span
-        aria-hidden="true"
-        className="w-6 h-6 rounded-full bg-black/[0.07] dark:bg-white/[0.10] text-[9px] font-mono-num font-bold text-[#515154] dark:text-[#D1D1D6] inline-flex items-center justify-center shrink-0"
-      >
-        {name.slice(0, 3).toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <img
-      src={logoUrl}
-      alt={name}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-6 h-6 object-contain shrink-0 dark:drop-shadow-[0_0_2px_rgba(255,255,255,0.28)]"
-      loading="lazy"
-    />
   );
 }
 
@@ -176,11 +158,10 @@ function DualComparisonBar({
         </span>
       </div>
 
-      {/* Dual-sided Apple center-out horizontal comparison bars */}
       <div className="grid grid-cols-2 gap-1.5 items-center">
         <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
           <div
-            className={`h-full rounded-full transition-all duration-300 ${
+            className={`h-full rounded-full ${
               homeLeads
                 ? 'bg-gradient-to-l from-[#0A84FF] to-[#5AC8FA]'
                 : 'bg-[#0A84FF]/55'
@@ -190,7 +171,7 @@ function DualComparisonBar({
         </div>
         <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
           <div
-            className={`h-full rounded-full transition-all duration-300 ${
+            className={`h-full rounded-full ${
               awayLeads
                 ? 'bg-gradient-to-r from-[#FF9F0A] to-[#FFD60A]'
                 : 'bg-[#FFB340]/55'
@@ -268,7 +249,6 @@ function DualFormTrendSparkline({
         role="img"
         aria-label={`${title}: ${homeName} ${homeSummary.points} vs ${awayName} ${awaySummary.points}`}
       >
-        {/* Minimal horizontal reference guides */}
         <line
           x1="10"
           y1="10"
@@ -296,7 +276,6 @@ function DualFormTrendSparkline({
           strokeOpacity="0.12"
         />
 
-        {/* Away trajectory (Champagne Gold) */}
         <polyline
           fill="none"
           stroke="#FFB340"
@@ -306,16 +285,9 @@ function DualFormTrendSparkline({
           points={toPolyline(awayPts)}
         />
         {awayPts.map((pt, idx) => (
-          <circle
-            key={`away-pt-${idx}`}
-            cx={pt.x}
-            cy={pt.y}
-            r="3"
-            fill="#FFB340"
-          />
+          <circle key={`away-pt-${idx}`} cx={pt.x} cy={pt.y} r="3" fill="#FFB340" />
         ))}
 
-        {/* Home trajectory (Sapphire Blue) */}
         <polyline
           fill="none"
           stroke="#0A84FF"
@@ -325,16 +297,22 @@ function DualFormTrendSparkline({
           points={toPolyline(homePts)}
         />
         {homePts.map((pt, idx) => (
-          <circle
-            key={`home-pt-${idx}`}
-            cx={pt.x}
-            cy={pt.y}
-            r="3"
-            fill="#0A84FF"
-          />
+          <circle key={`home-pt-${idx}`} cx={pt.x} cy={pt.y} r="3" fill="#0A84FF" />
         ))}
       </svg>
     </div>
+  );
+}
+
+function isRealMarketOddsForPick(
+  market: MarketValuePick,
+  analytics: MatchMathAnalytics
+): boolean {
+  if (analytics.oddsSource !== 'espn') return false;
+  return (
+    market.marketType === '1x2' ||
+    market.id === 'over-2.5' ||
+    market.id === 'under-2.5'
   );
 }
 
@@ -344,25 +322,29 @@ export function MatchAnalyticsModal({
   isLoadingDeep,
   lang,
   nowMs,
-  isAnalyzingAi,
-  aiError,
+  initialTab = 'lineups',
   onClose,
   onRefreshDeep,
-  onAnalyzeAi,
   onOpenStudio,
   slipLegs = [],
   onToggleSlipLeg,
+  videoHighlights = [],
+  customGoalSiteUrl = '',
+  onPlayVideo,
+  onNotify,
 }: MatchAnalyticsModalProps) {
-  const [activeTab, setActiveTab] = useState<MatchSheetTab>('streaks');
+  const [activeTab, setActiveTab] = useState<MatchSheetTab>(initialTab);
+  const [homeAccordionOpen, setHomeAccordionOpen] = useState(true);
+  const [awayAccordionOpen, setAwayAccordionOpen] = useState(true);
 
-  // Reset to default tab when switching matches
   useEffect(() => {
     if (pick?.id) {
-      setActiveTab('streaks');
+      setActiveTab(initialTab);
+      setHomeAccordionOpen(true);
+      setAwayAccordionOpen(true);
     }
-  }, [pick?.id]);
+  }, [pick?.id, initialTab]);
 
-  // Escape key & scroll lock
   useEffect(() => {
     if (!pick) return;
     const prevOverflow = document.body.style.overflow;
@@ -377,10 +359,54 @@ export function MatchAnalyticsModal({
     };
   }, [pick, onClose]);
 
+  const homeStreaks = useMemo(() => {
+    if (!analytics) return [];
+    return analytics.teamStreaks.filter((st) => st.teamSide === 'home');
+  }, [analytics]);
+
+  const awayStreaks = useMemo(() => {
+    if (!analytics) return [];
+    return analytics.teamStreaks.filter((st) => st.teamSide === 'away');
+  }, [analytics]);
+
+  const groupedTeamPicks = useMemo(() => {
+    if (!analytics) {
+      return {
+        resultDc: [] as MarketValuePick[],
+        goalsBtts: [] as MarketValuePick[],
+        cornersCards: [] as MarketValuePick[],
+      };
+    }
+    const resultDc: MarketValuePick[] = [];
+    const goalsBtts: MarketValuePick[] = [];
+    const cornersCards: MarketValuePick[] = [];
+
+    for (const m of analytics.markets) {
+      if (m.marketType === '1x2' || m.marketType === 'double-chance') {
+        resultDc.push(m);
+      } else if (
+        m.marketType === 'over25' ||
+        m.marketType === 'under25' ||
+        m.marketType === 'btts'
+      ) {
+        goalsBtts.push(m);
+      } else if (m.marketType === 'corners' || m.marketType === 'cards') {
+        cornersCards.push(m);
+      }
+    }
+    return { resultDc, goalsBtts, cornersCards };
+  }, [analytics]);
+
+  const matchedHighlight = useMemo(() => {
+    if (!pick) return null;
+    return findHighlightForMatch(pick, videoHighlights, analytics?.videos ?? []);
+  }, [pick, videoHighlights, analytics?.videos]);
+
   if (!pick || !analytics) return null;
 
   const t = TRANSLATIONS[lang];
   const ms = t.matchSheet;
+  const tb = t.topBets;
   const home = resolveClubDisplay(pick.homeClubId, pick.homeTeamName, CLUBS_BY_ID, lang);
   const away = resolveClubDisplay(pick.awayClubId, pick.awayTeamName, CLUBS_BY_ID, lang);
   const league = LEAGUES_BY_ID[pick.leagueId];
@@ -392,7 +418,6 @@ export function MatchAnalyticsModal({
     nowMs
   );
 
-  const best = analytics.bestValue;
   const matchLabel = `${home.name} vs ${away.name}`;
   const leagueLabel = league?.name ?? { pl: pick.leagueId, en: pick.leagueId };
 
@@ -412,20 +437,90 @@ export function MatchAnalyticsModal({
     addedAt: new Date().toISOString(),
   });
 
-  const bestLeg = makeLeg(
-    `best-${best.marketType}-${best.id}`,
-    best.label,
-    best.odds,
-    best.hitRatePct
-  );
-  const bestInSlip = isLegInSlip(slipLegs, bestLeg.id);
-
   const homePointsSummary = computeFormPointsSummary(analytics.homeForm);
   const awayPointsSummary = computeFormPointsSummary(analytics.awayForm);
+  const homeGlowRgb = resolveClubColorRgb(
+    home.primaryColor,
+    home.secondaryColor,
+    '10, 132, 255'
+  );
+  const awayGlowRgb = resolveClubColorRgb(
+    away.primaryColor,
+    away.secondaryColor,
+    '255, 179, 64'
+  );
+
+  const renderTeamPickRow = (m: MarketValuePick) => {
+    const marketLeg = makeLeg(`mkt-${m.id}`, m.label, m.odds, m.hitRatePct);
+    const inSlip = isLegInSlip(slipLegs, marketLeg.id);
+    const isMarketOdds = isRealMarketOddsForPick(m, analytics);
+
+    return (
+      <div
+        key={m.id}
+        data-testid="sheet-team-pick-row"
+        className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+            {m.label[lang]}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6E73] dark:text-[#8E8E93] font-mono-num tabular-nums">
+            <span
+              className={
+                m.hitRatePct >= 75
+                  ? 'font-semibold text-[#1C8D3E] dark:text-[#30D158]'
+                  : ''
+              }
+            >
+              {t.stats.chanceShort} {m.hitRatePct}%
+            </span>
+            {m.sampleText && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{m.sampleText}</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{isMarketOdds ? tb.marketOddsTag : tb.estimatedOddsTag}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="px-2.5 py-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09] font-mono-num tabular-nums text-xs sm:text-sm font-extrabold text-[#1D1D1F] dark:text-white">
+            {m.odds.toFixed(2)}
+          </span>
+          {onToggleSlipLeg && (
+            <button
+              type="button"
+              data-testid="sheet-add-market-to-slip"
+              onClick={() => onToggleSlipLeg(marketLeg)}
+              aria-pressed={inSlip}
+              aria-label={`${inSlip ? ms.addedToSlip : ms.addToSlip}: ${m.label[lang]}`}
+              className={`inline-flex items-center gap-1 h-8 px-2.5 sm:px-3 rounded-full text-[11px] font-bold transition-[transform,background-color,color] duration-150 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.97] ${
+                inSlip
+                  ? 'bg-[#30D158] text-[#050507]'
+                  : 'bg-[#0A84FF] hover:bg-[#0071E3] text-white'
+              }`}
+            >
+              {inSlip ? (
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {inSlip ? ms.addedToSlip : ms.addToSlip.replace(/^\+\s*/, '')}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/60 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/60 backdrop-blur-md ios-backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-labelledby="match-sheet-title"
@@ -434,14 +529,39 @@ export function MatchAnalyticsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full sm:max-w-3xl max-h-[92vh] sm:max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#12131A]/95 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_32px_96px_rgba(0,0,0,0.5)] overflow-hidden">
-        {/* Sticky Apple Match Sheet Header */}
-        <div className="px-4 sm:px-7 pt-4 sm:pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4 shrink-0">
+      <div className="ios-sheet-enter relative w-full max-w-[calc(100vw-24px)] sm:max-w-3xl max-h-[90dvh] sm:max-h-[88dvh] flex flex-col rounded-[26px] sm:rounded-[28px] bg-[#F5F5F7]/96 dark:bg-[#12131A]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_32px_96px_rgba(0,0,0,0.5)] overflow-hidden">
+        {/* Mobile iOS Bottom-Sheet Drag Handle */}
+        <div
+          className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="sheet-drag-handle"
+            className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+          />
+        </div>
+
+        {/* Sticky Clean Broadcast Match Sheet Header with Dual Stationary Home/Away Ambient Club Glows */}
+        <div className="relative overflow-hidden px-4 sm:px-7 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.06] space-y-4 shrink-0">
+          <div
+            aria-hidden="true"
+            data-testid="match-sheet-ambient-glow"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: `radial-gradient(ellipse 56% 120% at 16% 42%, rgba(${homeGlowRgb}, 0.14) 0%, transparent 70%), radial-gradient(ellipse 56% 120% at 84% 42%, rgba(${awayGlowRgb}, 0.14) 0%, transparent 70%)`,
+            }}
+          />
           {/* Meta row + Actions */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs">
-              <span className="font-semibold text-[#0A84FF] truncate">
-                {league?.name[lang] ?? pick.leagueId}
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0A84FF] truncate">
+                <LeagueLogo
+                  leagueId={pick.leagueId}
+                  logoUrl={pick.leagueLogoUrl}
+                  name={league?.name[lang]}
+                  size="xs"
+                />
+                <span className="truncate">{league?.name[lang] ?? pick.leagueId}</span>
               </span>
               <span className="text-black/20 dark:text-white/20" aria-hidden="true">
                 ·
@@ -452,21 +572,66 @@ export function MatchAnalyticsModal({
               {analytics.isHotMatch && (
                 <span
                   data-testid="sheet-hot-match-badge"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/35 text-[11px] font-bold text-[#D70039] dark:text-[#FF6482]"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D70039] dark:text-[#FF6482]"
                 >
+                  <span className="text-black/20 dark:text-white/20" aria-hidden="true">
+                    ·
+                  </span>
                   <Flame className="w-3 h-3" aria-hidden="true" />
                   <span>{t.stats.hotMatchBadge}</span>
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {(pick.matchState === 'in' || pick.matchState === 'post') &&
+                (() => {
+                  const headerGoalsHref = buildGoalSiteMatchUrl(
+                    customGoalSiteUrl,
+                    home.name,
+                    away.name
+                  );
+                  if (!headerGoalsHref) return null;
+                  return (
+                    <a
+                      href={headerGoalsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="match-header-goals-bridge"
+                      onClick={() => {
+                        const phrase = buildGoalSiteSearchPhrase({
+                          homeTeamName: home.name,
+                          awayTeamName: away.name,
+                        });
+                        void copyGoalSearchPhraseSafely(phrase);
+                        onNotify?.(
+                          getGoalBridgeToastMessage(lang, customGoalSiteUrl),
+                          'sapphire'
+                        );
+                      }}
+                      className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full bg-black/[0.045] hover:bg-[#30D158]/18 dark:bg-white/[0.07] dark:hover:bg-[#30D158]/20 border border-black/[0.07] dark:border-white/[0.11] hover:border-[#30D158]/40 text-[#147A31] dark:text-[#30D158] inline-flex items-center gap-1.5 text-[11px] font-bold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
+                      <span>{lang === 'pl' ? 'Gole wideo ↗' : 'Goal clips ↗'}</span>
+                    </a>
+                  );
+                })()}
+              <button
+                type="button"
+                onClick={() => onOpenStudio({ type: 'pick', data: pick })}
+                aria-label={t.stats.studioBtn}
+                title={t.stats.studioBtn}
+                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-[#0A84FF] hover:text-white text-[#515154] dark:text-[#D1D1D6] inline-flex items-center gap-1 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">IG/TT</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onRefreshDeep(pick)}
                 disabled={isLoadingDeep}
                 aria-label={ms.refresh}
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[#515154] dark:text-[#D1D1D6] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[#515154] dark:text-[#D1D1D6] inline-flex items-center justify-center transition-all duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-4 h-4 ${isLoadingDeep ? 'animate-spin' : ''}`}
@@ -478,7 +643,7 @@ export function MatchAnalyticsModal({
                 onClick={onClose}
                 aria-label={ms.close}
                 data-testid="close-match-sheet"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[#1D1D1F] dark:text-[#F5F5F7] inline-flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[#1D1D1F] dark:text-[#F5F5F7] inline-flex items-center justify-center transition-all duration-150 active:scale-[0.97] cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -486,126 +651,90 @@ export function MatchAnalyticsModal({
           </div>
 
           {/* Teams Scoreboard */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
-            <div className="flex flex-col items-start gap-1.5 min-w-0">
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 w-full">
-                <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="md" />
-                <h2
-                  id="match-sheet-title"
-                  className="font-display font-bold text-base sm:text-xl text-[#1D1D1F] dark:text-white truncate"
-                >
-                  {home.name}
-                </h2>
-              </div>
-              <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
-            </div>
-
-            <div className="flex flex-col items-center justify-center px-1 sm:px-3 text-center">
-              {pick.matchState === 'in' || pick.matchState === 'post' ? (
-                <>
-                  <span className="font-mono-num tabular-nums text-xl sm:text-2xl font-extrabold text-[#1D1D1F] dark:text-white">
-                    {pick.homeScore ?? '0'} : {pick.awayScore ?? '0'}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold mt-0.5 ${
-                      pick.matchState === 'in'
-                        ? 'text-[#FF375F]'
-                        : 'text-[#86868B]'
-                    }`}
+          <div className="relative z-10 space-y-2 sm:space-y-0">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+              <div className="flex flex-col items-start gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 w-full">
+                  <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="md" />
+                  <h2
+                    id="match-sheet-title"
+                    className="font-display font-bold text-[14.5px] sm:text-xl text-[#1D1D1F] dark:text-white truncate"
                   >
-                    {countdown.label}
+                    {home.name}
+                  </h2>
+                </div>
+                <div className="hidden sm:block">
+                  <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center justify-center px-1 sm:px-3 text-center shrink-0">
+                {pick.matchState === 'in' || pick.matchState === 'post' ? (
+                  <>
+                    <span className="font-mono-num tabular-nums text-xl sm:text-[28px] leading-none font-extrabold tracking-tight text-[#1D1D1F] dark:text-white whitespace-nowrap">
+                      {pick.homeScore ?? '0'} : {pick.awayScore ?? '0'}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold mt-0.5 whitespace-nowrap ${
+                        pick.matchState === 'in' ? 'text-[#FF375F]' : 'text-[#86868B]'
+                      }`}
+                    >
+                      {countdown.label}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-display font-bold text-xs sm:text-sm text-[#86868B]">vs</span>
+                    <span className="hidden sm:inline font-mono-num tabular-nums text-[11px] font-semibold text-[#0A84FF] mt-0.5 whitespace-nowrap">
+                      {countdown.label}
+                    </span>
+                  </>
+                )}
+                {pick.venue && (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-[#86868B] mt-1 max-w-[160px] truncate">
+                    <MapPin className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{pick.venue}</span>
                   </span>
-                </>
-              ) : (
-                <>
-                  <span className="font-display font-bold text-sm text-[#86868B]">vs</span>
-                  <span className="font-mono-num tabular-nums text-[11px] font-semibold text-[#0A84FF] mt-0.5 whitespace-nowrap">
-                    {countdown.label}
+                )}
+              </div>
+
+              <div className="flex flex-col items-end gap-1.5 min-w-0">
+                <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 w-full">
+                  <span className="font-display font-bold text-[14.5px] sm:text-xl text-[#1D1D1F] dark:text-white truncate text-right">
+                    {away.name}
                   </span>
-                </>
-              )}
-              {pick.venue && (
-                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-[#86868B] mt-1 max-w-[160px] truncate">
-                  <MapPin className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{pick.venue}</span>
-                </span>
-              )}
+                  <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
+                </div>
+                <div className="hidden sm:block">
+                  <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
+                </div>
+              </div>
             </div>
 
-            <div className="flex flex-col items-end gap-1.5 min-w-0">
-              <div className="flex items-center justify-end gap-2 sm:gap-2.5 min-w-0 w-full">
-                <span className="font-display font-bold text-base sm:text-xl text-[#1D1D1F] dark:text-white truncate text-right">
-                  {away.name}
+            {/* Mobile-only clean 2nd row: Home Form | Countdown | Away Form (zero overlap at 360px) */}
+            <div className="sm:hidden flex items-center justify-between gap-1.5 pt-0.5 min-w-0">
+              <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
+              {pick.matchState !== 'in' && pick.matchState !== 'post' && (
+                <span className="font-mono-num tabular-nums text-[10px] font-semibold text-[#0A84FF] whitespace-nowrap shrink-0">
+                  {countdown.label}
                 </span>
-                <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
-              </div>
+              )}
               <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
             </div>
           </div>
 
-          {/* Champagne Gold Best Value Highlight Strip */}
-          <div
-            data-testid="sheet-best-value-banner"
-            className="rounded-2xl bg-[#FFB340]/[0.12] border border-[#FFB340]/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <TrendingUp
-                className="w-4 h-4 text-[#9A5B00] dark:text-[#FFB340] shrink-0"
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <span className="text-[10px] uppercase tracking-wider font-bold text-[#9A5B00] dark:text-[#FFB340] block leading-none">
-                  {t.stats.bestValueLabel}
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate block mt-0.5">
-                  {best.label[lang]}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="font-mono-num tabular-nums text-[11px] sm:text-xs font-bold text-[#7A4B00] dark:text-[#FFB340] whitespace-nowrap">
-                {t.stats.chanceShort} {best.hitRatePct}% • {t.stats.oddsShort}{' '}
-                {best.odds.toFixed(2)} • {t.stats.valueShort} {formatEdge(best.edgePct)}
-              </div>
-              {onToggleSlipLeg && (
-                <button
-                  type="button"
-                  data-testid="sheet-add-best-to-slip"
-                  onClick={() => onToggleSlipLeg(bestLeg)}
-                  aria-pressed={bestInSlip}
-                  title={bestInSlip ? ms.addedToSlip : ms.addToSlip}
-                  aria-label={`${bestInSlip ? ms.addedToSlip : ms.addToSlip}: ${best.label[lang]}`}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    bestInSlip
-                      ? 'bg-[#30D158] text-[#050507]'
-                      : 'bg-white/80 dark:bg-white/[0.12] hover:bg-[#0A84FF] hover:text-white text-[#1D1D1F] dark:text-white border border-black/[0.08] dark:border-white/[0.14]'
-                  }`}
-                >
-                  {bestInSlip ? (
-                    <Check className="w-3 h-3" aria-hidden="true" />
-                  ) : (
-                    <Plus className="w-3 h-3" aria-hidden="true" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {bestInSlip ? ms.addedToSlip : ms.addToSlip}
-                  </span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* 3 Clean Apple Segmented Inner Tabs */}
+          {/* 3 Clean Apple Segmented Inner Tabs: Składy | Statystyki | Typy */}
           <div
             role="tablist"
-            aria-label="Match analytics sections"
+            aria-label="Match sheet sections"
             data-testid="match-sheet-tabs"
-            className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
+            className="relative z-10 grid grid-cols-3 gap-1 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
           >
             {(
               [
-                { id: 'streaks', label: ms.tabStreaksH2H, icon: Activity },
-                { id: 'props', label: ms.tabPlayerProps, icon: UserCheck },
-                { id: 'comparison', label: ms.tabComparison, icon: BarChart3 },
+                { id: 'lineups', label: ms.tabLineups, icon: Users },
+                { id: 'stats', label: ms.tabStats, icon: BarChart3 },
+                { id: 'picks', label: ms.tabPicks, icon: Target },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
@@ -617,13 +746,13 @@ export function MatchAnalyticsModal({
                   aria-selected={active}
                   data-testid={`sheet-tab-${id}`}
                   onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 sm:px-2.5 rounded-xl text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.35)]'
                       : 'text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>{label}</span>
                 </button>
               );
@@ -636,403 +765,55 @@ export function MatchAnalyticsModal({
           {isLoadingDeep && (
             <div
               data-testid="sheet-loading-banner"
-              className="rounded-2xl bg-[#0A84FF]/[0.09] border border-[#0A84FF]/25 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-[#0A84FF]"
+              aria-busy="true"
+              aria-label={ms.loadingDeep}
+              className="rounded-2xl bg-white/75 dark:bg-white/[0.035] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3.5 space-y-2.5"
             >
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-              <span>{ms.loadingDeep}</span>
-            </div>
-          )}
-
-          {/* TAB 1: SERIE & H2H (Exact Sofascore Row Layout) */}
-          {activeTab === 'streaks' && (
-            <div data-testid="sheet-panel-streaks" className="space-y-6">
-              {/* Over / Under 2.5 Odds Strip */}
-              <section className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.oddsStripTitle}
-                  </h3>
-                  <span className="text-[11px] font-mono-num text-[#86868B]">
-                    {analytics.oddsSource === 'espn'
-                      ? ms.espnOddsTag
-                      : ms.baselineOddsTag}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {[
-                    {
-                      key: 'over25',
-                      label: ms.over25Short,
-                      localized: { pl: 'Powyżej 2.5 gola', en: 'Over 2.5 Goals' },
-                      val: analytics.over25Odds.toFixed(2),
-                      oddsNum: analytics.over25Odds,
-                    },
-                    {
-                      key: 'under25',
-                      label: ms.under25Short,
-                      localized: { pl: 'Poniżej 2.5 gola', en: 'Under 2.5 Goals' },
-                      val: analytics.under25Odds.toFixed(2),
-                      oddsNum: analytics.under25Odds,
-                    },
-                    {
-                      key: '1x2-home',
-                      label: `1 (${home.shortName})`,
-                      localized: { pl: `Wygrana: ${home.name}`, en: `${home.name} Win` },
-                      val: pick.odds.home,
-                      oddsNum: Number.parseFloat(pick.odds.home) || 2.0,
-                    },
-                    {
-                      key: '1x2-away',
-                      label: `2 (${away.shortName})`,
-                      localized: { pl: `Wygrana: ${away.name}`, en: `${away.name} Win` },
-                      val: pick.odds.away,
-                      oddsNum: Number.parseFloat(pick.odds.away) || 2.6,
-                    },
-                  ].map((item) => {
-                    const stripLeg = makeLeg(item.key, item.localized, item.oddsNum);
-                    const inSlip = isLegInSlip(slipLegs, stripLeg.id);
-                    return (
-                      <div
-                        key={item.key}
-                        className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <span className="block text-[11px] font-semibold text-[#515154] dark:text-[#A1A1AA] truncate">
-                            {item.label}
-                          </span>
-                          <span className="font-mono-num tabular-nums text-sm font-extrabold text-[#1D1D1F] dark:text-white">
-                            {item.val}
-                          </span>
-                        </div>
-                        {onToggleSlipLeg && (
-                          <button
-                            type="button"
-                            data-testid={`sheet-add-strip-${item.key}`}
-                            onClick={() => onToggleSlipLeg(stripLeg)}
-                            aria-pressed={inSlip}
-                            title={inSlip ? ms.addedToSlip : ms.addToSlip}
-                            aria-label={`${inSlip ? ms.addedToSlip : ms.addToSlip}: ${item.label}`}
-                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                              inSlip
-                                ? 'bg-[#30D158] text-[#050507]'
-                                : 'bg-black/[0.06] dark:bg-white/[0.10] hover:bg-[#0A84FF] hover:text-white text-[#1D1D1F] dark:text-white'
-                            }`}
-                          >
-                            {inSlip ? (
-                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Sofascore-style Team Streaks */}
-              <section className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                  {ms.teamStreaksTitle}
-                </h3>
-                {analytics.teamStreaks.length === 0 ? (
-                  <p className="text-xs text-[#86868B] py-4 text-center rounded-2xl bg-black/[0.025] dark:bg-white/[0.03]">
-                    {ms.teamStreaksEmpty}
-                  </p>
-                ) : (
-                  <div
-                    data-testid="team-streaks-list"
-                    className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]"
-                  >
-                    {analytics.teamStreaks.map((st) => (
-                      <div
-                        key={st.id}
-                        data-testid="team-streak-row"
-                        className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <MiniClubBadge
-                            logoUrl={st.teamLogoUrl}
-                            name={st.teamName}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                              {st.label[lang]}
-                            </div>
-                            <div className="text-[11px] text-[#86868B] truncate">
-                              {st.teamName}
-                            </div>
-                          </div>
-                        </div>
-
-                        <span
-                          className={`px-2.5 py-1 rounded-full border font-mono-num tabular-nums text-xs font-bold shrink-0 ${getRatioBadgeClasses(
-                            st.tone
-                          )}`}
-                        >
-                          {st.ratioText}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Sofascore-style H2H Streaks */}
-              <section className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.h2hStreaksTitle}
-                  </h3>
-                  {analytics.h2hRecentMatches.length > 0 && (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {analytics.h2hRecentMatches.slice(0, 5).map((m) => (
-                        <span
-                          key={m.id}
-                          title={`${m.homeTeam} ${m.homeScore}:${m.awayScore} ${m.awayTeam}`}
-                          className="px-2 py-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07] font-mono-num tabular-nums text-[10px] font-bold text-[#515154] dark:text-[#D1D1D6]"
-                        >
-                          {m.homeScore}:{m.awayScore}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {analytics.h2hStreaks.length === 0 ? (
-                  <p className="text-xs text-[#86868B] py-4 text-center rounded-2xl bg-black/[0.025] dark:bg-white/[0.03]">
-                    {ms.h2hEmpty}
-                  </p>
-                ) : (
-                  <div
-                    data-testid="h2h-streaks-list"
-                    className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]"
-                  >
-                    {analytics.h2hStreaks.map((st) => (
-                      <div
-                        key={st.id}
-                        data-testid="h2h-streak-row"
-                        className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {st.teamLogoUrl ? (
-                            <MiniClubBadge
-                              logoUrl={st.teamLogoUrl}
-                              name={st.teamName || 'H2H'}
-                            />
-                          ) : (
-                            <span className="w-6 h-6 rounded-full bg-[#0A84FF]/15 text-[#0A84FF] font-mono-num text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
-                              H2H
-                            </span>
-                          )}
-                          <span className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {st.label[lang]}
-                          </span>
-                        </div>
-
-                        <span
-                          className={`px-2.5 py-1 rounded-full border font-mono-num tabular-nums text-xs font-bold shrink-0 ${getRatioBadgeClasses(
-                            st.tone
-                          )}`}
-                        >
-                          {st.ratioText}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Market Value Breakdown Table */}
-              <section className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                  {ms.allMarketsTitle}
-                </h3>
-                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]">
-                  {analytics.markets.slice(0, 6).map((m) => {
-                    const marketLeg = makeLeg(
-                      `mkt-${m.id}`,
-                      m.label,
-                      m.odds,
-                      m.hitRatePct
-                    );
-                    const inSlip = isLegInSlip(slipLegs, marketLeg.id);
-                    return (
-                      <div
-                        key={m.id}
-                        className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {m.label[lang]}
-                          </span>
-                          {m.sampleText && (
-                            <span className="font-mono-num tabular-nums text-[10px] text-[#86868B] shrink-0">
-                              ({m.sampleText})
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 sm:gap-2.5 font-mono-num tabular-nums shrink-0">
-                          <span className="text-[#515154] dark:text-[#A1A1AA]">
-                            {m.hitRatePct}%
-                          </span>
-                          <span className="font-bold text-[#1D1D1F] dark:text-white">
-                            @{m.odds.toFixed(2)}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              m.edgePct > 0
-                                ? 'bg-[#FFB340]/18 text-[#8A5200] dark:text-[#FFB340]'
-                                : 'bg-black/[0.05] dark:bg-white/[0.07] text-[#86868B]'
-                            }`}
-                          >
-                            {formatEdge(m.edgePct)}
-                          </span>
-                          {onToggleSlipLeg && (
-                            <button
-                              type="button"
-                              data-testid="sheet-add-market-to-slip"
-                              onClick={() => onToggleSlipLeg(marketLeg)}
-                              aria-pressed={inSlip}
-                              title={inSlip ? ms.addedToSlip : ms.addToSlip}
-                              aria-label={`${inSlip ? ms.addedToSlip : ms.addToSlip}: ${m.label[lang]}`}
-                              className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                                inSlip
-                                  ? 'bg-[#30D158] text-[#050507]'
-                                  : 'bg-black/[0.06] dark:bg-white/[0.09] hover:bg-[#0A84FF] hover:text-white text-[#1D1D1F] dark:text-white'
-                              }`}
-                            >
-                              {inSlip ? (
-                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              ) : (
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* TAB 2: PLAYERBETSY (PLAYER PROPS) */}
-          {activeTab === 'props' && (
-            <div data-testid="sheet-panel-props" className="space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-white">
-                  {ms.playerPropsTitle}
-                </h3>
-                <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
-                  {ms.playerPropsSubtitle}
-                </p>
+              <span className="sr-only">{ms.loadingDeep}</span>
+              <div className="flex items-center justify-between gap-3">
+                <Shimmer className="h-3.5 w-48 rounded-full" />
+                <Shimmer className="h-4 w-20 rounded-full" />
               </div>
-
-              {analytics.playerProps.length === 0 ? (
-                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] p-8 text-center text-xs text-[#86868B]">
-                  {isLoadingDeep ? ms.loadingDeep : ms.playerPropsEmpty}
-                </div>
-              ) : (
-                <div data-testid="player-props-list" className="space-y-3">
-                  {analytics.playerProps.map((prop) => {
-                    const propLeg = makeLeg(
-                      `prop-${prop.id}`,
-                      prop.marketLabel,
-                      prop.odds,
-                      prop.hitRatePct
-                    );
-                    const inSlip = isLegInSlip(slipLegs, propLeg.id);
-                    return (
-                      <div
-                        key={prop.id}
-                        data-testid="player-prop-card"
-                        className="rounded-2xl border border-black/[0.07] dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.03] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="flex items-start gap-3 min-w-0">
-                          <MiniClubBadge
-                            logoUrl={prop.teamLogoUrl}
-                            name={prop.teamName}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-bold text-[#1D1D1F] dark:text-white">
-                                {prop.marketLabel[lang]}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.08] font-mono-num text-[10px] font-bold text-[#6E6E73] dark:text-[#A1A1AA]">
-                                {prop.position}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-1">
-                              {prop.teamName} · {prop.statBasis[lang]}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 font-mono-num tabular-nums text-xs shrink-0 self-end sm:self-center">
-                          <span className="px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.07] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {t.stats.chanceShort} {prop.hitRatePct}%
-                          </span>
-                          <span className="px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.07] font-bold text-[#1D1D1F] dark:text-white">
-                            @{prop.odds.toFixed(2)}
-                          </span>
-                          <span
-                            className={`px-2.5 py-1 rounded-full font-bold ${
-                              prop.edgePct > 0
-                                ? 'bg-[#FFB340]/20 text-[#8A5200] dark:text-[#FFB340] border border-[#FFB340]/35'
-                                : 'bg-black/[0.05] dark:bg-white/[0.07] text-[#86868B]'
-                            }`}
-                          >
-                            {formatEdge(prop.edgePct)}
-                          </span>
-                          {onToggleSlipLeg && (
-                            <button
-                              type="button"
-                              data-testid="sheet-add-prop-to-slip"
-                              onClick={() => onToggleSlipLeg(propLeg)}
-                              aria-pressed={inSlip}
-                              title={inSlip ? ms.addedToSlip : ms.addToSlip}
-                              aria-label={`${inSlip ? ms.addedToSlip : ms.addToSlip}: ${prop.marketLabel[lang]}`}
-                              className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                                inSlip
-                                  ? 'bg-[#30D158] text-[#050507]'
-                                  : 'bg-black/[0.06] dark:bg-white/[0.10] hover:bg-[#0A84FF] hover:text-white text-[#1D1D1F] dark:text-white'
-                              }`}
-                            >
-                              {inSlip ? (
-                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              ) : (
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Shimmer className="h-9 rounded-xl" />
+                <Shimmer className="h-9 rounded-xl" />
+                <Shimmer className="h-9 rounded-xl" />
+                <Shimmer className="h-9 rounded-xl" />
+              </div>
             </div>
           )}
 
-          {/* TAB 3: PORÓWNANIE (COMPARISON — prepared for Prompt AI-08) */}
-          {activeTab === 'comparison' && (
-            <div data-testid="sheet-panel-comparison" className="space-y-6">
-              <div>
-                <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-white">
-                  {ms.comparisonTitle}
-                </h3>
-                <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
-                  {ms.comparisonSubtitle}
-                </p>
-              </div>
+          {/* Official Match Highlight, YouTube Fallback, Goal Timeline & Custom Goal-Site Bridge */}
+          <MatchHighlightCard
+            lang={lang}
+            matchState={pick.matchState}
+            homeName={home.name}
+            awayName={away.name}
+            highlight={matchedHighlight}
+            goalEvents={analytics.goalEvents}
+            customGoalSiteUrl={customGoalSiteUrl}
+            onPlayVideo={(vid) => onPlayVideo?.(vid)}
+            onNotifyGoalBridge={(msg) => onNotify?.(msg, 'sapphire')}
+          />
 
-              {/* Tempo Summary Pills */}
+          {/* TAB 1: SKŁADY (Pitch + Injuries + Collapsible Bench) */}
+          {activeTab === 'lineups' && (
+            <MatchLineupsTab
+              lang={lang}
+              pick={pick}
+              home={home}
+              away={away}
+              lineups={analytics.lineups}
+            />
+          )}
+
+          {/* TAB 2: STATYSTYKI (Match Stats + H2H + Home vs Away Form Accordions) */}
+          {activeTab === 'stats' && (
+            <div data-testid="sheet-panel-stats" className="space-y-6">
+              {/* Tempo Summary */}
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#86868B]">
+                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
                     {ms.metricAvgTotalGoals}
                   </div>
                   <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
@@ -1040,7 +821,7 @@ export function MatchAnalyticsModal({
                   </div>
                 </div>
                 <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#86868B]">
+                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
                     {ms.metricAvgCards}
                   </div>
                   <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
@@ -1048,7 +829,7 @@ export function MatchAnalyticsModal({
                   </div>
                 </div>
                 <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#86868B]">
+                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
                     {ms.metricAvgCorners}
                   </div>
                   <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
@@ -1057,16 +838,16 @@ export function MatchAnalyticsModal({
                 </div>
               </div>
 
-              {/* Dual-Sided Apple Horizontal Comparison Bars (Home vs Away) */}
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/60 dark:bg-white/[0.025] p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between text-xs font-bold">
+              {/* Dual-Sided Horizontal Comparison Bars */}
+              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between text-xs font-bold gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[#0A84FF] truncate">
-                    <span className="w-2 h-2 rounded-full bg-[#0A84FF]" aria-hidden="true" />
-                    <span>{home.name}</span>
+                    <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="xs" />
+                    <span className="truncate">{home.name}</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-[#9A5B00] dark:text-[#FFB340] truncate">
-                    <span>{away.name}</span>
-                    <span className="w-2 h-2 rounded-full bg-[#FFB340]" aria-hidden="true" />
+                    <span className="truncate">{away.name}</span>
+                    <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="xs" />
                   </span>
                 </div>
                 <DualComparisonBar
@@ -1103,7 +884,7 @@ export function MatchAnalyticsModal({
                 />
               </div>
 
-              {/* Minimalist Mini SVG Form Trend Sparkline (Both Teams) */}
+              {/* Form Trend Sparkline */}
               <DualFormTrendSparkline
                 homeName={home.shortName}
                 awayName={away.shortName}
@@ -1114,66 +895,382 @@ export function MatchAnalyticsModal({
                 ptsUnit={ms.formPtsUnit}
               />
 
-              {/* Optional On-Demand AI Action & Social Studio */}
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-black/[0.025] dark:bg-white/[0.03] p-4 space-y-3">
-                {pick.aiAnalyzed ? (
-                  <div className="space-y-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9A5B00] dark:text-[#FFB340]">
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      {t.stats.aiAnalyzedBadge}
-                    </span>
-                    <div className="text-sm font-bold text-[#1D1D1F] dark:text-white">
-                      {pick.recommendedPick[lang]}
+              {/* H2H Recent Scores & Sofascore Streaks */}
+              <section className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                    {ms.h2hStreaksTitle}
+                  </h3>
+                  {analytics.h2hRecentMatches.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {analytics.h2hRecentMatches.slice(0, 5).map((m) => (
+                        <span
+                          key={m.id}
+                          title={`${m.homeTeam} ${m.homeScore}:${m.awayScore} ${m.awayTeam}`}
+                          className="px-2 py-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07] font-mono-num tabular-nums text-[10px] font-bold text-[#515154] dark:text-[#D1D1D6]"
+                        >
+                          {m.homeScore}:{m.awayScore}
+                        </span>
+                      ))}
                     </div>
-                    <p className="text-xs text-[#515154] dark:text-[#A1A1AA] leading-relaxed">
-                      {pick.rationale[lang]}
+                  )}
+                </div>
+
+                {analytics.h2hStreaks.length === 0 ? (
+                  <p className="text-xs text-[#86868B] py-4 text-center rounded-2xl bg-black/[0.025] dark:bg-white/[0.03]">
+                    {ms.h2hEmpty}
+                  </p>
+                ) : (
+                  <div
+                    data-testid="h2h-streaks-list"
+                    className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]"
+                  >
+                    {analytics.h2hStreaks.map((st) => (
+                      <div
+                        key={st.id}
+                        data-testid="h2h-streak-row"
+                        className="cv-streak-row px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {st.teamLogoUrl || (st.teamName && st.teamName !== 'H2H') ? (
+                            <TeamCrest
+                              logoUrl={st.teamLogoUrl}
+                              name={st.teamName || 'H2H'}
+                              size="sm"
+                            />
+                          ) : (
+                            <span className="w-7 h-7 rounded-full bg-[#0A84FF]/15 text-[#0A84FF] font-mono-num text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
+                              H2H
+                            </span>
+                          )}
+                          <span className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                            {st.label[lang]}
+                          </span>
+                        </div>
+                        <span
+                          data-testid="streak-ratio-badge"
+                          className={`px-3 py-1 rounded-full border font-mono-num tabular-nums text-[13px] font-extrabold tracking-tight shrink-0 ${getRatioBadgeClasses(
+                            st.tone
+                          )}`}
+                        >
+                          {st.ratioText}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Home vs Away Form & Sofascore Streaks Accordions */}
+              <section className="space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                  {ms.formAccordionTitle}
+                </h3>
+
+                {/* Home Accordion */}
+                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
+                  <button
+                    type="button"
+                    data-testid="accordion-home-form"
+                    aria-expanded={homeAccordionOpen}
+                    onClick={() => setHomeAccordionOpen((prev) => !prev)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
+                          {home.name}
+                        </div>
+                        <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
+                          {homePointsSummary.points}/{homePointsSummary.maxPoints}{' '}
+                          {ms.formPtsUnit}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
+                          homeAccordionOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </button>
+
+                  {homeAccordionOpen && (
+                    <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                      {homeStreaks.length === 0 ? (
+                        <p className="px-4 py-3 text-xs text-[#86868B]">
+                          {ms.teamStreaksEmpty}
+                        </p>
+                      ) : (
+                        homeStreaks.map((st) => (
+                          <div
+                            key={st.id}
+                            data-testid="team-streak-row"
+                            className="px-4 py-2.5 flex items-center justify-between gap-3"
+                          >
+                            <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                              {st.label[lang]}
+                            </span>
+                            <span
+                              data-testid="streak-ratio-badge"
+                              className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
+                                st.tone
+                              )}`}
+                            >
+                              {st.ratioText}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Away Accordion */}
+                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
+                  <button
+                    type="button"
+                    data-testid="accordion-away-form"
+                    aria-expanded={awayAccordionOpen}
+                    onClick={() => setAwayAccordionOpen((prev) => !prev)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
+                          {away.name}
+                        </div>
+                        <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
+                          {awayPointsSummary.points}/{awayPointsSummary.maxPoints}{' '}
+                          {ms.formPtsUnit}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
+                          awayAccordionOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </button>
+
+                  {awayAccordionOpen && (
+                    <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                      {awayStreaks.length === 0 ? (
+                        <p className="px-4 py-3 text-xs text-[#86868B]">
+                          {ms.teamStreaksEmpty}
+                        </p>
+                      ) : (
+                        awayStreaks.map((st) => (
+                          <div
+                            key={st.id}
+                            data-testid="team-streak-row"
+                            className="px-4 py-2.5 flex items-center justify-between gap-3"
+                          >
+                            <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                              {st.label[lang]}
+                            </span>
+                            <span
+                              data-testid="streak-ratio-badge"
+                              className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
+                                st.tone
+                              )}`}
+                            >
+                              {st.ratioText}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: TYPY (Dedicated Betting Tab ONLY for this specific match: Team Picks + Playerbetsy) */}
+          {activeTab === 'picks' && (
+            <div data-testid="sheet-panel-picks" className="space-y-6">
+              {/* Team Picks Section */}
+              <section className="space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-white">
+                    {ms.teamPicksTitle}
+                  </h3>
+                  <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
+                    {ms.teamPicksSubtitle}
+                  </p>
+                </div>
+
+                {/* Group 1: 1X2 & Double Chance */}
+                {groupedTeamPicks.resultDc.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                      {ms.groupResultDc}
+                    </h4>
+                    <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/65 dark:bg-white/[0.025]">
+                      {groupedTeamPicks.resultDc.map(renderTeamPickRow)}
+                    </div>
+                  </div>
+                )}
+
+                {/* Group 2: Goals & BTTS */}
+                {groupedTeamPicks.goalsBtts.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                      {ms.groupGoalsBtts}
+                    </h4>
+                    <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/65 dark:bg-white/[0.025]">
+                      {groupedTeamPicks.goalsBtts.map(renderTeamPickRow)}
+                    </div>
+                  </div>
+                )}
+
+                {/* Group 3: Corners & Cards */}
+                {groupedTeamPicks.cornersCards.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                      {ms.groupCornersCards}
+                    </h4>
+                    <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/65 dark:bg-white/[0.025]">
+                      {groupedTeamPicks.cornersCards.map(renderTeamPickRow)}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Playerbetsy Section for this specific match */}
+              <section className="space-y-3 pt-2 border-t border-black/[0.06] dark:border-white/[0.06]">
+                <div className="flex items-start gap-2">
+                  <UserCheck
+                    className="w-4 h-4 text-[#0A84FF] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-white">
+                      {ms.playerPropsTitle}
+                    </h3>
+                    <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
+                      {ms.playerPropsSubtitle}
                     </p>
                   </div>
-                ) : (
-                  <p className="text-xs text-[#6E6E73] dark:text-[#A1A1AA]">
-                    {ms.comparisonReadyHint}
-                  </p>
-                )}
+                </div>
 
-                {aiError && (
-                  <div className="rounded-xl bg-[#FF375F]/10 border border-[#FF375F]/30 px-3 py-2 text-xs text-[#D70039] dark:text-[#FF375F] flex items-center gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{aiError}</span>
+                {analytics.playerProps.length === 0 ? (
+                  isLoadingDeep ? (
+                    <div className="space-y-2.5" aria-busy="true">
+                      {[0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-2xl border border-black/[0.07] dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.03] p-4 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 flex-1">
+                            <Shimmer className="w-7 h-7 rounded-full shrink-0" />
+                            <div className="space-y-1.5 flex-1 max-w-xs">
+                              <Shimmer className="h-4 w-40 rounded-lg" />
+                              <Shimmer className="h-3 w-52 rounded-lg" />
+                            </div>
+                          </div>
+                          <Shimmer className="h-8 w-20 rounded-full shrink-0" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] p-6 text-center text-xs text-[#86868B]">
+                      {ms.playerPropsEmpty}
+                    </div>
+                  )
+                ) : (
+                  <div data-testid="player-props-list" className="space-y-2.5">
+                    {analytics.playerProps.map((prop) => {
+                      const propLeg = makeLeg(
+                        `prop-${prop.id}`,
+                        prop.marketLabel,
+                        prop.odds,
+                        prop.hitRatePct
+                      );
+                      const inSlip = isLegInSlip(slipLegs, propLeg.id);
+                      return (
+                        <div
+                          key={prop.id}
+                          data-testid="player-prop-card"
+                          className="rounded-2xl border border-black/[0.07] dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.03] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <TeamCrest
+                              logoUrl={prop.teamLogoUrl}
+                              name={prop.teamName}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white">
+                                  {prop.marketLabel[lang]}
+                                </span>
+                                <span className="font-mono-num text-[10px] font-bold text-[#6E6E73] dark:text-[#A1A1AA]">
+                                  {prop.position}
+                                </span>
+                              </div>
+                              <p className="text-[11px] sm:text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5 font-mono-num tabular-nums">
+                                {prop.teamName} · {prop.statBasis[lang]} ·{' '}
+                                <span className="font-semibold text-[#1C8D3E] dark:text-[#30D158]">
+                                  {prop.hitRatePct}%
+                                </span>{' '}
+                                · {tb.estimatedOddsTag}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            <span className="px-2.5 py-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09] font-mono-num tabular-nums text-xs sm:text-sm font-extrabold text-[#1D1D1F] dark:text-white">
+                              {prop.odds.toFixed(2)}
+                            </span>
+                            {onToggleSlipLeg && (
+                              <button
+                                type="button"
+                                data-testid="sheet-add-prop-to-slip"
+                                onClick={() => onToggleSlipLeg(propLeg)}
+                                aria-pressed={inSlip}
+                                aria-label={`${inSlip ? ms.addedToSlip : ms.addToSlip}: ${prop.marketLabel[lang]}`}
+                                className={`inline-flex items-center gap-1 h-8 px-2.5 sm:px-3 rounded-full text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.97] ${
+                                  inSlip
+                                    ? 'bg-[#30D158] text-[#050507]'
+                                    : 'bg-[#0A84FF] hover:bg-[#0071E3] text-white'
+                                }`}
+                              >
+                                {inSlip ? (
+                                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {inSlip
+                                    ? ms.addedToSlip
+                                    : ms.addToSlip.replace(/^\+\s*/, '')}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={isAnalyzingAi}
-                    onClick={() => onAnalyzeAi(pick)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFB340] hover:bg-[#f5a623] disabled:opacity-60 text-[#050507] text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    {isAnalyzingAi ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Brain className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                    <span>
-                      {isAnalyzingAi ? t.stats.aiAnalyzingBtn : t.stats.aiAnalyzeBtn}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenStudio({ type: 'pick', data: pick })}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.stats.studioBtn}</span>
-                  </button>
-                </div>
-              </div>
+              </section>
             </div>
           )}
         </div>
 
         {/* Compliance Footer */}
-        <div className="px-4 sm:px-7 py-3 border-t border-black/[0.07] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] text-center shrink-0">
+        <div className="px-4 sm:px-7 py-3 border-t border-black/[0.06] dark:border-white/[0.06] bg-black/[0.02] dark:bg-white/[0.02] text-center shrink-0">
           <p className="font-mono-num text-[11px] text-[#86868B] dark:text-[#8E8E93]">
             {ms.complianceLine}
           </p>

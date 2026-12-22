@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Club, LeagueId } from '../../types/portal';
 import { getBrandName } from '../../../config/brand';
 import { ClubCrest } from '../ClubCrest';
+import { LeagueLogo } from '../LeagueLogo';
 
 export interface SmartCardMediaProps {
   src?: string | null;
@@ -277,8 +278,9 @@ export function SmartCardMedia({
 
           {/* Top Quiet Metadata Line */}
           <div className="relative z-10 flex items-center justify-between gap-2">
-            <span className={`text-[11px] font-semibold tracking-tight ${kickerClass}`}>
-              {leagueLabel || defaultBrand}
+            <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-tight ${kickerClass}`}>
+              {leagueId && <LeagueLogo leagueId={leagueId} name={leagueLabel} size="xs" />}
+              <span>{leagueLabel || defaultBrand}</span>
             </span>
             {fallbackMetric && (
               <span className="font-mono-num text-[11px] font-semibold text-[#9A5B00] dark:text-[#FFB340]">
@@ -291,7 +293,7 @@ export function SmartCardMedia({
           <div className="relative z-10 flex items-center gap-3 my-auto py-1">
             {club ? (
               <div
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl backdrop-blur-xl border ${glassPillClass}`}
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border ${glassPillClass}`}
               >
                 <ClubCrest club={club} size="md" />
                 <div className="min-w-0">
@@ -305,16 +307,20 @@ export function SmartCardMedia({
               </div>
             ) : (
               <div
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl backdrop-blur-xl border ${glassPillClass}`}
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border ${glassPillClass}`}
               >
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center font-mono-num text-xs font-extrabold text-white shadow-inner shrink-0"
-                  style={{
-                    background: `linear-gradient(135deg, ${visual.primary}, ${visual.secondary})`,
-                  }}
-                >
-                  {visual.monogram}
-                </div>
+                {leagueId ? (
+                  <LeagueLogo leagueId={leagueId} name={leagueLabel || badgeTitle} size="md" />
+                ) : (
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center font-mono-num text-xs font-extrabold text-white shadow-inner shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${visual.primary}, ${visual.secondary})`,
+                    }}
+                  >
+                    {visual.monogram}
+                  </div>
+                )}
                 <div className="min-w-0">
                   <div className="font-display font-bold text-sm sm:text-base leading-tight truncate">
                     {badgeTitle}
@@ -336,16 +342,19 @@ export function SmartCardMedia({
         </div>
       ) : (
         <>
-          {status === 'loading' && (
-            <div
-              className={`absolute inset-0 overflow-hidden ${
-                isForcedDark ? 'bg-[#121520]' : 'bg-[#E5E9F0] dark:bg-[#141722]'
-              }`}
-              aria-hidden="true"
-            >
-              <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.5s_infinite] bg-gradient-to-r from-transparent via-white/35 dark:via-white/[0.08] to-transparent" />
-            </div>
-          )}
+          <div
+            data-testid="smart-media-shimmer"
+            className={`absolute inset-0 overflow-hidden pointer-events-none transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isForcedDark
+                ? 'bg-[#121520]/95'
+                : 'bg-[#E5E9F0]/90 dark:bg-[#141722]/95'
+            } ${status === 'loaded' ? 'opacity-0' : 'opacity-100'}`}
+            aria-hidden="true"
+          >
+            {status === 'loading' && (
+              <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.5s_infinite] bg-gradient-to-r from-transparent via-white/45 dark:via-white/[0.09] to-transparent" />
+            )}
+          </div>
           <img
             ref={imgRef}
             src={normalizedSrc}
@@ -358,7 +367,7 @@ export function SmartCardMedia({
               setStatus(target.naturalWidth > 0 ? 'loaded' : 'error');
             }}
             onError={() => setStatus('error')}
-            className={`w-full h-full object-cover transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               status === 'loaded' ? 'opacity-100' : 'opacity-0'
             } ${imgClassName}`}
           />

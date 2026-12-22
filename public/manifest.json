@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Piłkarski Newsik",
-  "short_name": "Newsik",
-  "description": "Nowoczesne centrum piłkarskie — newsy na żywo, transfery, statystyki i analiza meczowa.",
+  "name": "VeloGoal",
+  "short_name": "VeloGoal",
+  "description": "VeloGoal — piłka nożna na żywo, Raport Dnia, transfery, składy i statystyki meczowe.",
   "lang": "pl",
   "start_url": "/",
   "scope": "/",

@@ -59,13 +59,13 @@ function getWeekdayIndexForDateKey(dateKey: string): number {
 }
 
 /**
- * Builds the 5-day ESPN query window (Yesterday, Today, Tomorrow, +2 days, +3 days)
- * anchored in Poland CET/CEST (`Europe/Warsaw`).
+ * Builds the ESPN query window anchored in Poland CET/CEST (`Europe/Warsaw`),
+ * defaulting to the exact 7-day strip: Yesterday (-1 day) through +5 days.
  */
 export function buildEspnDateWindow(
   now: Date = new Date(),
   daysBefore = 1,
-  daysAfter = 3
+  daysAfter = 5
 ): DateWindowSpec {
   const todayKey = toPolandDateKey(now);
   const dateKeys: string[] = [];
@@ -75,6 +75,100 @@ export function buildEspnDateWindow(
   const dayParams = dateKeys.map((k) => k.replace(/-/g, ''));
   const rangeParam = `${dayParams[0]}-${dayParams[dayParams.length - 1]}`;
   return { rangeParam, dayParams, dateKeys };
+}
+
+export interface SevenDayWindowSpec extends DateWindowSpec {
+  todayKey: string;
+  dateKeySet: Set<string>;
+}
+
+/**
+ * Returns the canonical 7-day Europe/Warsaw calendar window (Yesterday through +5 days)
+ * with prebuilt lookup Set and ESPN `YYYYMMDD-YYYYMMDD` query parameter.
+ */
+export function getSevenDayWindow(now: Date = new Date()): SevenDayWindowSpec {
+  const spec = buildEspnDateWindow(now, 1, 5);
+  return {
+    ...spec,
+    todayKey: toPolandDateKey(now),
+    dateKeySet: new Set(spec.dateKeys),
+  };
+}
+
+/**
+ * Extracts the exact Europe/Warsaw `YYYY-MM-DD` date key for a match, preferring
+ * conversion from UTC ISO kickoff timestamp so timezone rollovers are always accurate.
+ */
+export function getMatchPolandDateKey(
+  pick: Pick<MatchPick, 'dateKey' | 'kickoffIso'>
+): string {
+  if (pick.kickoffIso) {
+    const converted = toPolandDateKey(pick.kickoffIso);
+    if (converted) return converted;
+  }
+  return pick.dateKey || '';
+}
+
+/**
+ * Strictly filters matches to those whose Europe/Warsaw local date falls inside the
+ * 7-day calendar window (Yesterday..-1 through +5 days) and deduplicates by event.id.
+ */
+export function filterMatchesToSevenDayWindow(
+  picks: MatchPick[],
+  now: Date = new Date()
+): MatchPick[] {
+  const { dateKeySet } = getSevenDayWindow(now);
+  const seenIds = new Set<string>();
+  const kept: MatchPick[] = [];
+
+  for (const pick of picks) {
+    const dedupeKey = pick.matchExternalId || pick.id;
+    if (dedupeKey && seenIds.has(dedupeKey)) continue;
+
+    const polandDateKey = getMatchPolandDateKey(pick);
+    if (!polandDateKey || !dateKeySet.has(polandDateKey)) continue;
+
+    if (dedupeKey) seenIds.add(dedupeKey);
+    kept.push(
+      pick.dateKey === polandDateKey
+        ? pick
+        : { ...pick, dateKey: polandDateKey }
+    );
+  }
+
+  return kept;
+}
+
+/**
+ * Picks the default active day for the 7-day calendar strip:
+ * - Today if Today has at least 1 match.
+ * - Otherwise the closest day with matches (preferring upcoming over past on ties).
+ * - Falls back to Today if all 7 days have 0 matches.
+ */
+export function pickDefaultCalendarDateKey(days: CalendarDaySlot[]): string {
+  if (days.length === 0) return toPolandDateKey(new Date());
+  const todayIdx = days.findIndex((d) => d.isToday);
+  const anchorIdx = todayIdx >= 0 ? todayIdx : 0;
+
+  if (days[anchorIdx].matchCount > 0) {
+    return days[anchorIdx].dateKey;
+  }
+
+  let bestIdx = -1;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < days.length; i += 1) {
+    if (days[i].matchCount <= 0) continue;
+    const dist = Math.abs(i - anchorIdx);
+    const isCloser =
+      dist < bestDist ||
+      (dist === bestDist && bestIdx >= 0 && i > anchorIdx && bestIdx < anchorIdx);
+    if (isCloser) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+
+  return bestIdx >= 0 ? days[bestIdx].dateKey : days[anchorIdx].dateKey;
 }
 
 /**
@@ -87,35 +181,30 @@ export function buildSevenDayCalendar(
   lang: Language,
   now: Date = new Date()
 ): CalendarDaySlot[] {
-  const todayKey = toPolandDateKey(now);
-  const yesterdayKey = addDaysToDateKey(todayKey, -1);
+  const { todayKey, dateKeys } = getSevenDayWindow(now);
+  const yesterdayKey = dateKeys[0];
 
   const counts = new Map<string, number>();
   for (const m of matches) {
-    const key = m.dateKey || (m.kickoffIso ? toPolandDateKey(m.kickoffIso) : '');
+    const key = getMatchPolandDateKey(m);
     if (key) {
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
 
   const weekdays = lang === 'pl' ? POLISH_WEEKDAYS_SHORT : ENGLISH_WEEKDAYS_SHORT;
-  const slots: CalendarDaySlot[] = [];
-
-  for (let offset = -1; offset <= 5; offset += 1) {
-    const dateKey = addDaysToDateKey(todayKey, offset);
+  return dateKeys.map((dateKey) => {
     const dayNumber = Number(dateKey.slice(8, 10));
     const weekdayIdx = getWeekdayIndexForDateKey(dateKey);
-    slots.push({
+    return {
       dateKey,
       dayNumber,
       weekdayLabel: weekdays[weekdayIdx],
       isToday: dateKey === todayKey,
       isYesterday: dateKey === yesterdayKey,
       matchCount: counts.get(dateKey) ?? 0,
-    });
-  }
-
-  return slots;
+    };
+  });
 }
 
 /**
@@ -356,8 +445,7 @@ export function filterMatchesBySchedule(
 ): MatchPick[] {
   return picks.filter((pick) => {
     if (selectedDateKey !== 'all') {
-      const key =
-        pick.dateKey || (pick.kickoffIso ? toPolandDateKey(pick.kickoffIso) : '');
+      const key = getMatchPolandDateKey(pick);
       if (key !== selectedDateKey) return false;
     }
     if (selectedLeague !== 'all' && pick.leagueId !== selectedLeague) {
@@ -376,3 +464,132 @@ export function filterMatchesBySchedule(
     return true;
   });
 }
+
+export interface LeagueMatchGroup {
+  leagueId: Exclude<LeagueId, 'all'>;
+  leagueLogoUrl?: string;
+  picks: MatchPick[];
+  liveCount: number;
+}
+
+const LEAGUE_BROADCAST_PRIORITY: Record<Exclude<LeagueId, 'all'>, number> = {
+  ucl: 1,
+  'europa-league': 2,
+  'conference-league': 3,
+  'premier-league': 4,
+  'la-liga': 5,
+  bundesliga: 6,
+  'serie-a': 7,
+  'ligue-1': 8,
+  ekstraklasa: 9,
+  eredivisie: 10,
+  'liga-portugal': 11,
+};
+
+/**
+ * Groups already-sorted matches cleanly by competition while preserving intra-league order.
+ * Competitions with active LIVE games automatically float to the top, followed by flagship priority.
+ */
+export function groupMatchesByLeague(picks: MatchPick[]): LeagueMatchGroup[] {
+  const map = new Map<Exclude<LeagueId, 'all'>, LeagueMatchGroup>();
+
+  for (const pick of picks) {
+    let group = map.get(pick.leagueId);
+    if (!group) {
+      group = {
+        leagueId: pick.leagueId,
+        leagueLogoUrl: pick.leagueLogoUrl,
+        picks: [],
+        liveCount: 0,
+      };
+      map.set(pick.leagueId, group);
+    }
+    if (!group.leagueLogoUrl && pick.leagueLogoUrl) {
+      group.leagueLogoUrl = pick.leagueLogoUrl;
+    }
+    if (pick.matchState === 'in') {
+      group.liveCount += 1;
+    }
+    group.picks.push(pick);
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.liveCount !== b.liveCount) {
+      return b.liveCount - a.liveCount;
+    }
+    const prioA = LEAGUE_BROADCAST_PRIORITY[a.leagueId] ?? 99;
+    const prioB = LEAGUE_BROADCAST_PRIORITY[b.leagueId] ?? 99;
+    return prioA - prioB;
+  });
+}
+
+export interface BroadcastKickoffPill {
+  timeLabel: string; // e.g. "21:00"
+  dayLabel: string; // e.g. "Dziś", "Jutro", "Sob 19.12"
+}
+
+/**
+ * Formats an upcoming match kickoff into a crisp broadcast scoreboard pill:
+ * primary 24h time ("21:00") + concise day caption ("Dziś" / "Sob 19.12").
+ */
+export function formatBroadcastKickoffPill(
+  kickoffIso: string | undefined,
+  fallbackLabel: string,
+  lang: Language,
+  nowMs: number = Date.now()
+): BroadcastKickoffPill {
+  if (!kickoffIso) {
+    const timeMatch = fallbackLabel.match(/\b(\d{1,2}:\d{2})\b/);
+    return {
+      timeLabel: timeMatch ? timeMatch[1] : fallbackLabel,
+      dayLabel: timeMatch ? fallbackLabel.replace(timeMatch[1], '').replace(/[,\s·]+$/, '').trim() : '',
+    };
+  }
+
+  const d = new Date(kickoffIso);
+  if (Number.isNaN(d.getTime())) {
+    return { timeLabel: fallbackLabel, dayLabel: '' };
+  }
+
+  try {
+    const timeLabel = new Intl.DateTimeFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', {
+      timeZone: POLAND_TIMEZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d);
+
+    const todayKey = toPolandDateKey(new Date(nowMs));
+    const tomorrowKey = addDaysToDateKey(todayKey, 1);
+    const matchKey = toPolandDateKey(d);
+
+    if (matchKey === todayKey) {
+      return { timeLabel, dayLabel: lang === 'pl' ? 'Dziś' : 'Today' };
+    }
+    if (matchKey === tomorrowKey) {
+      return { timeLabel, dayLabel: lang === 'pl' ? 'Jutro' : 'Tomorrow' };
+    }
+
+    const dayLabel =
+      lang === 'pl'
+        ? new Intl.DateTimeFormat('pl-PL', {
+            timeZone: POLAND_TIMEZONE,
+            weekday: 'short',
+            day: '2-digit',
+            month: '2-digit',
+          })
+            .format(d)
+            .replace(/\.$/, '')
+        : new Intl.DateTimeFormat('en-GB', {
+            timeZone: POLAND_TIMEZONE,
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+          }).format(d);
+
+    return { timeLabel, dayLabel };
+  } catch {
+    return { timeLabel: fallbackLabel, dayLabel: '' };
+  }
+}
+

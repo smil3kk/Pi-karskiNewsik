@@ -1,330 +1,309 @@
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import {
-  AlertTriangle,
-  Award,
-  BookOpen,
+  BadgeCheck,
   ChevronLeft,
   ChevronRight,
-  Clock,
   ExternalLink,
   Radio,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
-import type { Language, NewsArticle } from '../types/portal';
-import type { LiveFootballIntelItem } from '../../services/liveFootballEngine';
+import type { Language, NewsArticle, TransferRumor } from '../types/portal';
 import { TRANSLATIONS } from '../data/translations';
+import {
+  getInsiderBadgeLabel,
+  type FreeInsiderRadarItem,
+} from '../../services/insiderRadar';
+import { triggerHaptic } from '../utils/haptics';
+import { Shimmer } from './ui/Skeletons';
 
 interface InsiderRadarStripProps {
   lang: Language;
-  items: LiveFootballIntelItem[];
-  fetchedAt: string | null;
+  items: FreeInsiderRadarItem[];
   isLoading: boolean;
-  error: string | null;
+  isTranslating?: boolean;
+  lastUpdatedLabel: string;
   onRefresh: () => void;
-  onOpenIntelItem: (item: LiveFootballIntelItem) => void;
-  articleMapById?: Map<string, NewsArticle>;
+  onSelectArticle: (article: NewsArticle) => void;
+  onOpenTransfersTab?: (transfer?: TransferRumor) => void;
 }
 
-function getInitials(name: string, handle?: string): string {
-  const clean = (name || handle || 'PP').replace(/[^a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ\s]/g, '').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return clean.slice(0, 2).toUpperCase() || 'X';
-}
-
-function formatClockTime(iso: string | null, lang: Language): string {
-  if (!iso) return '—';
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '—';
-  return new Date(ms).toLocaleTimeString(lang === 'pl' ? 'pl-PL' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-export function InsiderRadarStrip({
+export const InsiderRadarStrip = memo(function InsiderRadarStrip({
   lang,
   items,
-  fetchedAt,
   isLoading,
-  error,
+  isTranslating = false,
+  lastUpdatedLabel,
   onRefresh,
-  onOpenIntelItem,
+  onSelectArticle,
+  onOpenTransfersTab,
 }: InsiderRadarStripProps) {
-  const t = TRANSLATIONS[lang];
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const t = TRANSLATIONS[lang].insiderRadar;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Prioritize X_INSIDER Tier-1 journalists first, followed by OFFICIAL & Tier-1 portals
-  const sortedItems = [...items].sort((a, b) => {
-    const score = (x: LiveFootballIntelItem) => {
-      let s = 0;
-      if (x.sourceType === 'X_INSIDER') s += 20;
-      if (x.sourceHandle) s += 10;
-      if (x.sourceTier === 1) s += 8;
-      if (x.isBreaking) s += 3;
-      return s;
-    };
-    return score(b) - score(a);
-  });
-
-  const scrollByCards = (direction: -1 | 1) => {
-    if (!scrollerRef.current) return;
-    scrollerRef.current.scrollBy({
-      left: direction * 356,
+  const scrollTrack = (direction: 'left' | 'right') => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const delta = Math.max(300, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({
+      left: direction === 'left' ? -delta : delta,
       behavior: 'smooth',
     });
   };
 
   return (
     <section
-      aria-label={t.insiderRadar.title}
+      aria-label={t.title}
       data-testid="insider-radar-strip"
-      className="rounded-[28px] glass-card p-5 sm:p-6 space-y-5 relative overflow-hidden"
+      className="space-y-5"
     >
-      {/* Subtle Championship Gold / Apple Sapphire top ambient hairline */}
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#FFB340]/45 to-transparent"
-        aria-hidden="true"
-      />
-
       {/* Header Row */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-[#9A5B00] dark:text-[#FFB340]">
-              <Radio className="w-3.5 h-3.5 text-[#FF375F]" aria-hidden="true" />
-              {t.insiderRadar.kicker}
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#9A5B00] dark:text-[#FFB340]">
+              <Radio className="w-3.5 h-3.5 text-[#FFB340]" aria-hidden="true" />
+              <span>{t.kicker}</span>
             </span>
-            <span className="text-[#AEAEB2] dark:text-[#52525B]" aria-hidden="true">
-              ·
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full apple-meta-tag text-[10px] font-semibold">
+              <ShieldCheck className="w-3 h-3 opacity-75" aria-hidden="true" />
+              <span>{t.cacheWindow}</span>
             </span>
-            <span className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[#6E6E73] dark:text-[#8E8E93]">
-              <Clock className="w-3 h-3" aria-hidden="true" />
-              {fetchedAt
-                ? `${t.insiderRadar.updatedAt} ${formatClockTime(fetchedAt, lang)} · ${t.insiderRadar.cacheWindow}`
-                : t.insiderRadar.cacheWindow}
-            </span>
+            {lastUpdatedLabel && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                · {t.updatedAt}: {lastUpdatedLabel}
+              </span>
+            )}
           </div>
-
-          <h2 className="font-display font-bold text-xl sm:text-2xl tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
-            {t.insiderRadar.title}
+          <h2 className="font-display font-bold text-xl sm:text-2xl leading-[1.12] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.title}
           </h2>
-          <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-            {t.insiderRadar.subtitle}
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+            {t.subtitle}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-start lg:self-center">
+        <div className="flex items-center gap-2 self-start sm:self-end shrink-0">
           {/* Desktop Scroll Arrows */}
-          {sortedItems.length > 0 && (
-            <div className="hidden md:flex items-center gap-1.5">
+          {items.length > 2 && (
+            <div className="hidden md:flex items-center gap-1.5 mr-1">
               <button
                 type="button"
-                onClick={() => scrollByCards(-1)}
-                aria-label={t.insiderRadar.scrollLeft}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors cursor-pointer"
+                onClick={() => scrollTrack('left')}
+                aria-label={t.scrollLeft}
+                className="w-8 h-8 rounded-full glass-card flex items-center justify-center text-[#515154] dark:text-[#D1D1D6] hover:text-[#1D1D1F] dark:hover:text-white active:scale-95 transition-transform cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                onClick={() => scrollByCards(1)}
-                aria-label={t.insiderRadar.scrollRight}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors cursor-pointer"
+                onClick={() => scrollTrack('right')}
+                aria-label={t.scrollRight}
+                className="w-8 h-8 rounded-full glass-card flex items-center justify-center text-[#515154] dark:text-[#D1D1D6] hover:text-[#1D1D1F] dark:hover:text-white active:scale-95 transition-transform cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           )}
 
-          {/* Manual Refresh Button */}
           <button
             type="button"
-            data-testid="refresh-insider-radar-btn"
+            data-testid="insider-radar-refresh"
+            onClick={() => {
+              triggerHaptic(10);
+              onRefresh();
+            }}
             disabled={isLoading}
-            onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FFB340]/16 hover:bg-[#FFB340]/26 border border-[#FFB340]/40 disabled:opacity-60 text-[#7A4B00] dark:text-[#FFB340] text-xs font-semibold transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-transform active:scale-[0.98] disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
+              className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-300 ${isLoading ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>{isLoading ? t.insiderRadar.refreshingBtn : t.insiderRadar.refreshBtn}</span>
+            <span>{isLoading ? t.refreshingBtn : t.refreshBtn}</span>
           </button>
         </div>
       </div>
 
-      {/* Loading Skeleton Strip */}
-      {isLoading && sortedItems.length === 0 && (
+      {/* Loading Skeletons (only when initial RSS feed hasn't arrived yet) */}
+      {isLoading && items.length === 0 && (
         <div
-          className="grid grid-cols-1 md:grid-cols-3 gap-4"
-          aria-label={t.insiderRadar.refreshingBtn}
+          data-testid="insider-radar-skeleton"
+          className="flex gap-4 overflow-x-auto no-scrollbar pb-2"
         >
-          {[0, 1, 2].map((idx) => (
+          {[0, 1, 2, 3].map((idx) => (
             <div
               key={idx}
-              className="rounded-[22px] bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.07] p-5 space-y-3.5 animate-pulse"
+              className="w-[295px] sm:w-[325px] shrink-0 rounded-[22px] glass-card p-4 space-y-3"
             >
-              <div className="flex items-center justify-between">
-                <div className="h-5 w-20 rounded-full bg-black/[0.08] dark:bg-white/[0.10]" />
-                <div className="h-4 w-16 rounded-full bg-black/[0.06] dark:bg-white/[0.08]" />
+              <div className="flex items-center justify-between gap-2">
+                <Shimmer className="h-4 w-32 rounded-full" />
+                <Shimmer className="h-4 w-16 rounded-full" />
               </div>
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-black/[0.08] dark:bg-white/[0.10]" />
-                <div className="space-y-1.5 flex-1">
-                  <div className="h-3.5 w-32 rounded bg-black/[0.08] dark:bg-white/[0.10]" />
-                  <div className="h-3 w-24 rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-                </div>
+              <div className="space-y-2">
+                <Shimmer className="h-4 w-full rounded-lg" />
+                <Shimmer className="h-4 w-4/5 rounded-lg" />
               </div>
-              <div className="h-4 w-full rounded bg-black/[0.08] dark:bg-white/[0.10]" />
-              <div className="h-4 w-4/5 rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+              <div className="flex items-center justify-between pt-1">
+                <Shimmer className="h-3 w-28 rounded-full" />
+                <Shimmer className="h-3 w-12 rounded-full" />
+              </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Error / Retry State (Zero fake cards) */}
-      {!isLoading && sortedItems.length === 0 && (
-        <div className="rounded-[20px] bg-black/[0.03] dark:bg-white/[0.035] border border-black/[0.06] dark:border-white/[0.08] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3 min-w-0">
-            <AlertTriangle
-              className="w-5 h-5 text-[#FFB340] shrink-0 mt-0.5"
-              aria-hidden="true"
-            />
-            <div className="space-y-1 min-w-0">
-              <p className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {error ? t.insiderRadar.errorTitle : t.insiderRadar.emptyTitle}
-              </p>
-              <p className="text-xs text-[#515154] dark:text-[#A1A1AA] break-words">
-                {error || t.insiderRadar.emptyDesc}
-              </p>
-            </div>
+      {/* Subtle Empty State (zero error styling) */}
+      {!isLoading && items.length === 0 && (
+        <div
+          data-testid="insider-radar-empty"
+          className="rounded-[22px] glass-card px-5 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-[#1D1D1F] dark:text-white">
+              {t.emptyTitle}
+            </p>
+            <p className="text-xs text-[#6E6E73] dark:text-[#A1A1AA]">
+              {t.emptyDesc}
+            </p>
           </div>
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] text-white text-xs font-semibold transition-colors cursor-pointer self-start sm:self-center shrink-0"
           >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{t.insiderRadar.retryBtn}</span>
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{t.retryBtn}</span>
           </button>
         </div>
       )}
 
-      {/* Horizontal Scrollable Insider Cards */}
-      {sortedItems.length > 0 && (
+      {/* Horizontal Scrollable Apple-Glass Tier-1 Insider Cards */}
+      {items.length > 0 && (
         <div
-          ref={scrollerRef}
-          className="flex items-stretch gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-1 -mx-1 px-1"
+          ref={scrollRef}
+          className="flex gap-4 overflow-x-auto no-scrollbar pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
         >
-          {sortedItems.map((item) => {
-            const isTier1 = item.sourceTier === 1;
-            const title = lang === 'pl' ? item.titlePl : item.titleEn;
-            const lead = lang === 'pl' ? item.shortLeadPl : item.shortLeadEn;
-            const firstBullet = lang === 'pl' ? item.tldrBulletsPl[0] : item.tldrBulletsEn[0];
-            const relTime = lang === 'pl' ? item.publishedRelativePl : item.publishedRelativeEn;
+          {items.map((item) => {
+            const isGoldTier = item.tier === 1;
+            const badgeText = getInsiderBadgeLabel(item.badgeType, lang);
 
             return (
               <article
                 key={item.id}
                 data-testid="insider-radar-card"
-                className={`w-[300px] sm:w-[336px] shrink-0 snap-start rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3.5 transition-all duration-200 border ${
-                  isTier1
-                    ? 'bg-gradient-to-b from-[#FFB340]/[0.09] via-white/80 to-white/75 dark:from-[#FFB340]/[0.08] dark:via-[#161822]/85 dark:to-[#12131A]/85 border-[#FFB340]/30 hover:border-[#FFB340]/55'
-                    : 'bg-white/75 dark:bg-[#161822]/75 border-black/[0.07] dark:border-white/[0.09] hover:border-[#0A84FF]/45'
+                data-insider-tier={item.tier}
+                data-insider-badge={item.badgeType}
+                className={`cv-radar-card snap-start w-[300px] sm:w-[340px] shrink-0 rounded-[22px] p-5 flex flex-col justify-between gap-4 glass-spotlight card-interactive ${
+                  isGoldTier ? 'glass-card-gold' : 'glass-card'
                 }`}
               >
                 <div className="space-y-3">
-                  {/* Top Badges Row */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isTier1 ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 text-[10px] font-bold tracking-wide text-[#7A4B00] dark:text-[#FFB340] shrink-0">
-                          <Award className="w-3 h-3" aria-hidden="true" />
-                          TIER 1
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0A84FF]/14 border border-[#0A84FF]/30 text-[10px] font-bold tracking-wide text-[#0066CC] dark:text-[#5AC8FA] shrink-0">
-                          <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                          TIER {item.sourceTier}
-                        </span>
-                      )}
+                  {/* Top Row: Single Champagne Gold Tier-1 Focal Badge + Neutral Journalist / Time */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 border ${
+                          isGoldTier
+                            ? 'bg-[#FFB340]/14 border-[#FFB340]/35 text-[#9A5B00] dark:text-[#FFB340]'
+                            : 'apple-meta-tag'
+                        }`}
+                      >
+                        <BadgeCheck className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                          {item.insiderName}
+                        </div>
+                        <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 truncate">
+                          {item.insiderHandle || item.leagueLabel[lang]}
+                        </div>
+                      </div>
+                    </div>
 
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                        {item.sourceType === 'X_INSIDER'
-                          ? t.insiderRadar.typeInsider
-                          : item.sourceType === 'OFFICIAL'
-                            ? t.insiderRadar.typeOfficial
-                            : t.insiderRadar.typePortal}
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        data-testid="insider-tier-badge"
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider border ${
+                          isGoldTier
+                            ? 'bg-[#FFB340]/16 border-[#FFB340]/38 text-[#8A5200] dark:text-[#FFB340]'
+                            : 'apple-meta-tag'
+                        }`}
+                      >
+                        {badgeText}
+                      </span>
+                      <span className="font-mono-num tabular-nums text-[10.5px] text-slate-500 dark:text-slate-400">
+                        {item.publishedAgo[lang]}
                       </span>
                     </div>
-
-                    <span className="font-mono-num text-[11px] text-[#6E6E73] dark:text-[#8E8E93] shrink-0">
-                      {relTime}
-                    </span>
                   </div>
 
-                  {/* Journalist Identity */}
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center font-display font-bold text-xs shrink-0 border ${
-                        isTier1
-                          ? 'bg-[#FFB340]/18 border-[#FFB340]/40 text-[#7A4B00] dark:text-[#FFB340]'
-                          : 'bg-[#0A84FF]/14 border-[#0A84FF]/30 text-[#0A84FF]'
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {getInitials(item.sourceName, item.sourceHandle)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                        {item.sourceName}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[11px] truncate">
-                        {item.sourceHandle ? (
-                          <span className="font-mono-num font-semibold text-[#0A84FF] truncate">
-                            {item.sourceHandle}
-                          </span>
-                        ) : (
-                          <span className="text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {item.leagueLabel}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Headline & Quick TL;DR */}
+                  {/* Headline + Concise Snippet */}
                   <div className="space-y-1.5">
-                    <h3 className="font-display font-bold text-[15px] leading-[1.24] tracking-[-0.015em] text-[#1D1D1F] dark:text-[#F5F5F7] line-clamp-2">
-                      {title}
+                    {lang === 'pl' && isTranslating && item.isTranslatingPl && (
+                      <span
+                        data-testid="translating-pill"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-medium animate-pulse"
+                      >
+                        Tłumaczenie...
+                      </span>
+                    )}
+                    <h3 className="font-display font-bold text-[15px] leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] line-clamp-2">
+                      {item.title[lang]}
                     </h3>
-                    <p className="text-xs text-[#515154] dark:text-[#A1A1AA] leading-relaxed line-clamp-2">
-                      {firstBullet || lead}
-                    </p>
+                    {item.snippet?.[lang] && (
+                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-2">
+                        {item.snippet[lang]}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                {/* Card Footer: Open Full TL;DR Modal + Direct Grounded Source URL */}
-                <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenIntelItem(item)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0A84FF] transition-colors cursor-pointer"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-[#0A84FF]" aria-hidden="true" />
-                    <span>{t.insiderRadar.readTldrBtn}</span>
-                  </button>
+                {/* Footer Row: Source Desk + Read / Verify Actions */}
+                <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {item.articleRef ? (
+                      <button
+                        type="button"
+                        data-testid="insider-radar-open-article"
+                        onClick={() => {
+                          triggerHaptic(10);
+                          onSelectArticle(item.articleRef!);
+                        }}
+                        className="font-semibold text-[#0A84FF] hover:text-[#2997FF] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {t.readTldrBtn}
+                      </button>
+                    ) : item.transferRef && onOpenTransfersTab ? (
+                      <button
+                        type="button"
+                        data-testid="insider-radar-open-transfer"
+                        onClick={() => {
+                          triggerHaptic(10);
+                          onOpenTransfersTab(item.transferRef);
+                        }}
+                        className="font-semibold text-[#0A84FF] hover:text-[#2997FF] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {t.readTldrBtn}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                        {item.sourceName}
+                      </span>
+                    )}
+                  </div>
 
                   <a
                     href={item.sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0A84FF] hover:underline underline-offset-2 shrink-0"
+                    data-testid="insider-radar-source-link"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white transition-colors shrink-0 max-w-[140px] truncate"
+                    title={item.sourceName}
                   >
-                    <span>{t.insiderRadar.verifySourceBtn}</span>
-                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    <span className="truncate">{item.sourceName}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                   </a>
                 </div>
               </article>
@@ -334,4 +313,4 @@ export function InsiderRadarStrip({
       )}
     </section>
   );
-}
+});

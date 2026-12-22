@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { GoogleGenAI } from '@google/genai';
 import express, { type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -86,9 +87,33 @@ async function startServer() {
     { leagueId: 'ekstraklasa', slug: 'pol.1', label: 'ESPN Ekstraklasa' },
   ] as const;
 
-  const ALLOWED_ESPN_SLUGS = new Set<string>(ESPN_LEAGUES.map((l) => l.slug));
+  const ALLOWED_ESPN_SLUGS = new Set<string>([
+    ...ESPN_LEAGUES.map((l) => l.slug),
+    'pol.1',
+  ]);
 
-  function buildServerDateWindow(): { rangeParam: string; dayParams: string[] } {
+  function toWarsawDateKey(dateOrIso?: Date | string): string {
+    if (!dateOrIso) return '';
+    const dt = typeof dateOrIso === 'string' ? new Date(dateOrIso) : dateOrIso;
+    if (Number.isNaN(dt.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Warsaw',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(dt);
+    const yy = parts.find((p) => p.type === 'year')?.value;
+    const mm = parts.find((p) => p.type === 'month')?.value;
+    const dd = parts.find((p) => p.type === 'day')?.value;
+    return yy && mm && dd ? `${yy}-${mm}-${dd}` : '';
+  }
+
+  function buildServerDateWindow(): {
+    rangeParam: string;
+    dayParams: string[];
+    dateKeys: string[];
+    dateKeySet: Set<string>;
+  } {
     const now = new Date();
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Europe/Warsaw',
@@ -101,14 +126,21 @@ async function startServer() {
     const d = Number(parts.find((p) => p.type === 'day')?.value ?? now.getUTCDate());
 
     const dayParams: string[] = [];
-    // Yesterday (-1), Today (0), Tomorrow (+1), +2, +3 (5-day window)
-    for (let offset = -1; offset <= 3; offset += 1) {
+    const dateKeys: string[] = [];
+    // Exact 7-day window in Europe/Warsaw: Yesterday (-1) through +5 days
+    for (let offset = -1; offset <= 5; offset += 1) {
       const dt = new Date(Date.UTC(y, m - 1, d + offset, 12, 0, 0));
-      dayParams.push(dt.toISOString().slice(0, 10).replace(/-/g, ''));
+      const yy = String(dt.getUTCFullYear());
+      const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getUTCDate()).padStart(2, '0');
+      dayParams.push(`${yy}${mm}${dd}`);
+      dateKeys.push(`${yy}-${mm}-${dd}`);
     }
     return {
       rangeParam: `${dayParams[0]}-${dayParams[dayParams.length - 1]}`,
       dayParams,
+      dateKeys,
+      dateKeySet: new Set(dateKeys),
     };
   }
 
@@ -120,11 +152,12 @@ async function startServer() {
 
   app.get('/api/feeds/espn', async (req, res) => {
     const force = req.query.force === '1';
-    const { rangeParam, dayParams } = buildServerDateWindow();
+    const { rangeParam, dayParams, dateKeySet } = buildServerDateWindow();
 
     if (
       !force &&
       espnCache &&
+      espnCache.leagues.length > 0 &&
       espnCache.dateRange === rangeParam &&
       Date.now() - espnCache.fetchedAt < 10 * 60 * 1000
     ) {
@@ -137,69 +170,101 @@ async function startServer() {
       return;
     }
 
+    const diagnostics: string[] = [];
+
+    const fetchJsonWithTimeout = async (url: string, timeoutMs = 5500) => {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), timeoutMs);
+      try {
+        const r = await fetch(url, {
+          signal: c.signal,
+          headers: {
+            'User-Agent': 'PitchPulse/1.0',
+            Accept: 'application/json',
+          },
+        });
+        if (!r.ok) {
+          return {
+            data: null as { leagues?: unknown[]; events?: Array<{ id?: string; date?: string }> } | null,
+            error: `HTTP ${r.status}`,
+          };
+        }
+        const data = (await r.json()) as {
+          leagues?: unknown[];
+          events?: Array<{ id?: string; date?: string }>;
+        };
+        return { data, error: undefined };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Network error';
+        return { data: null, error: msg };
+      } finally {
+        clearTimeout(t);
+      }
+    };
+
     const fetchLeagueWindow = async (cfg: (typeof ESPN_LEAGUES)[number]) => {
       const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${cfg.slug}/scoreboard`;
 
-      // Try range query (?dates=YYYYMMDD-YYYYMMDD) first
-      try {
-        const c = new AbortController();
-        const t = setTimeout(() => c.abort(), 5000);
-        try {
-          const r = await fetch(`${base}?dates=${rangeParam}`, {
-            signal: c.signal,
-            headers: { 'User-Agent': 'PitchPulse/1.0' },
-          });
-          if (r.ok) {
-            const data = (await r.json()) as { events?: unknown[] };
-            if (Array.isArray(data.events) && data.events.length > 0) {
-              return { leagueId: cfg.leagueId, slug: cfg.slug, label: cfg.label, data };
-            }
-          }
-        } finally {
-          clearTimeout(t);
-        }
-      } catch {
-        // Fall through to per-day fan-out
-      }
-
-      // Per-day fan-out across Yesterday..+3 days (handles ESPN 400 on multi-day range queries)
-      const dayResults = await Promise.allSettled(
-        dayParams.map(async (dayStr) => {
-          const c = new AbortController();
-          const t = setTimeout(() => c.abort(), 5500);
-          try {
-            const r = await fetch(`${base}?dates=${dayStr}`, {
-              signal: c.signal,
-              headers: { 'User-Agent': 'PitchPulse/1.0' },
-            });
-            if (!r.ok) return [] as Array<{ id?: string }>;
-            const json = (await r.json()) as { events?: Array<{ id?: string }> };
-            return Array.isArray(json.events) ? json.events : [];
-          } finally {
-            clearTimeout(t);
-          }
-        })
+      // Strictly query the exact 7-day window (NEVER plain /scoreboard without ?dates=).
+      // Try combined range first; if ESPN rejects dash ranges (HTTP 400), fetch each of the 7 exact days in parallel.
+      const rangeRes = await fetchJsonWithTimeout(
+        `${base}?dates=${rangeParam}&limit=100`,
+        5500
       );
 
-      const seenEventIds = new Set<string>();
-      const mergedEvents: Array<{ id?: string }> = [];
-      for (const dr of dayResults) {
-        if (dr.status === 'fulfilled') {
-          for (const ev of dr.value) {
-            const id = String(ev?.id ?? '');
-            if (id && seenEventIds.has(id)) continue;
-            if (id) seenEventIds.add(id);
-            mergedEvents.push(ev);
-          }
+      let payloads: Array<{ leagues?: unknown[]; events?: Array<{ id?: string; date?: string }> }> = [];
+      if (rangeRes.data) {
+        payloads = [rangeRes.data];
+      } else {
+        const perDayResults = await Promise.all(
+          dayParams.map((dayParam) =>
+            fetchJsonWithTimeout(`${base}?dates=${dayParam}&limit=100`, 5500)
+          )
+        );
+        payloads = perDayResults
+          .map((r) => r.data)
+          .filter((d): d is NonNullable<typeof d> => Boolean(d));
+        if (payloads.length === 0 && rangeRes.error) {
+          diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+          return null;
         }
       }
 
-      if (mergedEvents.length === 0) return null;
+      const seenEventIds = new Set<string>();
+      const windowedEvents: Array<{ id?: string; date?: string }> = [];
+      let leagueMeta: unknown[] = [];
+
+      for (const payload of payloads) {
+        if (leagueMeta.length === 0 && Array.isArray(payload.leagues) && payload.leagues.length > 0) {
+          leagueMeta = payload.leagues;
+        }
+        const evs = Array.isArray(payload.events) ? payload.events : [];
+        for (const ev of evs) {
+          if (!ev || typeof ev !== 'object') continue;
+          const id = String(ev.id ?? '');
+          if (id && seenEventIds.has(id)) continue;
+
+          // Strictly drop any match outside the 7-day Europe/Warsaw window
+          const warsawDay = toWarsawDateKey(ev.date);
+          if (!warsawDay || !dateKeySet.has(warsawDay)) continue;
+
+          if (id) seenEventIds.add(id);
+          windowedEvents.push(ev);
+        }
+      }
+
+      if (windowedEvents.length === 0) {
+        return null;
+      }
+
       return {
         leagueId: cfg.leagueId,
         slug: cfg.slug,
         label: cfg.label,
-        data: { events: mergedEvents },
+        data: {
+          leagues: leagueMeta,
+          events: windowedEvents,
+        },
       };
     };
 
@@ -214,11 +279,24 @@ async function startServer() {
       }
     }
 
-    espnCache = { fetchedAt: Date.now(), dateRange: rangeParam, leagues };
-    res.json({ ok: true, cached: false, dateRange: rangeParam, leagues });
+    if (leagues.length > 0) {
+      espnCache = { fetchedAt: Date.now(), dateRange: rangeParam, leagues };
+      res.json({ ok: true, cached: false, dateRange: rangeParam, leagues });
+      return;
+    }
+
+    res.json({
+      ok: false,
+      cached: false,
+      dateRange: rangeParam,
+      leagues: [],
+      error:
+        diagnostics.slice(0, 3).join('; ') ||
+        'ESPN scoreboard returned 0 events across all leagues.',
+    });
   });
 
-  // Free, zero-key ESPN Live League Standings relay (30-min server cache per league)
+  // Free, zero-key ESPN Live League Standings relay (10-min server cache per league)
   const espnStandingsCache = new Map<string, { fetchedAt: number; data: unknown }>();
 
   app.get('/api/feeds/espn/standings', async (req, res) => {
@@ -231,7 +309,7 @@ async function startServer() {
     }
 
     const cached = espnStandingsCache.get(slug);
-    if (!force && cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
+    if (!force && cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) {
       res.json({ ok: true, cached: true, slug, data: cached.data });
       return;
     }
@@ -260,9 +338,460 @@ async function startServer() {
     }
   });
 
+  // Free, zero-key ESPN League Player Leaders relay (30-min server cache per league)
+  interface ServerLeaderPlayer {
+    athleteId: string;
+    name: string;
+    shortName: string;
+    headshotUrl: string;
+    position?: string;
+    jersey?: string;
+    age?: number;
+    nationality?: string;
+    teamId: string;
+    teamName: string;
+    teamShortName: string;
+    teamLogoUrl?: string;
+    matches: number;
+    goals: number;
+    assists: number;
+    goalContributions: number;
+    yellowCards: number;
+    redCards: number;
+    shotsOnTarget?: number;
+    totalShots?: number;
+    accuratePasses?: number;
+    saves?: number;
+  }
+
+  const espnLeadersCache = new Map<
+    string,
+    { fetchedAt: number; seasonYear: number; players: ServerLeaderPlayer[] }
+  >();
+  const espnAthleteMetaCache = new Map<
+    string,
+    {
+      name: string;
+      shortName: string;
+      position?: string;
+      jersey?: string;
+      age?: number;
+      nationality?: string;
+      headshotHref?: string;
+    }
+  >();
+  const espnPlayerPhotoCache = new Map<string, string>();
+
+  app.get('/api/feeds/espn/leaders', async (req, res) => {
+    const slug = typeof req.query.league === 'string' ? req.query.league.trim() : '';
+    const force = req.query.force === '1';
+
+    if (!ALLOWED_ESPN_SLUGS.has(slug)) {
+      res.status(400).json({ ok: false, error: 'Unsupported ESPN league slug' });
+      return;
+    }
+
+    const cached = espnLeadersCache.get(slug);
+    if (!force && cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
+      res.json({
+        ok: true,
+        cached: true,
+        slug,
+        seasonYear: cached.seasonYear,
+        players: cached.players,
+      });
+      return;
+    }
+
+    const fetchJsonTimeout = async (url: string, timeoutMs = 5500): Promise<any | null> => {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), timeoutMs);
+      try {
+        const r = await fetch(url, {
+          signal: c.signal,
+          headers: { 'User-Agent': 'PitchPulse/1.0', Accept: 'application/json' },
+        });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(t);
+      }
+    };
+
+    try {
+      // Step 1: Probe byathlete endpoint (discovers currentSeason.year AND reads athletes if populated)
+      const byAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/soccer/${encodeURIComponent(
+        slug
+      )}/statistics/byathlete?limit=50&page=1`;
+      const byAthlete = await fetchJsonTimeout(byAthleteUrl, 5000);
+      const seasonYear = Number(byAthlete?.currentSeason?.year) || new Date().getUTCFullYear();
+
+      // Build fast teamId -> { name, shortName, logoUrl } map from standings cache (or quick fetch)
+      let standingsPayload: any = espnStandingsCache.get(slug)?.data ?? null;
+      if (!standingsPayload) {
+        standingsPayload = await fetchJsonTimeout(
+          `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`,
+          4500
+        );
+        if (standingsPayload) {
+          espnStandingsCache.set(slug, { fetchedAt: Date.now(), data: standingsPayload });
+        }
+      }
+
+      const teamMap = new Map<
+        string,
+        { teamName: string; teamShortName: string; teamLogoUrl?: string }
+      >();
+      const rawStandingEntries =
+        standingsPayload?.children?.[0]?.standings?.entries ??
+        standingsPayload?.standings?.entries ??
+        [];
+      if (Array.isArray(rawStandingEntries)) {
+        for (const entry of rawStandingEntries) {
+          const tid = String(entry?.team?.id ?? '');
+          if (!tid) continue;
+          teamMap.set(tid, {
+            teamName:
+              entry?.team?.displayName || entry?.team?.shortDisplayName || 'Club',
+            teamShortName:
+              entry?.team?.abbreviation ||
+              String(entry?.team?.shortDisplayName || 'FC').slice(0, 3).toUpperCase(),
+            teamLogoUrl:
+              entry?.team?.logos?.[0]?.href ||
+              `https://a.espncdn.com/i/teamlogos/soccer/500/${tid}.png`,
+          });
+        }
+      }
+
+      // Step 2: Fetch ESPN Core Season Leaders (goalsLeaders, assistsLeaders, yellowCards, redCards, shotsOnTarget, etc.)
+      let coreLeaders = await fetchJsonTimeout(
+        `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(
+          slug
+        )}/seasons/${seasonYear}/types/1/leaders`,
+        6000
+      );
+      if (!coreLeaders?.categories?.length && seasonYear > 2020) {
+        coreLeaders = await fetchJsonTimeout(
+          `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(
+            slug
+          )}/seasons/${seasonYear - 1}/types/1/leaders`,
+          5000
+        );
+      }
+
+      const categories: any[] = Array.isArray(coreLeaders?.categories)
+        ? coreLeaders.categories
+        : [];
+      if (categories.length === 0) {
+        res.json({ ok: true, cached: false, slug, seasonYear, players: [] });
+        return;
+      }
+
+      const extractIdFromRef = (ref?: string): string => {
+        if (!ref) return '';
+        const match = ref.match(/\/(\d+)(?:\?|$)/);
+        return match ? match[1] : '';
+      };
+
+      const parseShortTriple = (
+        shortVal?: string,
+        displayVal?: string
+      ): { matches?: number; goals?: number; assists?: number } => {
+        const src = `${shortVal ?? ''} ${displayVal ?? ''}`;
+        const mMatch = src.match(/(?:M|Matches):\s*(\d+)/i);
+        const gMatch = src.match(/(?:G|Goals):\s*(\d+)/i);
+        const aMatch = src.match(/(?:A|Assists):\s*(\d+)/i);
+        return {
+          matches: mMatch ? Number(mMatch[1]) : undefined,
+          goals: gMatch ? Number(gMatch[1]) : undefined,
+          assists: aMatch ? Number(aMatch[1]) : undefined,
+        };
+      };
+
+      interface AccPlayer {
+        athleteId: string;
+        athleteRef: string;
+        teamId: string;
+        teamRef: string;
+        matches: number;
+        goals: number;
+        assists: number;
+        yellowCards: number;
+        redCards: number;
+        shotsOnTarget?: number;
+        totalShots?: number;
+        accuratePasses?: number;
+        saves?: number;
+      }
+
+      const accMap = new Map<string, AccPlayer>();
+
+      const upsertLeader = (
+        leader: any,
+        catName: string
+      ) => {
+        const athleteRef = String(leader?.athlete?.$ref ?? '').replace(
+          /^http:\/\//i,
+          'https://'
+        );
+        const teamRef = String(leader?.team?.$ref ?? '').replace(
+          /^http:\/\//i,
+          'https://'
+        );
+        const athleteId = extractIdFromRef(athleteRef);
+        const teamId = extractIdFromRef(teamRef);
+        if (!athleteId) return;
+
+        let cur = accMap.get(athleteId);
+        if (!cur) {
+          cur = {
+            athleteId,
+            athleteRef,
+            teamId,
+            teamRef,
+            matches: 0,
+            goals: 0,
+            assists: 0,
+            yellowCards: 0,
+            redCards: 0,
+          };
+          accMap.set(athleteId, cur);
+        }
+        if (!cur.teamId && teamId) cur.teamId = teamId;
+        if (!cur.teamRef && teamRef) cur.teamRef = teamRef;
+
+        const val = Number.isFinite(Number(leader?.value))
+          ? Math.round(Number(leader.value))
+          : 0;
+        const triple = parseShortTriple(
+          leader?.shortDisplayValue,
+          leader?.displayValue
+        );
+        if (typeof triple.matches === 'number' && triple.matches > cur.matches) {
+          cur.matches = triple.matches;
+        }
+        if (typeof triple.goals === 'number' && triple.goals > cur.goals) {
+          cur.goals = triple.goals;
+        }
+        if (typeof triple.assists === 'number' && triple.assists > cur.assists) {
+          cur.assists = triple.assists;
+        }
+
+        if (catName === 'goalsLeaders' || catName === 'goals') {
+          cur.goals = Math.max(cur.goals, val);
+        } else if (catName === 'assistsLeaders' || catName === 'assists') {
+          cur.assists = Math.max(cur.assists, val);
+        } else if (catName === 'yellowCards') {
+          cur.yellowCards = Math.max(cur.yellowCards, val);
+        } else if (catName === 'redCards') {
+          cur.redCards = Math.max(cur.redCards, val);
+        } else if (catName === 'shotsOnTarget') {
+          cur.shotsOnTarget = Math.max(cur.shotsOnTarget ?? 0, val);
+        } else if (catName === 'totalShots') {
+          cur.totalShots = Math.max(cur.totalShots ?? 0, val);
+        } else if (catName === 'accuratePasses') {
+          cur.accuratePasses = Math.max(cur.accuratePasses ?? 0, val);
+        } else if (catName === 'saves') {
+          cur.saves = Math.max(cur.saves ?? 0, val);
+        }
+      };
+
+      const primaryCats = new Set([
+        'goalsLeaders',
+        'assistsLeaders',
+        'yellowCards',
+        'redCards',
+      ]);
+      const bonusCats = new Set([
+        'shotsOnTarget',
+        'totalShots',
+        'accuratePasses',
+        'saves',
+      ]);
+
+      // First collect primary categories (top 20 per category)
+      for (const cat of categories) {
+        if (!primaryCats.has(cat?.name)) continue;
+        const leaders = Array.isArray(cat.leaders) ? cat.leaders.slice(0, 20) : [];
+        for (const l of leaders) upsertLeader(l, cat.name);
+      }
+
+      // Enrich already-discovered players with bonus stats (no extra athlete fetches)
+      for (const cat of categories) {
+        if (!bonusCats.has(cat?.name)) continue;
+        const leaders = Array.isArray(cat.leaders) ? cat.leaders : [];
+        for (const l of leaders) {
+          const aid = extractIdFromRef(l?.athlete?.$ref);
+          if (aid && accMap.has(aid)) {
+            upsertLeader(l, cat.name);
+          }
+        }
+      }
+
+      const accList = [...accMap.values()].slice(0, 65);
+
+      // Resolve missing athlete metadata in parallel batches of 15
+      const missingAthletes = accList.filter(
+        (p) => p.athleteRef && !espnAthleteMetaCache.has(p.athleteId)
+      );
+      const BATCH_SIZE = 16;
+      for (let i = 0; i < missingAthletes.length; i += BATCH_SIZE) {
+        const batch = missingAthletes.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(
+          batch.map(async (p) => {
+            const aj = await fetchJsonTimeout(p.athleteRef, 3500);
+            if (!aj) return;
+            const displayName = String(
+              aj.displayName || aj.fullName || aj.shortName || ''
+            ).trim();
+            if (!displayName) return;
+            espnAthleteMetaCache.set(p.athleteId, {
+              name: displayName,
+              shortName: String(aj.shortName || displayName).trim(),
+              position:
+                typeof aj.position === 'string'
+                  ? aj.position
+                  : aj.position?.displayName || aj.position?.abbreviation,
+              jersey: aj.jersey ? String(aj.jersey) : undefined,
+              age: typeof aj.age === 'number' ? aj.age : undefined,
+              nationality:
+                typeof aj.citizenship === 'string' ? aj.citizenship : undefined,
+              headshotHref:
+                typeof aj.headshot?.href === 'string' ? aj.headshot.href : undefined,
+            });
+          })
+        );
+      }
+
+      // Resolve real player headshots via free Wikipedia REST summary (cached in server memory)
+      // for top leaders so avatars show real portraits with ZERO 404 console errors.
+      const photoTargets = accList
+        .map((p) => ({
+          id: p.athleteId,
+          meta: espnAthleteMetaCache.get(p.athleteId),
+          score: p.goals * 2 + p.assists * 2 + p.yellowCards + p.redCards * 3,
+        }))
+        .filter((x) => x.meta?.name && !x.meta.headshotHref && !espnPlayerPhotoCache.has(x.meta.name))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 32);
+
+      const PHOTO_BATCH = 12;
+      for (let i = 0; i < photoTargets.length; i += PHOTO_BATCH) {
+        const batch = photoTargets.slice(i, i + PHOTO_BATCH);
+        await Promise.allSettled(
+          batch.map(async ({ meta }) => {
+            if (!meta?.name) return;
+            const slugTitle = encodeURIComponent(meta.name.trim().replace(/\s+/g, '_'));
+            const wikiJson = await fetchJsonTimeout(
+              `https://en.wikipedia.org/api/rest_v1/page/summary/${slugTitle}`,
+              2400
+            );
+            const desc = String(wikiJson?.description ?? wikiJson?.extract ?? '').toLowerCase();
+            const isFootballer =
+              !desc ||
+              /football|soccer|midfielder|forward|striker|defender|goalkeeper|winger|player|athlete|sport/.test(
+                desc
+              );
+            const thumb = wikiJson?.thumbnail?.source;
+            if (isFootballer && typeof thumb === 'string' && thumb.startsWith('http')) {
+              espnPlayerPhotoCache.set(meta.name, thumb);
+            } else {
+              espnPlayerPhotoCache.set(meta.name, '');
+            }
+          })
+        );
+      }
+
+      // Resolve any teamId not found in standings cache
+      const missingTeamIds = [
+        ...new Set(
+          accList
+            .filter((p) => p.teamId && p.teamRef && !teamMap.has(p.teamId))
+            .map((p) => `${p.teamId}::${p.teamRef}`)
+        ),
+      ].slice(0, 12);
+      if (missingTeamIds.length > 0) {
+        await Promise.allSettled(
+          missingTeamIds.map(async (entry) => {
+            const [tid, ref] = entry.split('::');
+            const tj = await fetchJsonTimeout(ref, 3000);
+            if (!tj) return;
+            teamMap.set(tid, {
+              teamName: tj.displayName || tj.shortDisplayName || 'Club',
+              teamShortName:
+                tj.abbreviation ||
+                String(tj.shortDisplayName || 'FC').slice(0, 3).toUpperCase(),
+              teamLogoUrl:
+                tj.logos?.[0]?.href ||
+                `https://a.espncdn.com/i/teamlogos/soccer/500/${tid}.png`,
+            });
+          })
+        );
+      }
+
+      const players: ServerLeaderPlayer[] = [];
+      for (const acc of accList) {
+        const meta = espnAthleteMetaCache.get(acc.athleteId);
+        if (!meta?.name) continue;
+        const team = teamMap.get(acc.teamId);
+        const resolvedPhoto =
+          meta.headshotHref || espnPlayerPhotoCache.get(meta.name) || '';
+        players.push({
+          athleteId: acc.athleteId,
+          name: meta.name,
+          shortName: meta.shortName,
+          headshotUrl: resolvedPhoto,
+          position: meta.position,
+          jersey: meta.jersey,
+          age: meta.age,
+          nationality: meta.nationality,
+          teamId: acc.teamId,
+          teamName: team?.teamName ?? 'Club',
+          teamShortName: team?.teamShortName ?? 'FC',
+          teamLogoUrl:
+            team?.teamLogoUrl ??
+            (acc.teamId
+              ? `https://a.espncdn.com/i/teamlogos/soccer/500/${acc.teamId}.png`
+              : undefined),
+          matches: acc.matches,
+          goals: acc.goals,
+          assists: acc.assists,
+          goalContributions: acc.goals + acc.assists,
+          yellowCards: acc.yellowCards,
+          redCards: acc.redCards,
+          shotsOnTarget: acc.shotsOnTarget,
+          totalShots: acc.totalShots,
+          accuratePasses: acc.accuratePasses,
+          saves: acc.saves,
+        });
+      }
+
+      if (players.length > 0) {
+        espnLeadersCache.set(slug, {
+          fetchedAt: Date.now(),
+          seasonYear,
+          players,
+        });
+      }
+
+      res.json({
+        ok: true,
+        cached: false,
+        slug,
+        seasonYear,
+        players,
+      });
+    } catch {
+      res.json({ ok: false, slug, seasonYear: new Date().getUTCFullYear(), players: [] });
+    }
+  });
+
   // Free, zero-key ESPN Event Summary & Team Schedule relays for pure-math Sofascore analytics
   const espnSummaryCache = new Map<string, { fetchedAt: number; data: unknown }>();
   const espnScheduleCache = new Map<string, { fetchedAt: number; data: unknown }>();
+  const espnTeamRosterCache = new Map<string, { fetchedAt: number; data: unknown }>();
   const espnMatchBundleCache = new Map<string, { fetchedAt: number; data: unknown }>();
 
   async function fetchEspnJsonCached(
@@ -358,7 +887,7 @@ async function startServer() {
       return;
     }
 
-    const bundleKey = `${slug}:${eventId}`;
+    const bundleKey = `v4:${slug}:${eventId}`;
     if (!force) {
       const hit = espnMatchBundleCache.get(bundleKey);
       if (hit && Date.now() - hit.fetchedAt < 20 * 60 * 1000) {
@@ -417,29 +946,81 @@ async function startServer() {
         : Promise.resolve(null),
     ]);
 
-    // Optionally sample up to 6 recent finished event summaries (3 home + 3 away) for real yellow/red cards, corners, and first-to-score data
+    // Optionally sample up to 6 recent finished event summaries (3 home + 3 away) for real yellow/red cards, corners, first-to-score, and previous-match starting XIs
     const extractRecentEventIds = (sched: unknown, limit = 3): string[] => {
       const events = (sched as { events?: Array<{ id?: string; competitions?: Array<{ status?: { type?: { completed?: boolean } } }> }> })?.events ?? [];
       return events
-        .filter((e) => e?.competitions?.[0]?.status?.type?.completed && /^\d{4,12}$/.test(String(e.id ?? '')))
+        .filter(
+          (e) =>
+            e?.competitions?.[0]?.status?.type?.completed &&
+            /^\d{4,12}$/.test(String(e.id ?? '')) &&
+            String(e.id) !== eventId
+        )
         .slice(-limit)
         .map((e) => String(e.id));
     };
 
+    const homeRecentIds = extractRecentEventIds(homeSchedule, 3);
+    const awayRecentIds = extractRecentEventIds(awaySchedule, 3);
+    const lastHomeEventId = homeRecentIds[homeRecentIds.length - 1];
+    const lastAwayEventId = awayRecentIds[awayRecentIds.length - 1];
+
     const h2hEventIds = (
       ((summary?.seasonseries as Array<{ events?: Array<{ id?: string }> }>)?.[0]?.events ?? [])
         .map((e) => String(e?.id ?? ''))
-        .filter((id) => /^\d{4,12}$/.test(id))
+        .filter((id) => /^\d{4,12}$/.test(id) && id !== eventId)
         .slice(0, 3)
     );
 
     const sampleIds = Array.from(
       new Set([
-        ...extractRecentEventIds(homeSchedule, 3),
-        ...extractRecentEventIds(awaySchedule, 3),
+        ...homeRecentIds,
+        ...awayRecentIds,
         ...h2hEventIds,
       ])
     ).slice(0, 8);
+
+    // Check if current match already has official starters for both sides
+    const currentSummaryRosters = Array.isArray(summary?.rosters)
+      ? (summary.rosters as Array<{ roster?: Array<{ starter?: boolean }> }>)
+      : [];
+    const hasOfficialBothSides =
+      currentSummaryRosters.length >= 2 &&
+      currentSummaryRosters.every(
+        (r) =>
+          Array.isArray(r.roster) &&
+          r.roster.filter((p) => Boolean(p?.starter)).length >= 7
+      );
+
+    // Fetch ESPN /teams/{teamId}/roster in parallel whenever official XI isn't announced yet
+    const [homeTeamRoster, awayTeamRoster] = hasOfficialBothSides
+      ? [null, null]
+      : await Promise.all([
+          /^\d{1,8}$/.test(homeTeamId)
+            ? fetchEspnJsonCached(
+                espnTeamRosterCache,
+                `${slug}:${homeTeamId}`,
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
+                  slug
+                )}/teams/${encodeURIComponent(homeTeamId)}/roster`,
+                60 * 60 * 1000,
+                force,
+                5000
+              )
+            : Promise.resolve(null),
+          /^\d{1,8}$/.test(awayTeamId)
+            ? fetchEspnJsonCached(
+                espnTeamRosterCache,
+                `${slug}:${awayTeamId}`,
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
+                  slug
+                )}/teams/${encodeURIComponent(awayTeamId)}/roster`,
+                60 * 60 * 1000,
+                force,
+                5000
+              )
+            : Promise.resolve(null),
+        ]);
 
     const recentBoxscores: Record<
       string,
@@ -450,6 +1031,9 @@ async function startServer() {
         teamStats: Array<{ teamId: string; cards: number; corners: number; shotsOnTarget: number }>;
       }
     > = {};
+
+    let homePreviousSummary: { eventId: string; rosters: unknown[] } | null = null;
+    let awayPreviousSummary: { eventId: string; rosters: unknown[] } | null = null;
 
     const sampleSettled = await Promise.allSettled(
       sampleIds.map(async (sid) => {
@@ -463,6 +1047,7 @@ async function startServer() {
           false,
           4500
         )) as {
+          rosters?: unknown[];
           boxscore?: {
             teams?: Array<{
               team?: { id?: string };
@@ -498,6 +1083,7 @@ async function startServer() {
         );
         return {
           id: sid,
+          rosters: Array.isArray(sData.rosters) ? sData.rosters : [],
           summary: {
             totalCards,
             totalCorners,
@@ -511,6 +1097,12 @@ async function startServer() {
     for (const r of sampleSettled) {
       if (r.status === 'fulfilled' && r.value) {
         recentBoxscores[r.value.id] = r.value.summary;
+        if (r.value.id === lastHomeEventId && r.value.rosters.length > 0) {
+          homePreviousSummary = { eventId: r.value.id, rosters: r.value.rosters };
+        }
+        if (r.value.id === lastAwayEventId && r.value.rosters.length > 0) {
+          awayPreviousSummary = { eventId: r.value.id, rosters: r.value.rosters };
+        }
       }
     }
 
@@ -522,6 +1114,10 @@ async function startServer() {
       summary,
       homeSchedule,
       awaySchedule,
+      homePreviousSummary,
+      awayPreviousSummary,
+      homeTeamRoster,
+      awayTeamRoster,
       recentBoxscores,
     };
 
@@ -536,19 +1132,48 @@ async function startServer() {
 
   // Allowlisted free RSS XML relay fallback (avoids 422 / CORS console noise)
   const ALLOWED_RSS_HOSTS = new Set([
-    'www.meczyki.pl',
+    // Polish Football & Transfers
     'transfery.info',
+    'www.transfery.info',
+    'www.meczyki.pl',
+    'meczyki.pl',
     'weszlo.com',
-    'feeds.bbci.co.uk',
+    'www.weszlo.com',
+    'goal.pl',
+    'www.goal.pl',
+    'sport.tvp.pl',
+    // Fast Transfer & Insider Aggregators
+    'www.teamtalk.com',
+    'teamtalk.com',
+    'talksport.com',
+    'www.talksport.com',
     'www.skysports.com',
-    'www.theguardian.com',
+    'feeds.bbci.co.uk',
+    // Global, Stats & Top-5 League Specialists
     'www.espn.com',
-    'www.90min.com',
-    'www.goal.com',
+    'theanalyst.com',
+    'www.theanalyst.com',
+    'www.football-espana.net',
+    'football-espana.net',
+    'www.getfootballnewsgermany.com',
+    'getfootballnewsgermany.com',
+    'football-italia.net',
+    'www.football-italia.net',
+    'www.getfootballnewsfrance.com',
+    'getfootballnewsfrance.com',
+    'e00-marca.uecdn.es',
+    'www.theguardian.com',
   ]);
+
+  const rssRelayCache = new Map<
+    string,
+    { fetchedAt: number; payload: { ok: boolean; xml?: string; rss2jsonItems?: unknown[] } }
+  >();
+  const RSS_RELAY_CACHE_TTL_MS = 5 * 60 * 1000;
 
   app.get('/api/feeds/rss', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const force = req.query.force === '1';
     try {
       const parsed = new URL(rawUrl);
       if (parsed.protocol !== 'https:' || !ALLOWED_RSS_HOSTS.has(parsed.hostname)) {
@@ -558,83 +1183,163 @@ async function startServer() {
 
       const targetUrl = parsed.toString();
 
-      // 1. Direct XML fetch (works fast for BBC, Sky Sports, 90min, Weszło)
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5500);
-        try {
-          const r = await fetch(targetUrl, {
-            signal: controller.signal,
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-              Accept: 'application/rss+xml, application/xml, text/xml, */*',
-            },
-          });
-          if (r.ok) {
-            const xml = await r.text();
-            if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-              res.json({ ok: true, xml });
-              return;
-            }
-          }
-        } finally {
-          clearTimeout(timer);
+      if (!force) {
+        const cached = rssRelayCache.get(targetUrl);
+        if (cached && Date.now() - cached.fetchedAt < RSS_RELAY_CACHE_TTL_MS) {
+          res.json(cached.payload);
+          return;
         }
-      } catch {
-        // Fall through to rss2json
       }
 
-      // 2. Fallback: free rss2json proxy (handles Guardian, ESPN, etc. cleanly server-side)
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5500);
-        try {
-          const r = await fetch(
-            `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(targetUrl)}`,
-            { signal: controller.signal }
-          );
-          if (r.ok) {
-            const data = (await r.json()) as { status?: string; items?: unknown[] };
-            if (data.status === 'ok' && Array.isArray(data.items) && data.items.length > 0) {
-              res.json({ ok: true, rss2jsonItems: data.items });
-              return;
-            }
+      const startedAt = Date.now();
+      const remainingBudget = () => Math.max(0, 4600 - (Date.now() - startedAt));
+
+      const cacheAndSend = (payload: {
+        ok: boolean;
+        xml?: string;
+        rss2jsonItems?: unknown[];
+      }) => {
+        if (payload.ok) {
+          rssRelayCache.set(targetUrl, { fetchedAt: Date.now(), payload });
+          if (rssRelayCache.size > 60) {
+            const oldest = rssRelayCache.keys().next().value;
+            if (oldest) rssRelayCache.delete(oldest);
           }
-        } finally {
-          clearTimeout(timer);
+        }
+        res.json(payload);
+      };
+
+      // 1. Direct XML fetch first (strict <=3200ms so fallback still fits inside 5000ms total cap)
+      try {
+        const directBudget = Math.min(3200, remainingBudget());
+        if (directBudget >= 500) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), directBudget);
+          try {
+            const r = await fetch(targetUrl, {
+              signal: controller.signal,
+              redirect: 'follow',
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                Accept: 'application/rss+xml, application/xml, text/xml, */*',
+              },
+            });
+            if (r.ok) {
+              const xml = await r.text();
+              if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
+                cacheAndSend({ ok: true, xml });
+                return;
+              }
+            }
+          } finally {
+            clearTimeout(timer);
+          }
         }
       } catch {
-        // Fall through to allorigins
+        // Fall through to fast backup proxy if budget remains
       }
 
-      // 3. Fallback: free allorigins XML proxy
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5500);
+      // 2. Fallback: free allorigins XML proxy within remaining 5s budget
+      const fallbackBudget = remainingBudget();
+      if (fallbackBudget >= 800) {
         try {
-          const r = await fetch(
-            `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-            { signal: controller.signal }
-          );
-          if (r.ok) {
-            const xml = await r.text();
-            if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-              res.json({ ok: true, xml });
-              return;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), fallbackBudget);
+          try {
+            const r = await fetch(
+              `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+              { signal: controller.signal }
+            );
+            if (r.ok) {
+              const xml = await r.text();
+              if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
+                cacheAndSend({ ok: true, xml });
+                return;
+              }
             }
+          } finally {
+            clearTimeout(timer);
           }
-        } finally {
-          clearTimeout(timer);
+        } catch {
+          // Silently skip slow or failing feed
         }
-      } catch {
-        // Gracefully report empty feed with HTTP 200 (zero browser console spam)
       }
 
       res.json({ ok: false, xml: '' });
     } catch {
       res.json({ ok: false, xml: '' });
     }
+  });
+
+  // Free, zero-key YouTube official channel Atom XML relay (SSRF-safe channel ID regex, 30-min cache)
+  const YOUTUBE_CHANNEL_ID_PATTERN = /^UC[A-Za-z0-9_-]{20,26}$/;
+  const youtubeFeedCache = new Map<string, { fetchedAt: number; xml: string }>();
+  const YOUTUBE_FEED_CACHE_TTL_MS = 30 * 60 * 1000;
+
+  app.get('/api/feeds/youtube-highlights', async (req, res) => {
+    const rawChannels = typeof req.query.channels === 'string' ? req.query.channels : '';
+    const force = req.query.force === '1';
+
+    const channelIds = Array.from(
+      new Set(
+        rawChannels
+          .split(',')
+          .map((id) => id.trim())
+          .filter((id) => YOUTUBE_CHANNEL_ID_PATTERN.test(id))
+      )
+    ).slice(0, 10);
+
+    if (channelIds.length === 0) {
+      res.status(400).json({ ok: false, error: 'No valid YouTube channel IDs supplied', feeds: [] });
+      return;
+    }
+
+    const fetchChannelXml = async (channelId: string): Promise<{ channelId: string; xml: string } | null> => {
+      if (!force) {
+        const hit = youtubeFeedCache.get(channelId);
+        if (hit && Date.now() - hit.fetchedAt < YOUTUBE_FEED_CACHE_TTL_MS) {
+          return { channelId, xml: hit.xml };
+        }
+      }
+
+      const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const r = await fetch(feedUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'application/atom+xml, application/xml, text/xml, */*',
+          },
+        });
+        if (!r.ok) return null;
+        const xml = await r.text();
+        if (!/<entry[\s>]/i.test(xml)) return null;
+        youtubeFeedCache.set(channelId, { fetchedAt: Date.now(), xml });
+        if (youtubeFeedCache.size > 60) {
+          const oldest = youtubeFeedCache.keys().next().value;
+          if (oldest) youtubeFeedCache.delete(oldest);
+        }
+        return { channelId, xml };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const settled = await Promise.allSettled(channelIds.map((id) => fetchChannelXml(id)));
+    const feeds: Array<{ channelId: string; xml: string }> = [];
+    for (const r of settled) {
+      if (r.status === 'fulfilled' && r.value) {
+        feeds.push(r.value);
+      }
+    }
+
+    res.json({ ok: true, feeds });
   });
 
   // SSRF-safe HTTPS image proxy for HTML5 Canvas PNG export (prevents CORS taint & console noise)
@@ -731,6 +1436,24 @@ async function startServer() {
     }
   }
 
+  let myMemoryCooldownUntilMs = 0;
+
+  function isValidServerTranslation(original: string, translated: string): boolean {
+    const cleanOut = translated.trim();
+    const cleanOrig = original.trim();
+    if (!cleanOut || cleanOut.length < 2) return false;
+    if (
+      /MYMEMORY\s+WARNING|YOU\s+USED\s+ALL\s+AVAILABLE|QUERY\s+LENGTH\s+LIMIT|TOO\s+MANY\s+REQUESTS|^\s*<!doctype|^\s*<html/i.test(
+        cleanOut
+      )
+    ) {
+      return false;
+    }
+    const normA = cleanOut.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const normB = cleanOrig.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return normA !== normB;
+  }
+
   app.post('/api/translate', async (req, res) => {
     const body = (req.body ?? {}) as {
       text?: string;
@@ -748,27 +1471,30 @@ async function startServer() {
 
     const cacheKey = `${from}->${to}::${text}`;
     const cached = serverTranslationCache.get(cacheKey);
-    if (cached) {
+    if (cached && isValidServerTranslation(text, cached)) {
       res.json({ ok: true, cached: true, translatedText: cached });
       return;
     }
 
-    // Tier 1: Direct Google Translate free gtx endpoint (skipped briefly if this IP hits 429)
+    // Tier 1: Direct Google Translate free gtx endpoint (skipped briefly if server IP hits 429)
     if (Date.now() >= gtxCooldownUntilMs) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 4500);
+        const timer = setTimeout(() => controller.abort(), 3000);
         try {
           const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
             from
           )}&tl=${encodeURIComponent(to)}&dt=t&q=${encodeURIComponent(text)}`;
-          const r = await fetch(gtxUrl, { signal: controller.signal });
-          if (r.status === 429) {
+          const r = await fetch(gtxUrl, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+          });
+          if (r.status === 429 || r.status === 403) {
             gtxCooldownUntilMs = Date.now() + 10 * 60 * 1000;
           } else if (r.ok) {
             const json: unknown = await r.json();
             const translated = parseGtxResponse(json);
-            if (translated) {
+            if (isValidServerTranslation(text, translated)) {
               rememberServerTranslation(cacheKey, translated);
               res.json({ ok: true, engine: 'gtx', translatedText: translated });
               return;
@@ -782,29 +1508,81 @@ async function startServer() {
       }
     }
 
-    // Tier 2: Free Mozhi Google Translate relay (zero API key, zero Gemini tokens)
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6500);
+    // Tier 2: Free MyMemory API (skipped briefly if server IP hits 403/429)
+    if (Date.now() >= myMemoryCooldownUntilMs) {
       try {
-        const mozhiUrl = `https://mozhi.aryak.me/api/translate?engine=google&from=${encodeURIComponent(
-          from
-        )}&to=${encodeURIComponent(to)}&text=${encodeURIComponent(text)}`;
-        const r = await fetch(mozhiUrl, { signal: controller.signal });
-        if (r.ok) {
-          const json = (await r.json()) as { 'translated-text'?: string };
-          const translated = (json?.['translated-text'] ?? '').trim();
-          if (translated) {
-            rememberServerTranslation(cacheKey, translated);
-            res.json({ ok: true, engine: 'mozhi-google', translatedText: translated });
-            return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        try {
+          const mymUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+            text
+          )}&langpair=${encodeURIComponent(from)}|${encodeURIComponent(to)}`;
+          const r = await fetch(mymUrl, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+          });
+          if (r.status === 403 || r.status === 429) {
+            myMemoryCooldownUntilMs = Date.now() + 10 * 60 * 1000;
+          } else if (r.ok) {
+            const json = (await r.json()) as {
+              responseStatus?: number | string;
+              responseData?: { translatedText?: string };
+            };
+            const candidate = (json?.responseData?.translatedText ?? '').trim();
+            if (
+              Number(json?.responseStatus ?? 200) === 200 &&
+              isValidServerTranslation(text, candidate)
+            ) {
+              rememberServerTranslation(cacheKey, candidate);
+              res.json({ ok: true, engine: 'mymemory', translatedText: candidate });
+              return;
+            }
           }
+        } finally {
+          clearTimeout(timer);
         }
-      } finally {
-        clearTimeout(timer);
+      } catch {
+        // Fall through to Tier 3
       }
-    } catch {
-      // Fall through gracefully
+    }
+
+    // Tier 3–5: Fast free public Mozhi relays (DuckDuckGo -> Yandex -> Reverso; ZERO Gemini)
+    const freeMirrors: Array<{ name: string; host: string; engine: string }> = [
+      { name: 'mozhi-ddg-af', host: 'https://mozhi.adminforge.de', engine: 'duckduckgo' },
+      { name: 'mozhi-ddg-dp', host: 'https://mozhi.ducks.party', engine: 'duckduckgo' },
+      { name: 'mozhi-yandex-af', host: 'https://mozhi.adminforge.de', engine: 'yandex' },
+      { name: 'mozhi-reverso-dp', host: 'https://mozhi.ducks.party', engine: 'reverso' },
+    ];
+
+    for (const mirror of freeMirrors) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const url = `${mirror.host}/api/translate?engine=${encodeURIComponent(
+            mirror.engine
+          )}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(
+            to
+          )}&text=${encodeURIComponent(text)}`;
+          const r = await fetch(url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+          });
+          if (r.ok) {
+            const json = (await r.json()) as { 'translated-text'?: string };
+            const translated = (json?.['translated-text'] ?? '').trim();
+            if (isValidServerTranslation(text, translated)) {
+              rememberServerTranslation(cacheKey, translated);
+              res.json({ ok: true, engine: mirror.name, translatedText: translated });
+              return;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Try next free mirror
+      }
     }
 
     res.json({ ok: false, translatedText: text });
@@ -1466,9 +2244,17 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: {
+          server: httpServer,
+        },
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1485,7 +2271,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PitchPulse server listening on http://localhost:${PORT}`);
   });
 }

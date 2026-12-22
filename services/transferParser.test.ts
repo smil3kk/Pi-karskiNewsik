@@ -46,11 +46,11 @@ test('isTransferStoryText detects bilingual PL/EN transfer keywords accurately',
     true
   );
   assert.equal(
-    isTransferStoryText('Klauzula wykupu aktywowana — wypożyczenie z opcją wykupu'),
+    isTransferStoryText('Klauzula wykupu aktywowana — FC Barcelona finalizuje wypożyczenie z opcją wykupu'),
     true
   );
   assert.equal(
-    isTransferStoryText('Here we go! David Ornstein confirms release clause bid'),
+    isTransferStoryText('Here we go! David Ornstein confirms Arsenal release clause bid for Martin Zubimendi'),
     true
   );
   assert.equal(

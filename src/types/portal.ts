@@ -1,6 +1,19 @@
 export type Language = 'pl' | 'en';
 
-export type TabId = 'home' | 'transfers' | 'clubs' | 'stats';
+export type TabId = 'home' | 'report' | 'stats';
+
+export type DailyReportSubView = 'digest' | 'transfers';
+
+export type ProfileSheetTab = 'clubs' | 'blacklist' | 'bookmarks' | 'video';
+
+export type ClubDirectoryGroupId =
+  | 'ekstraklasa'
+  | 'premier-league'
+  | 'la-liga'
+  | 'bundesliga'
+  | 'serie-a'
+  | 'ligue1-europe'
+  | 'national-teams';
 
 export type LeagueId =
   | 'all'
@@ -29,8 +42,10 @@ export interface LocalizedStringArray {
 export interface Club {
   id: string;
   name: string;
+  displayNamePl?: string;
   shortName: string;
-  leagueId: Exclude<LeagueId, 'all' | 'ucl'>;
+  leagueId: Exclude<LeagueId, 'all' | 'ucl'> | 'national-teams';
+  directoryGroup?: ClubDirectoryGroupId;
   country: LocalizedText;
   primaryColor: string;
   secondaryColor: string;
@@ -73,8 +88,12 @@ export interface NewsArticle {
   sourceType?: SourceType;
   sourceTier?: SourceTier;
   sourceHandle?: string;
+  sourceBadge?: 'OPTA';
   originalLang?: Language;
   translatedLangs?: Partial<Record<Language, boolean>>;
+  titlePl?: string;
+  summaryPl?: string;
+  bodyPl?: string;
   readingMinutes?: number;
   topScore?: number;
   aiEnhanced?: boolean;
@@ -122,11 +141,16 @@ export interface TransferRumor {
   sourceUrl?: string;
   sourceHandle?: string;
   sourceTier?: SourceTier;
+  imageUrl?: string;
+  detectedPlayerName?: string;
   updatedAgo: LocalizedText;
   updatedAt?: string;
   isSpotlight?: boolean;
   keywords: string[];
   originalLang?: Language;
+  translatedLangs?: Partial<Record<Language, boolean>>;
+  titlePl?: string;
+  summaryPl?: string;
   headline?: LocalizedText;
   socialCopy?: {
     igCaption: LocalizedText;
@@ -140,6 +164,7 @@ export interface MatchPick {
   id: string;
   matchExternalId?: string;
   leagueId: Exclude<LeagueId, 'all'>;
+  leagueLogoUrl?: string;
   espnLeagueSlug?: string;
   homeClubId: string;
   awayClubId: string;
@@ -189,6 +214,7 @@ export interface MatchPick {
     igCaption: LocalizedText;
     tiktokScript: LocalizedText;
   };
+  espnVideos?: VideoHighlightItem[];
 }
 
 export type MatchSortMode = 'top-value' | 'wildest' | 'kickoff';
@@ -246,7 +272,15 @@ export interface H2HRecentMatch {
 
 export interface MarketValuePick {
   id: string;
-  marketType: 'over25' | 'under25' | 'btts' | '1x2' | 'corners' | 'cards' | 'player-prop';
+  marketType:
+    | 'over25'
+    | 'under25'
+    | 'btts'
+    | '1x2'
+    | 'double-chance'
+    | 'corners'
+    | 'cards'
+    | 'player-prop';
   label: LocalizedText;
   hitRatePct: number;
   odds: number;
@@ -270,6 +304,48 @@ export interface PlayerPropPick {
   odds: number;
   valueIndex: number;
   edgePct: number;
+}
+
+export interface MatchLineupPlayer {
+  id: string;
+  name: string;
+  shortName: string;
+  jersey: string;
+  position: string;
+  formationPlace?: number;
+  starter: boolean;
+  subbedIn?: boolean;
+  subbedOut?: boolean;
+  goals?: number;
+  assists?: number;
+  yellowCard?: boolean;
+  redCard?: boolean;
+}
+
+export interface MatchInjuryItem {
+  id: string;
+  playerName: string;
+  teamSide: 'home' | 'away';
+  teamName: string;
+  status: string;
+  detail: string;
+}
+
+export interface MatchTeamLineup {
+  teamSide: 'home' | 'away';
+  teamName: string;
+  teamLogoUrl?: string;
+  formation: string;
+  isOfficial: boolean;
+  starters: MatchLineupPlayer[];
+  bench: MatchLineupPlayer[];
+}
+
+export interface MatchLineupsData {
+  isOfficial: boolean;
+  home: MatchTeamLineup;
+  away: MatchTeamLineup;
+  injuries: MatchInjuryItem[];
 }
 
 export interface MatchComparisonMetrics {
@@ -311,6 +387,43 @@ export interface MatchMathAnalytics {
   hotMatchReason?: LocalizedText;
   wildnessScore: number;
   comparison: MatchComparisonMetrics;
+  lineups?: MatchLineupsData;
+  videos?: VideoHighlightItem[];
+  goalEvents?: MatchGoalEvent[];
+}
+
+export type MatchesSubView =
+  | 'matches'
+  | 'top-bets'
+  | 'tables-leaders'
+  | 'standings';
+
+export type TopBetCategory =
+  | 'all'
+  | 'playerbets'
+  | 'goals-btts'
+  | 'result-dc'
+  | 'corners-cards';
+
+export type OddsPresetId = 'custom' | 'safe' | 'sweet-spot' | 'high';
+
+export interface AggregatedTopBet {
+  id: string;
+  slipLegId: string;
+  matchId: string;
+  pick: MatchPick;
+  category: Exclude<TopBetCategory, 'all'>;
+  marketType: MarketValuePick['marketType'];
+  label: LocalizedText;
+  statProof: LocalizedText;
+  hitRatePct: number;
+  odds: number;
+  oddsType: 'market' | 'estimated';
+  edgePct: number;
+  confidenceScore: number;
+  playerName?: string;
+  playerPosition?: string;
+  playerTeamLogoUrl?: string;
 }
 
 export type StandingZone =
@@ -338,14 +451,59 @@ export interface StandingRow {
   zone: StandingZone;
   noteDescription?: string;
   noteColor?: string;
+  form?: FormResult[];
+  /** Live provisional match overlay (pure math applied from currently IN matches) */
+  isLive?: boolean;
+  liveScoreLabel?: string;
+  liveClock?: string;
+  liveRankDelta?: number;
+  preLiveRank?: number;
+  liveOutcome?: 'W' | 'D' | 'L';
+  liveOpponentName?: string;
 }
 
 export interface LeagueStandings {
   leagueId: Exclude<LeagueId, 'all'>;
+  leagueLogoUrl?: string;
   slug: string;
   title: string;
   fetchedAt: string;
   entries: StandingRow[];
+}
+
+export type LeagueLeaderCategory = 'goals' | 'assists' | 'ga' | 'cards';
+
+export interface LeagueLeaderPlayer {
+  athleteId: string;
+  name: string;
+  shortName: string;
+  headshotUrl: string;
+  position?: string;
+  jersey?: string;
+  age?: number;
+  nationality?: string;
+  teamId: string;
+  teamName: string;
+  teamShortName: string;
+  teamLogoUrl?: string;
+  matches: number;
+  goals: number;
+  assists: number;
+  goalContributions: number;
+  yellowCards: number;
+  redCards: number;
+  shotsOnTarget?: number;
+  totalShots?: number;
+  accuratePasses?: number;
+  saves?: number;
+}
+
+export interface LeagueLeadersData {
+  leagueId: Exclude<LeagueId, 'all'>;
+  slug: string;
+  seasonYear: number;
+  fetchedAt: string;
+  players: LeagueLeaderPlayer[];
 }
 
 export type StudioFormat = '4:5' | '9:16';
@@ -368,3 +526,43 @@ export interface ToastMessage {
   text: string;
   tone?: 'sapphire' | 'gold';
 }
+
+export type VideoHighlightSource = 'youtube' | 'espn';
+
+export interface YouTubeChannelConfig {
+  id: string;
+  name: string;
+  leagueId?: Exclude<LeagueId, 'all'>;
+  builtIn?: boolean;
+}
+
+export interface VideoHighlightItem {
+  id: string;
+  source: VideoHighlightSource;
+  videoId?: string;
+  espnClipId?: string;
+  title: string;
+  channelName: string;
+  channelId?: string;
+  leagueId?: Exclude<LeagueId, 'all'>;
+  thumbnailUrl: string;
+  watchUrl: string;
+  embedUrl?: string;
+  mp4Url?: string;
+  durationSec?: number;
+  publishedAt: string;
+  matchedMatchId?: string;
+  matchedEventId?: string;
+}
+
+export interface MatchGoalEvent {
+  id: string;
+  minute: string;
+  scorerName: string;
+  teamSide: 'home' | 'away';
+  teamName: string;
+  isPenalty?: boolean;
+  isOwnGoal?: boolean;
+  detail?: string;
+}
+

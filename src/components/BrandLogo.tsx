@@ -14,35 +14,41 @@ export function BrandLogo({
     <span
       data-testid="brand-wordmark"
       className={`inline-flex items-center whitespace-nowrap shrink-0 select-none ${
-        compact ? 'gap-1.5' : 'gap-2.5'
+        compact ? 'gap-2' : 'gap-2.5'
       }`}
     >
+      {/* Crisp 28x28 rounded-lg VeloGoal geometric V / speed-wing emblem */}
       <span
-        className={`relative bg-gradient-to-br from-[#0A84FF] via-[#0066D6] to-[#0046A8] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-6px_rgba(10,132,255,0.75)] flex items-center justify-center shrink-0 ${
-          compact ? 'w-7 h-7 rounded-[9px]' : 'w-8 h-8 rounded-[10px]'
-        }`}
+        className="relative w-7 h-7 rounded-lg bg-gradient-to-br from-[#0A84FF] via-[#006CE0] to-[#0044A8] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-6px_rgba(10,132,255,0.75)] flex items-center justify-center shrink-0"
       >
         <svg
-          width={compact ? '15' : '17'}
-          height={compact ? '15' : '17'}
+          width="16"
+          height="16"
           viewBox="0 0 24 24"
           fill="none"
           aria-hidden="true"
         >
+          {/* Main geometric V blade */}
           <path
-            d="M13.5 2.5L5.5 13.5H11.5L10.5 21.5L18.5 10.5H12.5L13.5 2.5Z"
+            d="M3.75 5.5H8.1L12.1 15.85L16.75 5.5H20.35L13.85 19.25H10.35L3.75 5.5Z"
             fill="#FFFFFF"
+          />
+          {/* Subtle upper speed-wing accent bar */}
+          <path
+            d="M14.1 5.5H20.35L19.05 8.15H12.95L14.1 5.5Z"
+            fill="#FFFFFF"
+            fillOpacity="0.52"
           />
         </svg>
       </span>
       <span
-        className={`font-display font-bold tracking-[-0.03em] leading-none flex items-baseline ${
-          compact ? 'text-[14.5px] sm:text-[16px]' : 'text-[19px] sm:text-[20px]'
+        className={`font-display font-semibold tracking-[-0.03em] leading-none inline-flex items-baseline whitespace-nowrap ${
+          compact ? 'text-[15px] sm:text-[16px]' : 'text-[18px] sm:text-[19px]'
         }`}
       >
         <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">{primary}</span>
         {accent && (
-          <span className="text-[#0A84FF]">
+          <span className="text-[#0A84FF] font-bold">
             {hasSpace ? `\u00A0${accent}` : accent}
           </span>
         )}

@@ -24,6 +24,7 @@ import {
 } from '../../utils/spotlightSearch';
 import { getTransferReliabilityTier } from '../../../services/transferParser';
 import { ClubCrest } from '../ClubCrest';
+import { EmptyFilterState } from '../ui/EmptyFilterState';
 
 interface SpotlightSearchModalProps {
   isOpen: boolean;
@@ -159,14 +160,14 @@ export function SpotlightSearchModal({
       aria-modal="true"
       aria-label={t.spotlight.dialogAria}
       data-testid="spotlight-overlay"
-      className="fixed inset-0 z-50 flex items-start justify-center px-3 sm:px-6 pt-12 sm:pt-20 pb-6 bg-black/55 dark:bg-black/72 backdrop-blur-xl animate-fade-in"
+      className="fixed inset-0 z-50 flex items-start justify-center px-3 sm:px-6 pt-12 sm:pt-20 pb-6 bg-black/55 dark:bg-black/72 backdrop-blur-xl ios-backdrop-enter"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl rounded-[26px] bg-white/95 dark:bg-[#12131A]/94 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.13] shadow-[0_32px_80px_-20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_36px_90px_-18px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden flex flex-col max-h-[82vh]">
+      <div className="ios-sheet-enter w-full max-w-[calc(100vw-24px)] sm:max-w-2xl rounded-[26px] bg-white/95 dark:bg-[#12131A]/94 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.13] shadow-[0_32px_80px_-20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_36px_90px_-18px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden flex flex-col max-h-[82dvh]">
         {/* Top Spotlight Search Input Bar */}
-        <div className="flex items-center gap-3 px-4 sm:px-5 h-16 border-b border-black/[0.07] dark:border-white/[0.09] shrink-0">
+        <div className="flex items-center gap-3 px-4 sm:px-5 h-16 border-b border-black/[0.06] dark:border-white/[0.06] shrink-0">
           <Search className="w-5 h-5 text-[#0A84FF] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -261,18 +262,20 @@ export function SpotlightSearchModal({
               )}
             </div>
           ) : results.totalCount === 0 ? (
-            <div
-              data-testid="spotlight-empty-state"
-              className="py-10 text-center space-y-2"
-            >
-              <Sparkles className="w-7 h-7 text-[#86868B] mx-auto" aria-hidden="true" />
-              <h3 className="font-display font-bold text-lg text-[#1D1D1F] dark:text-white">
-                {t.spotlight.emptyTitle}
-              </h3>
-              <p className="text-xs sm:text-sm text-[#6E6E73] dark:text-[#A1A1AA] max-w-sm mx-auto">
-                {t.spotlight.emptyDesc}
-              </p>
-            </div>
+            <EmptyFilterState
+              testId="spotlight-empty-state"
+              compact
+              icon={<Search className="w-5 h-5" aria-hidden="true" />}
+              title={t.spotlight.emptyTitle}
+              description={t.spotlight.emptyDesc}
+              lang={lang}
+              resetLabel={lang === 'pl' ? 'Wyczyść filtry' : 'Clear filters'}
+              resetTestId="spotlight-reset-search"
+              onReset={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+            />
           ) : (
             <div data-testid="spotlight-results" className="space-y-5">
               {/* 1. NEWS SECTION */}
@@ -521,7 +524,7 @@ export function SpotlightSearchModal({
         </div>
 
         {/* Bottom Status Footer */}
-        <div className="px-4 sm:px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.025] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#86868B] dark:text-[#8E8E93]">
+        <div className="px-4 sm:px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.06] bg-black/[0.02] dark:bg-white/[0.025] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#86868B] dark:text-[#8E8E93]">
           <div className="flex items-center gap-2">
             {hasQuery ? (
               <span data-testid="spotlight-total-count" className="font-mono-num font-semibold text-[#0A84FF]">

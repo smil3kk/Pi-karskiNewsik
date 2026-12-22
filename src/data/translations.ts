@@ -29,6 +29,8 @@ export interface Translations {
   };
   nav: {
     home: string;
+    report: string;
+    reportMobile: string;
     transfers: string;
     stats: string;
     clubs: string;
@@ -41,6 +43,8 @@ export interface Translations {
     languageLabel: string;
     searchPlaceholder: string;
     searchAria: string;
+    profileLabel: string;
+    profileAria: string;
   };
   home: {
     storyOfDay: string;
@@ -67,6 +71,45 @@ export interface Translations {
     resetFilters: string;
     reliabilityLabel: string;
     recommendedPickShort: string;
+    hitOfDayLabel: string;
+    hitOfDayCta: string;
+    viewModeLabel: string;
+    viewModeGrid: string;
+    viewModeList: string;
+    viewModeReport: string;
+    trendingTitle: string;
+    trendingAria: string;
+    trendingActiveLabel: string;
+    trendingClearBtn: string;
+    hitCountdownAria: string;
+  };
+  dailyReport: {
+    hubTitle: string;
+    hubSubtitle: string;
+    subTabDigest: string;
+    subTabDigestShort: string;
+    subTabTransfers: string;
+    shortcutPrefix: string;
+    shortcutItemsSuffix: string;
+    shortcutCta: string;
+    heading: string;
+    subtitle: string;
+    copyBtn: string;
+    copiedBtn: string;
+    copiedToast: string;
+    copyFailedToast: string;
+    filterAll: string;
+    filterTransfers: string;
+    filterPitch: string;
+    filterMyClubs: string;
+    showMoreBtn: string;
+    showingCountPrefix: string;
+    showingCountOf: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    emptyMyClubsDesc: string;
+    resetFilterBtn: string;
+    openRowAria: string;
   };
   insiderRadar: {
     kicker: string;
@@ -104,6 +147,8 @@ export interface Translations {
     resultsCount: string;
     ofTotal: string;
     statusConfirmed: string;
+    statusOfficial: string;
+    statusTalks: string;
     statusReliable: string;
     statusRumor: string;
     reliabilityMeter: string;
@@ -111,6 +156,11 @@ export interface Translations {
     sourceLabel: string;
     studioBtn: string;
     studioShortBtn: string;
+    readFullSource: string;
+    saveBtn: string;
+    savedBtn: string;
+    modalClose: string;
+    modalDetailsHeading: string;
     marketFallbackTag: string;
     emptyTitle: string;
     emptyDesc: string;
@@ -187,14 +237,65 @@ export interface Translations {
     myClubsOnly: string;
     noMatchesForMyClubsTitle: string;
     noMatchesForMyClubsDesc: string;
+    subViewMatches: string;
+    subViewTopBets: string;
+    subViewTablesLeaders: string;
+    subViewTablesLeadersShort: string;
+    subViewStandings: string;
+    tablesLeadersTitle: string;
+    tablesLeadersSubtitle: string;
+    cleanMatchesTitle: string;
+    cleanMatchesSubtitle: string;
+    openMatchDetailsAria: string;
+  };
+  topBets: {
+    title: string;
+    subtitle: string;
+    catAll: string;
+    catPlayerbets: string;
+    catGoalsBtts: string;
+    catResultDc: string;
+    catCornersCards: string;
+    oddsRangeLabel: string;
+    oddsMinAria: string;
+    oddsMaxAria: string;
+    presetSafe: string;
+    presetSweetSpot: string;
+    presetHigh: string;
+    marketOddsTag: string;
+    estimatedOddsTag: string;
+    addSlipShort: string;
+    onSlipShort: string;
+    betsCountSuffix: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    resetOddsBtn: string;
+    playerbetsLoadingHint: string;
+    openMatchPicksAria: string;
   };
   matchSheet: {
     close: string;
     refresh: string;
     loadingDeep: string;
+    tabLineups: string;
+    tabStats: string;
+    tabPicks: string;
     tabStreaksH2H: string;
     tabPlayerProps: string;
     tabComparison: string;
+    officialLineupBadge: string;
+    predictedLineupBadge: string;
+    pitchSideBoth: string;
+    injuriesTitle: string;
+    injuriesEmpty: string;
+    benchTitle: string;
+    benchEmpty: string;
+    formAccordionTitle: string;
+    teamPicksTitle: string;
+    teamPicksSubtitle: string;
+    groupResultDc: string;
+    groupGoalsBtts: string;
+    groupCornersCards: string;
     teamStreaksTitle: string;
     teamStreaksEmpty: string;
     h2hStreaksTitle: string;
@@ -535,8 +636,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     nav: {
       home: 'Główna',
+      report: 'Raport Dnia',
+      reportMobile: 'Raport',
       transfers: 'Transfery',
-      stats: 'Mecze i Typy AI',
+      stats: 'Mecze i Typy',
       clubs: 'Moje Kluby',
       myClubs: 'Moje Kluby',
       studio: 'Studio IG/TT',
@@ -547,11 +650,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       languageLabel: 'Język portalu',
       searchPlaceholder: 'Szukaj…',
       searchAria: 'Otwórz wyszukiwarkę Spotlight (⌘K lub /)',
+      profileLabel: 'Profil i preferencje',
+      profileAria: 'Otwórz Profil i preferencje (Moje Kluby, Czarna lista, Zapisane)',
     },
     home: {
       storyOfDay: 'TEMAT DNIA',
       hottestTransfer: 'NAJGORĘTSZY TRANSFER',
-      aiPickOfDay: 'TYP DNIA AI',
+      aiPickOfDay: 'OKAZJA DNIA',
       readBtn: 'Czytaj',
       fullStoryBtn: 'Czytaj pełny artykuł',
       studioBtn: 'Grafika IG/TT',
@@ -572,28 +677,67 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       emptyFeedDesc: 'Nie znaleźliśmy newsów pasujących do tej ligi oraz Twoich obserwowanych klubów i tagów.',
       resetFilters: 'Wyczyść filtry',
       reliabilityLabel: 'Wiarygodność',
-      recommendedPickShort: 'Rekomendacja AI',
+      recommendedPickShort: 'Typ statystyczny',
+      hitOfDayLabel: 'Hit Dnia (Top Value)',
+      hitOfDayCta: 'Otwórz mecz',
+      viewModeLabel: 'Układ newsów',
+      viewModeGrid: 'Siatka',
+      viewModeList: 'Lista',
+      viewModeReport: 'Raport Dnia',
+      trendingTitle: 'Gorące tematy',
+      trendingAria: 'Gorące tematy dnia',
+      trendingActiveLabel: 'Filtr tematu:',
+      trendingClearBtn: 'Pokaż wszystko',
+      hitCountdownAria: 'Zegar do hitu dnia — otwórz kartę meczu',
+    },
+    dailyReport: {
+      hubTitle: 'Raport Dnia',
+      hubSubtitle: 'Codzienna prasówka z boisk Europy oraz zweryfikowane centrum transferowe w jednym miejscu',
+      subTabDigest: 'Raport z Piłkarskiego Świata',
+      subTabDigestShort: 'Raport',
+      subTabTransfers: 'Transfery',
+      shortcutPrefix: 'Raport z Piłkarskiego Świata',
+      shortcutItemsSuffix: 'newsów',
+      shortcutCta: 'Otwórz raport',
+      heading: 'RAPORT Z PIŁKARSKIEGO ŚWIATA',
+      subtitle: 'Szybka prasówka dnia · transfery, ligi i najważniejsze wydarzenia w punktach',
+      copyBtn: 'Kopiuj raport',
+      copiedBtn: 'Skopiowano',
+      copiedToast: 'Raport skopiowany do schowka!',
+      copyFailedToast: 'Nie udało się skopiować raportu.',
+      filterAll: 'Wszystko',
+      filterTransfers: 'Tylko Transfery',
+      filterPitch: 'Z boiska i lig',
+      filterMyClubs: 'Tylko moje kluby',
+      showMoreBtn: 'Pokaż kolejne newsy',
+      showingCountPrefix: 'Wyświetlono',
+      showingCountOf: 'z',
+      emptyTitle: 'Brak punktów w tej kategorii',
+      emptyDesc: 'Wybierz inny filtr raportu, aby zobaczyć pełne podsumowanie dnia.',
+      emptyMyClubsDesc: 'Żaden z dzisiejszych punktów nie dotyczy Twoich obserwowanych klubów. Wybierz „Wszystko” lub dodaj kluby w Profilu.',
+      resetFilterBtn: 'Pokaż cały raport',
+      openRowAria: 'Otwórz pełny materiał',
     },
     insiderRadar: {
-      kicker: 'GEMINI SEARCH · X INSIDER PULSE',
+      kicker: 'RADAR TIER-1 · RSS NA ŻYWO',
       title: 'Radar Dziennikarzy X',
-      subtitle: 'Zweryfikowane raporty Tier-1 (@FabrizioRomano, @David_Ornstein, @Plettigoal, @wlodar85) i topowych portali z ostatnich 24–48h',
+      subtitle: 'Najważniejsze doniesienia z darmowych kanałów RSS cytujące topowych insiderów (Romano, Ornstein, Plettenberg, Di Marzio, Włodarczyk) oraz źródła Tier-1',
       updatedAt: 'Aktualizacja',
-      cacheWindow: 'Cache 30 min',
-      refreshBtn: 'Odśwież Radar X',
-      refreshingBtn: 'Skanuję źródła X…',
-      retryBtn: 'Pobierz Radar X',
-      readTldrBtn: 'Czytaj TL;DR',
+      cacheWindow: '100% RSS · 0 limitów',
+      refreshBtn: 'Odśwież kanały',
+      refreshingBtn: 'Odświeżam RSS…',
+      retryBtn: 'Odśwież RSS',
+      readTldrBtn: 'Czytaj skrót',
       verifySourceBtn: 'Źródło',
       typeInsider: 'Dziennikarz X',
       typeOfficial: 'Oficjalnie',
-      typePortal: 'Portal',
+      typePortal: 'Tier-1',
       scrollLeft: 'Przewiń w lewo',
       scrollRight: 'Przewiń w prawo',
-      errorTitle: 'Radar X tymczasowo niedostępny',
-      emptyTitle: 'Brak załadowanych doniesień Radaru X',
-      emptyDesc: 'Kliknij przycisk obok, aby uruchomić wyszukiwanie Gemini Google Search dla ostatnich 24–48h.',
-      toastRefreshed: 'Zaktualizowano Radar Dziennikarzy X i 12 raportów multi-source!',
+      errorTitle: 'Brak doniesień w tej chwili',
+      emptyTitle: 'Skanuję najnowsze kanały RSS…',
+      emptyDesc: 'Najważniejsze doniesienia insiderów i oficjalne komunikaty pojawią się natychmiast po załadowaniu kanałów RSS.',
+      toastRefreshed: 'Odświeżono darmowe kanały RSS i Radar Dziennikarzy X!',
     },
     transfers: {
       title: 'Centrum Transferowe',
@@ -610,6 +754,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       resultsCount: 'Wyświetlono',
       ofTotal: 'z',
       statusConfirmed: 'HERE WE GO',
+      statusOfficial: 'OFICJALNIE',
+      statusTalks: 'ROZMOWY',
       statusReliable: 'WIARYGODNE',
       statusRumor: 'PLOTKA',
       reliabilityMeter: 'Indeks wiarygodności',
@@ -617,6 +763,11 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sourceLabel: 'Źródło',
       studioBtn: 'Grafika IG/TT',
       studioShortBtn: 'Grafika IG/TT',
+      readFullSource: 'Czytaj pełne źródło',
+      saveBtn: 'Zapisz',
+      savedBtn: 'Zapisano',
+      modalClose: 'Zamknij szczegóły transferu',
+      modalDetailsHeading: 'Szczegóły doniesienia',
       marketFallbackTag: 'Rynek transferowy',
       emptyTitle: 'Brak transferów spełniających kryteria',
       emptyDesc: 'Wybierz inny filtr wiarygodności lub wyłącz filtr Ulubione kluby, aby zobaczyć wszystkie raporty RSS.',
@@ -647,12 +798,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       openStudio: 'Grafika IG/TT',
     },
     stats: {
-      spotlightTitle: '3 Typy Dnia AI',
-      spotlightSubtitle: 'Najwyżej ocenione statystycznie rynki z nadchodzącej karty meczowej na podstawie xG, formy i tempa gry',
+      spotlightTitle: 'Top 3 Okazje Dnia',
+      spotlightSubtitle: 'Najwyżej ocenione statystycznie rynki z nadchodzącej karty meczowej ESPN obliczone czystym modelem matematycznym',
       allMatchesTitle: 'Szczegółowa Analityka Meczowa',
       allMatchesSubtitle: 'Rozkład prawdopodobieństwa modelu, forma z ostatnich 5 kolejek i rekomendacje oparte wyłącznie na danych',
       last5Form: 'Forma (ost. 5)',
-      winProbabilities: 'Prawdopodobieństwo wyniku (Model AI)',
+      winProbabilities: 'Prawdopodobieństwo wyniku (Model Statystyczny)',
       homeShort: 'Gosp.',
       drawShort: 'Remis',
       awayShort: 'Gość',
@@ -693,14 +844,65 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       myClubsOnly: 'Tylko moje kluby',
       noMatchesForMyClubsTitle: 'Brak meczów dla Twoich klubów',
       noMatchesForMyClubsDesc: 'Żaden z Twoich obserwowanych klubów nie gra w tym oknie lub dla wybranych filtrów.',
+      subViewMatches: 'Lista meczów',
+      subViewTopBets: 'Topowe Bety',
+      subViewTablesLeaders: 'Tabele i Liderzy',
+      subViewTablesLeadersShort: 'Tabele',
+      subViewStandings: 'Tabela %',
+      tablesLeadersTitle: 'Tabele i Liderzy',
+      tablesLeadersSubtitle: 'Tabele ligowe na żywo z przeliczaniem wyników oraz królowie strzelców, asyst, G+A i kartek z ESPN',
+      cleanMatchesTitle: 'Mecze na żywo i terminarz',
+      cleanMatchesSubtitle: 'Przejrzysta tablica wyników pogrupowana według lig — kliknij dowolny mecz, aby zobaczyć składy, statystyki i typy',
+      openMatchDetailsAria: 'Otwórz szczegóły meczu (składy, statystyki, typy)',
+    },
+    topBets: {
+      title: 'Topowe Bety',
+      subtitle: 'Najbardziej realistyczne propozycje z aktywnych i nadchodzących meczów — czysta matematyka na bazie danych ESPN',
+      catAll: 'Wszystkie',
+      catPlayerbets: 'Playerbetsy',
+      catGoalsBtts: 'Gole i BTTS',
+      catResultDc: 'Wynik / Podwójna szansa',
+      catCornersCards: 'Rożne i Kartki',
+      oddsRangeLabel: 'Zakres kursu',
+      oddsMinAria: 'Minimalny kurs',
+      oddsMaxAria: 'Maksymalny kurs',
+      presetSafe: 'Bezpieczne (1.20–1.55)',
+      presetSweetSpot: 'Złoty środek (1.55–2.20)',
+      presetHigh: 'Wyższe kursy (2.20+)',
+      marketOddsTag: 'Kurs rynkowy',
+      estimatedOddsTag: 'Kurs szacowany',
+      addSlipShort: '+ Kupon',
+      onSlipShort: 'Na kuponie',
+      betsCountSuffix: 'propozycji',
+      emptyTitle: 'Brak typów w wybranym zakresie kursu',
+      emptyDesc: 'Rozszerz suwak kursu lub zmień kategorię, aby zobaczyć dostępne propozycje z aktywnych spotkań.',
+      resetOddsBtn: 'Resetuj filtry kursów',
+      playerbetsLoadingHint: 'Pobieranie statystyk zawodników ESPN dla topowych spotkań…',
+      openMatchPicksAria: 'Otwórz zakładkę Typy dla tego meczu',
     },
     matchSheet: {
       close: 'Zamknij kartę meczu',
       refresh: 'Odśwież statystyki ESPN',
-      loadingDeep: 'Obliczam serie drużynowe, H2H i statystyki zawodników z ESPN…',
+      loadingDeep: 'Pobieram składy, serie drużynowe, H2H i statystyki zawodników z ESPN…',
+      tabLineups: 'Składy',
+      tabStats: 'Statystyki',
+      tabPicks: 'Typy',
       tabStreaksH2H: 'Serie & H2H',
       tabPlayerProps: 'Playerbetsy',
       tabComparison: 'Porównanie',
+      officialLineupBadge: 'Skład oficjalny',
+      predictedLineupBadge: 'Przewidywany skład',
+      pitchSideBoth: 'Obie drużyny',
+      injuriesTitle: 'Kontuzje i zawieszenia',
+      injuriesEmpty: 'Brak zgłoszonych kontuzji lub zawieszeń w raporcie ESPN.',
+      benchTitle: 'Ławka rezerwowych',
+      benchEmpty: 'Lista rezerwowych pojawi się po ogłoszeniu składów meczowych.',
+      formAccordionTitle: 'Forma i serie drużyn (Gospodarze vs Goście)',
+      teamPicksTitle: 'Typy drużynowe na ten mecz',
+      teamPicksSubtitle: 'Rynki 1X2, Podwójna szansa, Gole, BTTS, Rożne i Kartki obliczone z realnych danych ESPN',
+      groupResultDc: 'Wynik (1X2) i Podwójna szansa',
+      groupGoalsBtts: 'Gole (Over/Under) i BTTS',
+      groupCornersCards: 'Rzuty rożne i Kartki',
       teamStreaksTitle: 'Serie drużynowe (ost. 5–10 meczów)',
       teamStreaksEmpty: 'Brak wystarczającej liczby rozegranych meczów w bazie ESPN dla tego spotkania.',
       h2hStreaksTitle: 'Serie bezpośrednie (H2H)',
@@ -709,14 +911,14 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       oddsStripTitle: 'Linia Goli (Over / Under 2.5) i Przeliczniki',
       over25Short: 'Powyżej 2.5',
       under25Short: 'Poniżej 2.5',
-      espnOddsTag: 'Kurs ESPN',
-      baselineOddsTag: 'Bazowy model',
+      espnOddsTag: 'Kurs rynkowy',
+      baselineOddsTag: 'Kurs szacowany',
       allMarketsTitle: 'Tabela wartości rynków (Szansa / Kurs)',
-      playerPropsTitle: 'Propozycje na zawodników (Playerbetsy)',
-      playerPropsSubtitle: 'Obliczone matematycznie na bazie oficjalnych statystyk liderów ESPN (gole, strzały, asysty)',
-      playerPropsEmpty: 'ESPN nie udostępnia jeszcze szczegółowych liderów zawodników dla tej ligi.',
+      playerPropsTitle: 'Playerbetsy na ten mecz',
+      playerPropsSubtitle: 'Obliczone wyłącznie na bazie sezonowych statystyk liderów ESPN (gole, strzały, asysty)',
+      playerPropsEmpty: 'ESPN nie udostępnia jeszcze szczegółowych statystyk zawodników dla tego spotkania.',
       comparisonTitle: 'Porównanie statystyczne drużyn',
-      comparisonSubtitle: 'Średnie z ostatnich rozegranych spotkań ligowych — gotowe pod pogłębioną analizę taktyczną',
+      comparisonSubtitle: 'Średnie z ostatnich rozegranych spotkań ligowych ESPN',
       metricGoalsFor: 'Śr. gole zdobyte / mecz',
       metricGoalsAgainst: 'Śr. gole stracone / mecz',
       metricOver25: 'Mecze Powyżej 2.5 gola',
@@ -729,9 +931,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       formTrendTitle: 'Trend formy (ost. 5 meczów)',
       formTrendSubtitle: 'Skumulowana ścieżka punktów (Z=3, R=1, P=0)',
       formPtsUnit: 'pkt',
-      addToSlip: 'Dodaj do symulatora',
+      addToSlip: '+ Kupon',
       addedToSlip: 'Na kuponie',
-      comparisonReadyHint: 'Chcesz pełny raport taktyczny? Uruchom analizę AI na żądanie poniżej.',
+      comparisonReadyHint: 'Statystyki pobrane bezpośrednio z ESPN bez użycia AI.',
       complianceLine: '18+ | Analizy mają charakter wyłącznie informacyjno-statystyczny.',
     },
     standingsModal: {
@@ -1039,8 +1241,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     nav: {
       home: 'Home',
+      report: 'Daily Report',
+      reportMobile: 'Report',
       transfers: 'Transfers',
-      stats: 'Matches & AI Picks',
+      stats: 'Matches & Picks',
       clubs: 'My Clubs',
       myClubs: 'My Clubs',
       studio: 'IG/TT Studio',
@@ -1051,11 +1255,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       languageLabel: 'Portal language',
       searchPlaceholder: 'Search…',
       searchAria: 'Open Spotlight Search (⌘K or /)',
+      profileLabel: 'Profile & Preferences',
+      profileAria: 'Open Profile & Preferences (My Clubs, Blacklist, Saved)',
     },
     home: {
       storyOfDay: 'MAIN STORY',
       hottestTransfer: 'HOTTEST TRANSFER',
-      aiPickOfDay: 'AI PICK OF THE DAY',
+      aiPickOfDay: 'TOP VALUE PICK',
       readBtn: 'Read',
       fullStoryBtn: 'Full Story',
       studioBtn: 'IG/TT Graphic',
@@ -1076,28 +1282,67 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       emptyFeedDesc: 'No articles matched this competition and your followed clubs or tracked keywords.',
       resetFilters: 'Reset filters',
       reliabilityLabel: 'Reliability',
-      recommendedPickShort: 'AI Recommendation',
+      recommendedPickShort: 'Statistical Pick',
+      hitOfDayLabel: 'Hit of the Day (Top Value)',
+      hitOfDayCta: 'Open Match',
+      viewModeLabel: 'News layout',
+      viewModeGrid: 'Grid',
+      viewModeList: 'List',
+      viewModeReport: 'Daily Report',
+      trendingTitle: 'Trending',
+      trendingAria: 'Trending football topics today',
+      trendingActiveLabel: 'Topic filter:',
+      trendingClearBtn: 'Show all',
+      hitCountdownAria: 'Match of the day countdown — open match sheet',
+    },
+    dailyReport: {
+      hubTitle: 'Daily Report',
+      hubSubtitle: 'Scannable European football briefing & verified transfer radar in one place',
+      subTabDigest: 'Daily Football Briefing',
+      subTabDigestShort: 'Briefing',
+      subTabTransfers: 'Transfers',
+      shortcutPrefix: 'Daily Football Briefing',
+      shortcutItemsSuffix: 'stories',
+      shortcutCta: 'Open briefing',
+      heading: 'DAILY FOOTBALL BRIEFING',
+      subtitle: 'Scannable daily digest · transfers, league milestones & key football dispatches',
+      copyBtn: 'Copy report',
+      copiedBtn: 'Copied',
+      copiedToast: 'Daily report copied to clipboard!',
+      copyFailedToast: 'Could not copy report to clipboard.',
+      filterAll: 'All',
+      filterTransfers: 'Transfers Only',
+      filterPitch: 'Pitch & Leagues',
+      filterMyClubs: 'My Clubs Only',
+      showMoreBtn: 'Show more stories',
+      showingCountPrefix: 'Showing',
+      showingCountOf: 'of',
+      emptyTitle: 'No briefing points in this filter',
+      emptyDesc: 'Switch to another category to view today’s full football briefing.',
+      emptyMyClubsDesc: 'None of today’s briefing items match your followed clubs yet. Switch to All or follow clubs in Profile.',
+      resetFilterBtn: 'Show full report',
+      openRowAria: 'Open full story',
     },
     insiderRadar: {
-      kicker: 'GEMINI SEARCH · X INSIDER PULSE',
+      kicker: 'TIER-1 RADAR · LIVE RSS',
       title: 'Insider Pulse · X Radar',
-      subtitle: 'Verified Tier-1 dispatches (@FabrizioRomano, @David_Ornstein, @Plettigoal, @wlodar85) and major outlets from the last 24–48h',
+      subtitle: 'Instant highlights from free live RSS feeds citing top insiders (Romano, Ornstein, Plettenberg, Di Marzio, Włodarczyk) and Tier-1 desks',
       updatedAt: 'Updated',
-      cacheWindow: '30m cache',
-      refreshBtn: 'Refresh X Radar',
-      refreshingBtn: 'Scanning X & Press…',
-      retryBtn: 'Load X Radar',
-      readTldrBtn: 'Read TL;DR',
+      cacheWindow: '100% RSS · Zero limits',
+      refreshBtn: 'Refresh feeds',
+      refreshingBtn: 'Refreshing RSS…',
+      retryBtn: 'Reload RSS',
+      readTldrBtn: 'Read brief',
       verifySourceBtn: 'Source',
       typeInsider: 'X Insider',
       typeOfficial: 'Official',
-      typePortal: 'Portal',
+      typePortal: 'Tier-1',
       scrollLeft: 'Scroll left',
       scrollRight: 'Scroll right',
-      errorTitle: 'X Radar temporarily unavailable',
-      emptyTitle: 'No Insider Radar dispatches loaded yet',
-      emptyDesc: 'Click the button to run Gemini Google Search Grounding across top journalists from the last 24–48h.',
-      toastRefreshed: 'Refreshed Insider Pulse X Radar and 12 multi-source stories!',
+      errorTitle: 'No dispatches right now',
+      emptyTitle: 'Scanning live RSS feeds…',
+      emptyDesc: 'Verified insider mentions and official club statements appear automatically from your free live RSS feeds.',
+      toastRefreshed: 'Refreshed free RSS feeds and Insider Pulse X Radar!',
     },
     transfers: {
       title: 'Transfer Hub',
@@ -1114,13 +1359,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       resultsCount: 'Showing',
       ofTotal: 'of',
       statusConfirmed: 'HERE WE GO',
+      statusOfficial: 'OFFICIAL',
+      statusTalks: 'TALKS',
       statusReliable: 'RELIABLE',
-      statusRumor: 'RUMOR',
+      statusRumor: 'RUMOUR',
       reliabilityMeter: 'Reliability Index',
       aiJustificationLabel: 'Source Score',
       sourceLabel: 'Source',
       studioBtn: 'IG/TT Graphic',
       studioShortBtn: 'IG/TT Graphic',
+      readFullSource: 'Read full source',
+      saveBtn: 'Save',
+      savedBtn: 'Saved',
+      modalClose: 'Close transfer details',
+      modalDetailsHeading: 'Rumour details',
       marketFallbackTag: 'Transfer Market',
       emptyTitle: 'No transfers match your filters',
       emptyDesc: 'Switch the reliability filter or turn off Favorite Clubs to view all live RSS transfer stories.',
@@ -1151,12 +1403,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       openStudio: 'IG/TT Graphic',
     },
     stats: {
-      spotlightTitle: 'Top 3 AI Picks',
-      spotlightSubtitle: 'Highest-rated statistical angles across upcoming fixtures based on xG, form curves, and tempo',
+      spotlightTitle: 'Top 3 Value Picks',
+      spotlightSubtitle: 'Highest-rated statistical angles across live ESPN fixtures calculated with our pure-math value model',
       allMatchesTitle: 'Detailed Match Analytics',
       allMatchesSubtitle: 'Model win probabilities, last-5 form streaks, and strictly data-backed statistical picks',
       last5Form: 'Last 5 Form',
-      winProbabilities: 'Outcome Probabilities (AI Model)',
+      winProbabilities: 'Outcome Probabilities (Math Model)',
       homeShort: 'Home',
       drawShort: 'Draw',
       awayShort: 'Away',
@@ -1197,14 +1449,65 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       myClubsOnly: 'My Clubs Only',
       noMatchesForMyClubsTitle: 'No fixtures for your followed clubs',
       noMatchesForMyClubsDesc: 'None of your followed clubs are playing in this schedule window or filter.',
+      subViewMatches: 'Match List',
+      subViewTopBets: 'Top Bets',
+      subViewTablesLeaders: 'Tables & Leaders',
+      subViewTablesLeadersShort: 'Tables',
+      subViewStandings: 'Standings %',
+      tablesLeadersTitle: 'Live Tables & Leaders',
+      tablesLeadersSubtitle: 'Live recalculated league tables plus top scorers, assists, G+A, and discipline rankings from ESPN',
+      cleanMatchesTitle: 'Live Matches & Schedule',
+      cleanMatchesSubtitle: 'Clean broadcast scoreboard grouped by league — tap any fixture for lineups, stats, and match picks',
+      openMatchDetailsAria: 'Open match details (lineups, stats, picks)',
+    },
+    topBets: {
+      title: 'Top Bets Hub',
+      subtitle: 'Highest-confidence realistic bets across active and upcoming matches — pure ESPN stats & probability math',
+      catAll: 'All',
+      catPlayerbets: 'Player Bets',
+      catGoalsBtts: 'Goals & BTTS',
+      catResultDc: 'Result / Double Chance',
+      catCornersCards: 'Corners & Cards',
+      oddsRangeLabel: 'Odds Range',
+      oddsMinAria: 'Minimum odds',
+      oddsMaxAria: 'Maximum odds',
+      presetSafe: 'Safe (1.20–1.55)',
+      presetSweetSpot: 'Sweet Spot (1.55–2.20)',
+      presetHigh: 'Higher Odds (2.20+)',
+      marketOddsTag: 'Market Odds',
+      estimatedOddsTag: 'Estimated Odds',
+      addSlipShort: '+ Slip',
+      onSlipShort: 'On Slip',
+      betsCountSuffix: 'picks',
+      emptyTitle: 'No bets match this odds range',
+      emptyDesc: 'Widen the odds slider or switch categories to view available picks across active fixtures.',
+      resetOddsBtn: 'Reset odds filters',
+      playerbetsLoadingHint: 'Loading ESPN player season telemetry for top matches…',
+      openMatchPicksAria: 'Open Picks tab for this match',
     },
     matchSheet: {
       close: 'Close match sheet',
       refresh: 'Refresh ESPN stats',
-      loadingDeep: 'Computing live team streaks, H2H & player props from ESPN…',
+      loadingDeep: 'Loading lineups, team streaks, H2H & player props from ESPN…',
+      tabLineups: 'Lineups',
+      tabStats: 'Stats',
+      tabPicks: 'Picks',
       tabStreaksH2H: 'Streaks & H2H',
       tabPlayerProps: 'Player Props',
       tabComparison: 'Comparison',
+      officialLineupBadge: 'Official XI',
+      predictedLineupBadge: 'Predicted XI',
+      pitchSideBoth: 'Both teams',
+      injuriesTitle: 'Injuries & Suspensions',
+      injuriesEmpty: 'No injuries or suspensions reported in the current ESPN bulletin.',
+      benchTitle: 'Substitutes Bench',
+      benchEmpty: 'Substitutes will appear once official matchday squads are published.',
+      formAccordionTitle: 'Team Form & Streaks (Home vs Away)',
+      teamPicksTitle: 'Match Team Picks',
+      teamPicksSubtitle: '1X2, Double Chance, Goals, BTTS, Corners & Cards priced from real ESPN stats',
+      groupResultDc: 'Result (1X2) & Double Chance',
+      groupGoalsBtts: 'Goals (Over/Under) & BTTS',
+      groupCornersCards: 'Corners & Cards',
       teamStreaksTitle: 'Team Streaks (last 5–10 matches)',
       teamStreaksEmpty: 'Not enough completed fixtures in ESPN schedule for this matchup yet.',
       h2hStreaksTitle: 'Head-to-Head Streaks (H2H)',
@@ -1213,14 +1516,14 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       oddsStripTitle: 'Goal Line (Over / Under 2.5) & Value Strip',
       over25Short: 'Over 2.5',
       under25Short: 'Under 2.5',
-      espnOddsTag: 'ESPN Odds',
-      baselineOddsTag: 'Math Baseline',
+      espnOddsTag: 'Market Odds',
+      baselineOddsTag: 'Estimated Odds',
       allMarketsTitle: 'Market Value Breakdown (Chance / Odds)',
-      playerPropsTitle: 'Stat-Backed Player Props',
-      playerPropsSubtitle: 'Pure-math proposals derived directly from official ESPN team leaders (goals, shots, assists)',
-      playerPropsEmpty: 'ESPN has not published detailed player leader telemetry for this competition yet.',
+      playerPropsTitle: 'Match Player Bets',
+      playerPropsSubtitle: 'Calculated strictly from official ESPN season stats (goals, shots, assists)',
+      playerPropsEmpty: 'ESPN has not published detailed player season stats for this match yet.',
       comparisonTitle: 'Head-to-Head Statistical Comparison',
-      comparisonSubtitle: 'Averages from recent completed matches — ready for deeper tactical breakdown',
+      comparisonSubtitle: 'Averages from recent completed league matches on ESPN',
       metricGoalsFor: 'Avg Goals Scored / Match',
       metricGoalsAgainst: 'Avg Goals Conceded / Match',
       metricOver25: 'Over 2.5 Goals Rate',
@@ -1233,9 +1536,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       formTrendTitle: 'Form Trend (Last 5 Matches)',
       formTrendSubtitle: 'Cumulative points trajectory (W=3, D=1, L=0)',
       formPtsUnit: 'pts',
-      addToSlip: 'Add to simulator',
-      addedToSlip: 'On slip',
-      comparisonReadyHint: 'Want a full tactical scout report? Trigger on-demand AI analysis below.',
+      addToSlip: '+ Slip',
+      addedToSlip: 'On Slip',
+      comparisonReadyHint: 'Live statistics sourced directly from ESPN with zero AI calls.',
       complianceLine: '18+ | Analyses are strictly for informational and statistical purposes only.',
     },
     standingsModal: {

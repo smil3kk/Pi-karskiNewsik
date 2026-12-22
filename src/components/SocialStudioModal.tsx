@@ -318,7 +318,7 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-black/75 backdrop-blur-xl animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/75 backdrop-blur-xl ios-backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-modal-title"
@@ -326,11 +326,22 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-6xl max-h-[94vh] flex flex-col rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#0B0C10]/96 border border-black/10 dark:border-white/12 shadow-[0_32px_90px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="ios-sheet-enter relative w-full max-w-[calc(100vw-24px)] sm:max-w-6xl max-h-[90dvh] flex flex-col rounded-[26px] sm:rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#0B0C10]/96 border border-black/10 dark:border-white/12 shadow-[0_32px_90px_rgba(0,0,0,0.55)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile iOS Bottom-Sheet Drag Handle */}
+        <div
+          className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0 bg-white/80 dark:bg-[#101219]/90"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="sheet-drag-handle"
+            className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+          />
+        </div>
+
         {/* Top Frosted Glass Header */}
-        <div className="flex items-center justify-between gap-4 px-5 sm:px-7 py-4 border-b border-black/[0.06] dark:border-white/[0.08] bg-white/80 dark:bg-[#101219]/90 backdrop-blur-2xl shrink-0">
+        <div className="flex items-center justify-between gap-4 px-5 sm:px-7 pt-3 sm:pt-4 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] bg-white/80 dark:bg-[#101219]/90 backdrop-blur-2xl shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0A84FF] via-[#5E5CE6] to-[#FFB340] flex items-center justify-center text-white shadow-md shrink-0">
               <Sparkles className="w-5 h-5" />

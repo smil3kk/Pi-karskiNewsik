@@ -102,7 +102,7 @@ export function LivePulseDrawer({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-[70] flex justify-end"
+          className="fixed inset-0 z-[70] flex items-end sm:items-stretch sm:justify-end"
           role="dialog"
           aria-modal="true"
           aria-label={t.liveAwareness.pulseTitle}
@@ -113,22 +113,33 @@ export function LivePulseDrawer({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
             className="fixed inset-0 bg-black/45 dark:bg-black/60 backdrop-blur-sm"
             aria-hidden="true"
           />
 
-          {/* Right-Side Frosted Glass Slide-Over Drawer */}
+          {/* Frosted Glass Sheet (Bottom Sheet on Mobile, Right Sheet on Desktop) */}
           <motion.aside
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-            className="relative z-10 w-full max-w-[430px] h-full flex flex-col bg-white/92 dark:bg-[#0D0E15]/92 backdrop-blur-3xl border-l border-black/[0.08] dark:border-white/[0.11] shadow-[-24px_0_64px_-20px_rgba(0,0,0,0.45)]"
+            initial={{ opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.98 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 w-full sm:max-w-[430px] max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col rounded-t-[28px] sm:rounded-none bg-white/92 dark:bg-[#0D0E15]/92 backdrop-blur-3xl border-t sm:border-t-0 sm:border-l border-black/[0.08] dark:border-white/[0.11] shadow-[-24px_0_64px_-20px_rgba(0,0,0,0.45)] overflow-hidden will-change-transform"
           >
+            {/* Mobile iOS Bottom-Sheet Drag Handle */}
+            <div
+              className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+              aria-hidden="true"
+            >
+              <span
+                data-testid="sheet-drag-handle"
+                className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+              />
+            </div>
+
             {/* Header */}
-            <div className="px-5 pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-3.5 shrink-0">
+            <div className="px-5 pt-3.5 sm:pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-3.5 shrink-0">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0A84FF]">

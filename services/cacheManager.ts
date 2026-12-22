@@ -4,16 +4,26 @@ import {
   DIRECT_CACHE_TTL_MS,
   MATCHES_CACHE_KEY,
   STANDINGS_CACHE_PREFIX,
+  TRANSFERS_CACHE_KEY,
 } from './directFeeds';
+import {
+  LEAGUE_LEADERS_CACHE_PREFIX,
+  LIVE_STANDINGS_CACHE_PREFIX,
+} from './standingsEngine';
 import { TRANSLATION_CACHE_KEY } from './translator';
 import { LIVE_INTEL_CACHE_KEY } from './liveFootballEngine';
 import { DEEP_ARTICLE_CACHE_KEY } from './deepArticleEngine';
 import { MATH_ANALYTICS_CACHE_PREFIX } from './mathAnalytics';
 import { STUDIO_AI_CACHE_KEY } from './appleGraphicGenerator';
+import { VIDEO_HIGHLIGHTS_CACHE_KEY } from './videoHighlights';
+import { LINEUPS_CACHE_KEY } from './lineupsEngine';
 
 export const USER_CLUBS_STORAGE_KEY = 'pitchpulse_followed_clubs_v1';
 export const USER_KEYWORDS_STORAGE_KEY = 'pitchpulse_tracked_keywords_v1';
 export const USER_THEME_STORAGE_KEY = 'pitchpulse_theme_v1';
+export const USER_NEWS_VIEW_MODE_STORAGE_KEY = 'pitchpulse_home_news_view_v1';
+
+export type NewsLayoutMode = 'grid' | 'list';
 
 export type CacheFreshness = 'fresh' | 'aging' | 'stale';
 
@@ -93,15 +103,20 @@ function collectStorageKeys(store: StorageLike): string[] {
 
 const SINGLE_CACHE_KEYS = [
   DIRECT_CACHE_KEY,
+  TRANSFERS_CACHE_KEY,
   MATCHES_CACHE_KEY,
   LIVE_INTEL_CACHE_KEY,
   TRANSLATION_CACHE_KEY,
   DEEP_ARTICLE_CACHE_KEY,
   STUDIO_AI_CACHE_KEY,
+  VIDEO_HIGHLIGHTS_CACHE_KEY,
+  LINEUPS_CACHE_KEY,
 ] as const;
 
 const CACHE_KEY_PREFIXES = [
   STANDINGS_CACHE_PREFIX,
+  LIVE_STANDINGS_CACHE_PREFIX,
+  LEAGUE_LEADERS_CACHE_PREFIX,
   MATH_ANALYTICS_CACHE_PREFIX,
 ] as const;
 
@@ -154,7 +169,13 @@ export function inspectPortalCacheStatus(
         totalBytes += (k.length + val.length) * 2;
       }
       if (k.startsWith(MATH_ANALYTICS_CACHE_PREFIX)) analyticsEntries += 1;
-      if (k.startsWith(STANDINGS_CACHE_PREFIX)) standingsEntries += 1;
+      if (
+        k.startsWith(STANDINGS_CACHE_PREFIX) ||
+        k.startsWith(LIVE_STANDINGS_CACHE_PREFIX) ||
+        k.startsWith(LEAGUE_LEADERS_CACHE_PREFIX)
+      ) {
+        standingsEntries += 1;
+      }
     }
   }
 
@@ -274,6 +295,33 @@ export function writeStoredThemeMode(
   if (!store) return;
   try {
     store.setItem(USER_THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readStoredNewsViewMode(
+  customStorage?: StorageLike
+): NewsLayoutMode {
+  const store = resolveStorage(customStorage);
+  if (!store) return 'grid';
+  try {
+    const raw = store.getItem(USER_NEWS_VIEW_MODE_STORAGE_KEY);
+    if (raw === 'grid' || raw === 'list') return raw;
+    return 'grid';
+  } catch {
+    return 'grid';
+  }
+}
+
+export function writeStoredNewsViewMode(
+  mode: NewsLayoutMode,
+  customStorage?: StorageLike
+): void {
+  const store = resolveStorage(customStorage);
+  if (!store) return;
+  try {
+    store.setItem(USER_NEWS_VIEW_MODE_STORAGE_KEY, mode);
   } catch {
     // Ignore storage quota errors
   }

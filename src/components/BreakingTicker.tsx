@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import type {
   Language,
@@ -14,17 +14,20 @@ interface BreakingTickerProps {
   picks: MatchPick[];
   analyticsMap: Record<string, MatchMathAnalytics>;
   lang: Language;
+  isTranslating?: boolean;
   onSelectArticle: (article: NewsArticle) => void;
   onSelectMatch: (pick: MatchPick) => void;
 }
 
 function TickerItemButton({
   item,
+  isTranslating = false,
   onSelectArticle,
   onSelectMatch,
   isDuplicate = false,
 }: {
   item: TickerItem;
+  isTranslating?: boolean;
   onSelectArticle: (article: NewsArticle) => void;
   onSelectMatch: (pick: MatchPick) => void;
   isDuplicate?: boolean;
@@ -100,19 +103,38 @@ function TickerItemButton({
       <span className="text-[12px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] transition-colors">
         {item.text}
       </span>
+      {isTranslating && item.isTranslating && (
+        <span
+          data-testid={isDuplicate ? undefined : 'translating-pill'}
+          className="px-1.5 py-0.5 rounded-full bg-[#0A84FF]/12 border border-[#0A84FF]/25 text-[9px] font-semibold text-[#0A84FF] animate-pulse"
+        >
+          Tłumaczenie...
+        </span>
+      )}
     </button>
   );
 }
 
-export function BreakingTicker({
+export const BreakingTicker = memo(function BreakingTicker({
   articles,
   picks,
   analyticsMap,
   lang,
+  isTranslating = false,
   onSelectArticle,
   onSelectMatch,
 }: BreakingTickerProps) {
   const t = TRANSLATIONS[lang];
+  const [isTabHidden, setIsTabHidden] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.hidden : false
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibility = () => setIsTabHidden(document.hidden);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
 
   const items = useMemo(
     () =>
@@ -163,8 +185,12 @@ export function BreakingTicker({
         >
           <div
             data-testid="ticker-marquee-track"
+            data-marquee-paused={isTabHidden ? 'true' : 'false'}
             className="ticker-marquee-track items-center"
-            style={{ animationDuration: `${durationSeconds}s` }}
+            style={{
+              animationDuration: `${durationSeconds}s`,
+              animationPlayState: isTabHidden ? 'paused' : undefined,
+            }}
           >
             {/* Primary Interactive Track */}
             <div className="flex items-center gap-2 pr-4 shrink-0">
@@ -172,6 +198,7 @@ export function BreakingTicker({
                 <div key={item.id} className="inline-flex items-center gap-2 shrink-0">
                   <TickerItemButton
                     item={item}
+                    isTranslating={isTranslating}
                     onSelectArticle={onSelectArticle}
                     onSelectMatch={onSelectMatch}
                   />
@@ -202,6 +229,7 @@ export function BreakingTicker({
                 >
                   <TickerItemButton
                     item={item}
+                    isTranslating={isTranslating}
                     onSelectArticle={onSelectArticle}
                     onSelectMatch={onSelectMatch}
                     isDuplicate
@@ -222,4 +250,4 @@ export function BreakingTicker({
       </div>
     </div>
   );
-}
+});

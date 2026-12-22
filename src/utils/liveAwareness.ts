@@ -12,6 +12,17 @@ import {
   computeBaselineMatchAnalytics,
   sortMatchPicksByMode,
 } from '../../services/mathAnalytics';
+import {
+  articleNeedsTranslation,
+  getArticleDisplayTitle,
+  getTransferDisplayTitle,
+} from '../../services/translator';
+import { resolveTransferClubRelation } from '../../services/transferFilter';
+import {
+  filterMensMatches,
+  filterMensNewsArticles,
+  filterMensTransfers,
+} from '../../services/mensFootballFilter';
 
 function formatPolandTimeHHMM(iso: string): string {
   const date = new Date(iso);
@@ -64,6 +75,7 @@ export type TickerItem =
       tag: string;
       text: string;
       timeAgo: string;
+      isTranslating?: boolean;
     };
 
 export interface DynamicIslandData {
@@ -177,10 +189,12 @@ export function buildTickerItems(params: {
   maxHeadlines?: number;
 }): TickerItem[] {
   const { articles, picks, analyticsMap, lang, maxHeadlines = 10 } = params;
+  const safeArticles = filterMensNewsArticles(articles);
+  const safePicks = filterMensMatches(picks);
   const items: TickerItem[] = [];
 
   // 1. Currently active ESPN live matches
-  const liveMatches = picks.filter((p) => p.matchState === 'in').slice(0, 4);
+  const liveMatches = safePicks.filter((p) => p.matchState === 'in').slice(0, 4);
   for (const match of liveMatches) {
     const home = resolveClubDisplay(
       match.homeClubId,
@@ -206,7 +220,7 @@ export function buildTickerItems(params: {
   }
 
   // 2. Top mathematical Value Pick of the day
-  const topValue = selectTopValuePick(picks, analyticsMap, lang);
+  const topValue = selectTopValuePick(safePicks, analyticsMap, lang);
   if (topValue) {
     const edge = topValue.analytics.bestValue.edgePct;
     const edgeText = edge >= 0 ? `+${edge}%` : `${edge}%`;
@@ -222,7 +236,7 @@ export function buildTickerItems(params: {
   }
 
   // 3. Latest translated headlines (prioritize breaking, then freshest)
-  const prioritized = [...articles].sort((a, b) => {
+  const prioritized = [...safeArticles].sort((a, b) => {
     if (a.isBreaking !== b.isBreaking) return a.isBreaking ? -1 : 1;
     return a.minutesAgo - b.minutesAgo;
   });
@@ -231,7 +245,7 @@ export function buildTickerItems(params: {
   let addedHeadlines = 0;
   for (const article of prioritized) {
     if (addedHeadlines >= maxHeadlines) break;
-    const headline = (article.title[lang] || article.title.en || '').trim();
+    const headline = getArticleDisplayTitle(article, lang).trim();
     if (!headline) continue;
     const norm = headline.toLowerCase();
     if (seenTitles.has(norm)) continue;
@@ -240,9 +254,8 @@ export function buildTickerItems(params: {
     const primaryClub = article.clubIds[0]
       ? CLUBS_BY_ID[article.clubIds[0]]
       : undefined;
-    const league = LEAGUES_BY_ID[article.leagueId];
-    const tag =
-      primaryClub?.name ?? league?.name[lang] ?? article.sourceName ?? 'Football';
+    // NEVER invent a fake club tag — if no club in title, use clean publisher name
+    const tag = primaryClub?.name ?? article.sourceName ?? 'News';
 
     items.push({
       id: `ticker-news-${article.id}`,
@@ -251,6 +264,7 @@ export function buildTickerItems(params: {
       tag,
       text: headline,
       timeAgo: article.publishedAgo[lang],
+      isTranslating: lang === 'pl' && articleNeedsTranslation(article, 'pl'),
     });
     addedHeadlines++;
   }
@@ -269,8 +283,10 @@ export function buildDynamicIslandData(params: {
   lang: Language;
 }): DynamicIslandData {
   const { articles, picks, analyticsMap, lang } = params;
+  const safeArticles = filterMensNewsArticles(articles);
+  const safePicks = filterMensMatches(picks);
 
-  const ranked = [...articles].sort((a, b) => {
+  const ranked = [...safeArticles].sort((a, b) => {
     if (Boolean(a.isBreaking) !== Boolean(b.isBreaking)) {
       return a.isBreaking ? -1 : 1;
     }
@@ -281,8 +297,8 @@ export function buildDynamicIslandData(params: {
   });
 
   const topStories = ranked.slice(0, 4);
-  const topValuePick = selectTopValuePick(picks, analyticsMap, lang);
-  const liveMatches = picks.filter((p) => p.matchState === 'in');
+  const topValuePick = selectTopValuePick(safePicks, analyticsMap, lang);
+  const liveMatches = safePicks.filter((p) => p.matchState === 'in');
 
   return {
     topStories,
@@ -304,12 +320,15 @@ export function buildLivePulseTimeline(params: {
   nowMs?: number;
 }): LivePulseEntry[] {
   const { articles, transfers, picks, lang, nowMs = Date.now() } = params;
+  const safeArticles = filterMensNewsArticles(articles);
+  const safeTransfers = filterMensTransfers(transfers);
+  const safePicks = filterMensMatches(picks);
   const entries: LivePulseEntry[] = [];
   const todayKey = toPolandDateKey(new Date(nowMs));
   const ms24h = 24 * 60 * 60 * 1000;
 
   // 1. News within ~24h (up to 14 latest)
-  const freshNews = [...articles]
+  const freshNews = [...safeArticles]
     .filter((a) => a.minutesAgo <= 24 * 60)
     .sort((a, b) => a.minutesAgo - b.minutesAgo)
     .slice(0, 14);
@@ -317,7 +336,7 @@ export function buildLivePulseTimeline(params: {
   for (const article of freshNews) {
     const pubTs = nowMs - Math.max(0, article.minutesAgo) * 60_000;
     const club = article.clubIds[0] ? CLUBS_BY_ID[article.clubIds[0]] : undefined;
-    const league = LEAGUES_BY_ID[article.leagueId];
+    const metaLabel = club?.name ?? article.sourceName;
     entries.push({
       id: `pulse-news-${article.id}`,
       kind: 'news',
@@ -325,27 +344,30 @@ export function buildLivePulseTimeline(params: {
       isLive: false,
       timeLabel: formatPolandTimeHHMM(new Date(pubTs).toISOString()) || article.publishedAgo[lang],
       categoryLabel: lang === 'pl' ? 'News' : 'News',
-      title: article.title[lang],
-      subtitle: `${club?.name ?? league?.name[lang] ?? article.sourceName} · ${article.publishedAgo[lang]}`,
+      title: getArticleDisplayTitle(article, lang),
+      subtitle: `${metaLabel} · ${article.publishedAgo[lang]}`,
       metaTag: article.sourceName,
       article,
     });
   }
 
-  // 2. Transfers (up to 10)
-  const freshTransfers = transfers.slice(0, 10);
+  // 2. Transfers (up to 10) — NEVER invent fake "Club → Club" when title has no clubs!
+  const freshTransfers = safeTransfers.slice(0, 10);
   for (let i = 0; i < freshTransfers.length; i++) {
     const tr = freshTransfers[i];
-    // Spread timestamps subtly across recent hours if publishedAgo isn't exact ISO
     const estimatedMinutesAgo = Math.min(20 * 60, 18 + i * 37);
     const ts = nowMs - estimatedMinutesAgo * 60_000;
-    const toClub = resolveClubDisplay(tr.toClubId, tr.toClub, CLUBS_BY_ID, lang);
-    const fromClub = resolveClubDisplay(
-      tr.fromClubId,
-      tr.fromClub,
-      CLUBS_BY_ID,
-      lang
-    );
+    const relation = resolveTransferClubRelation(tr);
+    let clubPart = '';
+    if (relation.kind === 'move') {
+      clubPart = `${relation.fromClub.name} → ${relation.toClub.name}`;
+    } else if (relation.kind === 'departure') {
+      clubPart = `${relation.fromClub.name} → ${relation.targetLabel[lang]}`;
+    } else if (relation.kind === 'single') {
+      clubPart = `${relation.label[lang]}: ${relation.club.name}`;
+    }
+
+    const subtitleParts = [clubPart, tr.sourceName].filter(Boolean);
 
     entries.push({
       id: `pulse-transfer-${tr.id}`,
@@ -359,15 +381,15 @@ export function buildLivePulseTimeline(params: {
           : lang === 'pl'
             ? 'Transfer'
             : 'Transfer',
-      title: tr.headline?.[lang] ?? `${tr.playerName} → ${toClub.name}`,
-      subtitle: `${fromClub.name} → ${toClub.name} · ${tr.fee[lang]}`,
+      title: getTransferDisplayTitle(tr, lang) || tr.playerName,
+      subtitle: subtitleParts.join(' · '),
       metaTag: `${tr.reliability}/10`,
       transfer: tr,
     });
   }
 
   // 3. Today's & Live Match Kickoffs (within 24h window or matching today's Poland date)
-  const relevantMatches = picks
+  const relevantMatches = safePicks
     .filter((p) => {
       if (p.matchState === 'in') return true;
       if (p.dateKey && p.dateKey === todayKey) return true;

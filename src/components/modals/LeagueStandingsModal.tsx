@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw, Trophy, X } from 'lucide-react';
+import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type {
   Language,
   LeagueId,
@@ -12,6 +12,9 @@ import {
   fetchLeagueStandings,
   readStandingsCache,
 } from '../../../services/directFeeds';
+import { LeagueLogo } from '../LeagueLogo';
+import { TeamCrest } from '../TeamCrest';
+import { Shimmer } from '../ui/Skeletons';
 
 interface LeagueStandingsModalProps {
   isOpen: boolean;
@@ -35,39 +38,6 @@ function getZoneBarClass(zone: StandingZone): string {
   }
 }
 
-function StandingsClubLogo({
-  name,
-  shortName,
-  logoUrl,
-}: {
-  name: string;
-  shortName: string;
-  logoUrl?: string;
-}) {
-  const [failed, setFailed] = useState(false);
-
-  if (!logoUrl || failed) {
-    return (
-      <span
-        aria-hidden="true"
-        className="w-6 h-6 rounded-full bg-black/[0.06] dark:bg-white/[0.09] text-[#515154] dark:text-[#D1D1D6] font-mono-num text-[9px] font-bold inline-flex items-center justify-center shrink-0"
-      >
-        {shortName.slice(0, 3)}
-      </span>
-    );
-  }
-
-  return (
-    <img
-      src={logoUrl}
-      alt={name}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-5 h-5 sm:w-6 sm:h-6 object-contain shrink-0 dark:drop-shadow-[0_0_2px_rgba(255,255,255,0.28)]"
-      loading="lazy"
-    />
-  );
-}
 
 export function LeagueStandingsModal({
   isOpen,
@@ -166,7 +136,7 @@ export function LeagueStandingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/55 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/55 backdrop-blur-md ios-backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-labelledby="standings-modal-title"
@@ -175,13 +145,29 @@ export function LeagueStandingsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full sm:max-w-3xl max-h-[90vh] sm:max-h-[86vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#12131A]/95 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_30px_90px_rgba(0,0,0,0.45)] overflow-hidden">
+      <div className="ios-sheet-enter relative w-full max-w-[calc(100vw-24px)] sm:max-w-3xl max-h-[90dvh] sm:max-h-[86dvh] flex flex-col rounded-[26px] sm:rounded-[28px] bg-[#F5F5F7]/95 dark:bg-[#12131A]/95 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_30px_90px_rgba(0,0,0,0.45)] overflow-hidden">
+        {/* Mobile iOS Bottom-Sheet Drag Handle */}
+        <div
+          className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="sheet-drag-handle"
+            className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+          />
+        </div>
+
         {/* Sticky Apple Sheet Header */}
-        <div className="px-5 sm:px-7 pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4 shrink-0">
+        <div className="px-5 sm:px-7 pt-3.5 sm:pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4 shrink-0">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-[#0A84FF]/15 text-[#0A84FF] flex items-center justify-center shrink-0">
-                <Trophy className="w-5 h-5" aria-hidden="true" />
+              <div className="w-11 h-11 rounded-2xl bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.10] flex items-center justify-center shrink-0">
+                <LeagueLogo
+                  leagueId={activeLeagueId}
+                  logoUrl={activeData?.leagueLogoUrl}
+                  name={activeMeta?.name[lang]}
+                  size="md"
+                />
               </div>
               <div className="min-w-0">
                 <h2
@@ -238,13 +224,18 @@ export function LeagueStandingsModal({
                   aria-selected={active}
                   data-testid={`standings-league-${league.id}`}
                   onClick={() => setActiveLeagueId(league.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.35)]'
                       : 'bg-black/[0.05] dark:bg-white/[0.06] text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.09] dark:hover:bg-white/[0.11]'
                   }`}
                 >
-                  {league.name[lang]}
+                  <LeagueLogo
+                    leagueId={league.id}
+                    name={league.name[lang]}
+                    size="xs"
+                  />
+                  <span>{league.name[lang]}</span>
                 </button>
               );
             })}
@@ -258,8 +249,20 @@ export function LeagueStandingsModal({
               {Array.from({ length: 10 }, (_, idx) => (
                 <div
                   key={idx}
-                  className="h-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] animate-pulse"
-                />
+                  className="h-11 px-3 rounded-xl bg-white/75 dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Shimmer className="w-5 h-3.5 rounded-full shrink-0" />
+                    <Shimmer className="w-6 h-6 rounded-full shrink-0" />
+                    <Shimmer className="h-3.5 w-32 sm:w-44 rounded-full" />
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <Shimmer className="h-3.5 w-6 rounded-full hidden sm:block" />
+                    <Shimmer className="h-3.5 w-6 rounded-full hidden sm:block" />
+                    <Shimmer className="h-3.5 w-8 rounded-full" />
+                    <Shimmer className="h-4 w-7 rounded-full" />
+                  </div>
+                </div>
               ))}
             </div>
           ) : errorMsg && !activeData ? (
@@ -326,10 +329,11 @@ export function LeagueStandingsModal({
                         </td>
                         <td className="py-2.5 px-1 sm:px-2">
                           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-                            <StandingsClubLogo
+                            <TeamCrest
                               name={row.teamName}
                               shortName={row.shortName}
                               logoUrl={row.logoUrl}
+                              size="sm"
                             />
                             <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                               {row.teamName}

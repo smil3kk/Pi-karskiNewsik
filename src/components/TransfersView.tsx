@@ -1,20 +1,17 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Bookmark,
   CheckCircle2,
-  ExternalLink,
+  ChevronRight,
   Flame,
   Heart,
   Radio,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import type {
   Language,
-  StudioItem,
-  TransferClubTag,
   TransferFilter,
-  TransferReliabilityTier,
   TransferRumor,
 } from '../types/portal';
 import { CLUBS_BY_ID } from '../data/catalog';
@@ -23,106 +20,55 @@ import {
   filterTransfers,
   isJournalistRadarTransfer,
 } from '../utils/portalLogic';
-import { resolveClubDisplay } from '../utils/clubResolver';
-import {
-  isBookmarked,
-  type SavedBookmarkItem,
-} from '../utils/readerBookmarks';
+import type { SavedBookmarkItem } from '../utils/readerBookmarks';
 import { getTransferReliabilityTier } from '../../services/transferParser';
+import {
+  extractPlayerNameFromTransfer,
+  getTransferCompactStatus,
+  resolveTransferClubRelation,
+} from '../../services/transferFilter';
+import {
+  getTransferDisplayTitle,
+  transferNeedsTranslation,
+} from '../../services/translator';
 import { LiveEmptyState } from './LiveDataState';
+import { TeamCrest } from './TeamCrest';
+import { TransferCardPhoto } from './TransferCardPhoto';
+import { EmptyFilterState } from './ui/EmptyFilterState';
 import { TransferCardSkeleton } from './ui/Skeletons';
 
 interface TransfersViewProps {
   lang: Language;
   transfers: TransferRumor[];
   isLoading: boolean;
+  isTranslating?: boolean;
   error: string | null;
   onFetchLive: () => void;
   followedClubIds: string[];
   myClubsOnly: boolean;
   onToggleMyClubsOnly: () => void;
-  onOpenStudio: (item: StudioItem) => void;
+  onSelectTransfer: (transfer: TransferRumor) => void;
   onManageClubs?: () => void;
   bookmarks: SavedBookmarkItem[];
   onToggleTransferBookmark: (transfer: TransferRumor) => void;
+  embedded?: boolean;
 }
 
-function resolveCardClubTags(
-  item: TransferRumor,
-  lang: Language
-): TransferClubTag[] {
-  if (item.mentionedClubs && item.mentionedClubs.length > 0) {
-    return item.mentionedClubs.slice(0, 4);
-  }
-
-  const fallbackTags: TransferClubTag[] = [];
-  const skipIds = new Set(['transfer-market', 'external-club', 'target-club']);
-  const candidates: Array<{ id?: string; name?: string }> = [
-    { id: item.fromClubId, name: item.fromClub },
-    { id: item.toClubId, name: item.toClub },
-  ];
-
-  for (const c of candidates) {
-    if (!c.id || skipIds.has(c.id)) continue;
-    if (c.name && (c.name === item.sourceName || c.name === 'Transfer Market' || c.name === 'Rynek transferowy')) {
-      continue;
-    }
-    const resolved = resolveClubDisplay(c.id, c.name, CLUBS_BY_ID, lang);
-    if (!fallbackTags.some((t) => t.id === resolved.id)) {
-      fallbackTags.push({
-        id: resolved.id,
-        name: resolved.name,
-        shortName: resolved.shortName,
-        primaryColor: resolved.primaryColor,
-        secondaryColor: resolved.secondaryColor,
-      });
-    }
-  }
-
-  return fallbackTags;
-}
-
-function getTierVisuals(tier: TransferReliabilityTier) {
-  if (tier === 'confirmed') {
-    return {
-      cardClass: 'glass-card-gold card-featured-glow',
-      statusPillClass:
-        'bg-[#FFB340]/16 dark:bg-[#FFB340]/18 text-[#9A5B00] dark:text-[#FFB340] border-[#FFB340]/35',
-      segmentActiveClass: 'bg-gradient-to-r from-[#FF9F0A] to-[#FFD60A]',
-      scoreTextClass: 'text-[#9A5B00] dark:text-[#FFB340]',
-    };
-  }
-  if (tier === 'reliable') {
-    return {
-      cardClass: 'glass-card card-interactive',
-      statusPillClass:
-        'bg-[#0A84FF]/14 dark:bg-[#0A84FF]/18 text-[#0060DF] dark:text-[#64B5FF] border-[#0A84FF]/30',
-      segmentActiveClass: 'bg-gradient-to-r from-[#0A84FF] to-[#38BDF8]',
-      scoreTextClass: 'text-[#0060DF] dark:text-[#64B5FF]',
-    };
-  }
-  return {
-    cardClass: 'glass-card card-interactive',
-    statusPillClass:
-      'bg-[#FF375F]/12 dark:bg-[#FF375F]/16 text-[#D70039] dark:text-[#FF6482] border-[#FF375F]/30',
-    segmentActiveClass: 'bg-gradient-to-r from-[#FF375F] to-[#FF6482]',
-    scoreTextClass: 'text-[#D70039] dark:text-[#FF6482]',
-  };
-}
-
-export function TransfersView({
+export const TransfersView = memo(function TransfersView({
   lang,
   transfers,
   isLoading,
+  isTranslating = false,
   error,
   onFetchLive,
   followedClubIds,
   myClubsOnly,
   onToggleMyClubsOnly,
-  onOpenStudio,
+  onSelectTransfer,
   onManageClubs,
   bookmarks,
   onToggleTransferBookmark,
+  embedded = false,
 }: TransfersViewProps) {
   const [activeFilter, setActiveFilter] = useState<TransferFilter>('all');
   const t = TRANSLATIONS[lang];
@@ -171,32 +117,49 @@ export function TransfersView({
     [transfers, activeFilter, myClubsOnly, followedClubIds]
   );
 
-  const filterPills: Array<{
-    id: Extract<TransferFilter, 'all' | 'confirmed' | 'reliable' | 'journalists'>;
-    label: string;
-    count: number;
-    accent: 'sapphire' | 'gold' | 'indigo';
-  }> = [
-    { id: 'all', label: t.transfers.filterAll, count: counts.all, accent: 'sapphire' },
-    {
-      id: 'confirmed',
-      label: t.transfers.filterConfirmed,
-      count: counts.confirmed,
-      accent: 'gold',
-    },
-    {
-      id: 'reliable',
-      label: t.transfers.filterReliable,
-      count: counts.reliable,
-      accent: 'sapphire',
-    },
-    {
-      id: 'journalists',
-      label: t.transfers.filterJournalists,
-      count: counts.journalists,
-      accent: 'indigo',
-    },
-  ];
+  const bookmarkedTransferIds = useMemo(
+    () =>
+      new Set(bookmarks.filter((b) => b.kind === 'transfer').map((b) => b.id)),
+    [bookmarks]
+  );
+
+  const filterPills = useMemo<
+    Array<{
+      id: Extract<TransferFilter, 'all' | 'confirmed' | 'reliable' | 'journalists'>;
+      label: string;
+      count: number;
+      accent: 'sapphire' | 'gold';
+    }>
+  >(
+    () => [
+      { id: 'all', label: t.transfers.filterAll, count: counts.all, accent: 'sapphire' },
+      {
+        id: 'confirmed',
+        label: t.transfers.filterConfirmed,
+        count: counts.confirmed,
+        accent: 'gold',
+      },
+      {
+        id: 'reliable',
+        label: t.transfers.filterReliable,
+        count: counts.reliable,
+        accent: 'sapphire',
+      },
+      {
+        id: 'journalists',
+        label: t.transfers.filterJournalists,
+        count: counts.journalists,
+        accent: 'sapphire',
+      },
+    ],
+    [
+      t.transfers.filterAll,
+      t.transfers.filterConfirmed,
+      t.transfers.filterReliable,
+      t.transfers.filterJournalists,
+      counts,
+    ]
+  );
 
   const resetAllFilters = () => {
     setActiveFilter('all');
@@ -204,32 +167,34 @@ export function TransfersView({
   };
 
   return (
-    <div className="space-y-7">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="space-y-1.5">
-          <h1 className="font-display font-bold text-3xl sm:text-4xl tracking-[-0.03em] text-[#1D1D1F] dark:text-[#F5F5F7]">
-            {t.transfers.title}
-          </h1>
-          <p className="text-sm sm:text-base text-[#515154] dark:text-[#A1A1AA] max-w-3xl">
-            {t.transfers.subtitle}
-          </p>
-        </div>
-
-        {transfers.length > 0 && (
-          <div
-            data-testid="transfers-count"
-            className="font-mono-num text-xs text-[#86868B] dark:text-[#8E8E93] shrink-0"
-          >
-            {t.transfers.resultsCount}{' '}
-            <span className="text-[#0A84FF] font-bold">{filtered.length}</span>{' '}
-            {t.transfers.ofTotal}{' '}
-            <span className="text-[#1D1D1F] dark:text-white font-semibold">
-              {transfers.length}
-            </span>
+    <div className={embedded ? 'space-y-6' : 'space-y-8'}>
+      {/* Standalone Header (hidden when embedded inside Raport Dnia hub to avoid duplicate headings) */}
+      {!embedded && (
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-2">
+            <h1 className="font-display font-bold text-3xl sm:text-4xl leading-[1.12] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {t.transfers.title}
+            </h1>
+            <p className="text-sm sm:text-base text-[#515154] dark:text-[#A1A1AA] max-w-3xl">
+              {t.transfers.subtitle}
+            </p>
           </div>
-        )}
-      </div>
+
+          {transfers.length > 0 && (
+            <div
+              data-testid="transfers-count"
+              className="font-mono-num text-xs text-[#86868B] dark:text-[#8E8E93] shrink-0"
+            >
+              {t.transfers.resultsCount}{' '}
+              <span className="text-[#1D1D1F] dark:text-white font-bold">{filtered.length}</span>{' '}
+              {t.transfers.ofTotal}{' '}
+              <span className="text-[#515154] dark:text-[#CBD5E1] font-semibold">
+                {transfers.length}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {isLoading && transfers.length === 0 ? (
         <TransferCardSkeleton count={6} />
@@ -244,7 +209,7 @@ export function TransfersView({
       ) : (
         <>
           {/* Sleek Apple Filter Pills Bar + Favorite Clubs iOS Switch */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-black/[0.07] dark:border-white/[0.08]">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-black/[0.06] dark:border-white/[0.06]">
             <div
               role="group"
               aria-label="Transfer reliability filter"
@@ -254,10 +219,8 @@ export function TransfersView({
                 const active = activeFilter === pill.id;
                 const activeClass =
                   pill.accent === 'gold'
-                    ? 'bg-[#FFB340] text-[#1D1D1F] shadow-[0_8px_20px_-8px_rgba(255,179,64,0.85)] border-transparent'
-                    : pill.accent === 'indigo'
-                      ? 'bg-[#5E5CE6] text-white shadow-[0_8px_20px_-8px_rgba(94,92,230,0.8)] border-transparent'
-                      : 'bg-[#0A84FF] text-white shadow-[0_8px_20px_-8px_rgba(10,132,255,0.8)] border-transparent';
+                    ? 'bg-[#FFB340] text-[#1D1D1F] shadow-[0_8px_20px_-8px_rgba(255,179,64,0.75)] border-transparent'
+                    : 'bg-[#0A84FF] text-white shadow-[0_8px_20px_-8px_rgba(10,132,255,0.75)] border-transparent';
 
                 return (
                   <button
@@ -266,10 +229,10 @@ export function TransfersView({
                     data-testid={`transfer-filter-${pill.id}`}
                     onClick={() => setActiveFilter(pill.id)}
                     aria-pressed={active}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] whitespace-nowrap cursor-pointer ${
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold border transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] whitespace-nowrap cursor-pointer ${
                       active
                         ? activeClass
-                        : 'bg-black/[0.04] hover:bg-black/[0.07] dark:bg-white/[0.055] dark:hover:bg-white/[0.1] border-black/[0.06] dark:border-white/[0.09] text-[#515154] dark:text-[#C7C7CC]'
+                        : 'bg-black/[0.04] hover:bg-black/[0.07] dark:bg-white/[0.055] dark:hover:bg-white/[0.1] border-black/[0.06] hover:border-black/[0.14] dark:border-white/[0.09] dark:hover:border-white/[0.16] text-[#515154] dark:text-[#C7C7CC]'
                     }`}
                   >
                     {pill.id === 'confirmed' && (
@@ -304,10 +267,10 @@ export function TransfersView({
               }`}
             >
               <Heart
-                className={`w-4 h-4 ${
+                className={`w-4 h-4 transition-colors ${
                   myClubsOnly
                     ? 'text-[#FF375F] fill-[#FF375F]'
-                    : 'text-[#FF375F]'
+                    : 'text-[#86868B] dark:text-[#8E8E93]'
                 }`}
                 aria-hidden="true"
               />
@@ -339,243 +302,316 @@ export function TransfersView({
           </div>
 
           {filtered.length === 0 ? (
-            <div className="rounded-[24px] glass-card p-10 text-center space-y-3">
-              <h2 className="font-display font-bold text-xl text-[#1D1D1F] dark:text-white">
-                {t.transfers.emptyTitle}
-              </h2>
-              <p className="text-sm text-[#515154] dark:text-[#A1A1AA] max-w-md mx-auto">
-                {myClubsOnly && followedClubIds.length === 0
+            <EmptyFilterState
+              testId="transfers-empty-filter-state"
+              icon={<Radio className="w-5 h-5" aria-hidden="true" />}
+              title={t.transfers.emptyTitle}
+              description={
+                myClubsOnly && followedClubIds.length === 0
                   ? t.transfers.favoriteClubsEmptyHint
-                  : t.transfers.emptyDesc}
-              </p>
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  data-testid="transfers-reset-filters"
-                  onClick={resetAllFilters}
-                  className="inline-flex items-center px-5 py-2.5 rounded-full bg-[#0A84FF] text-white text-xs font-semibold cursor-pointer"
-                >
-                  {t.transfers.resetFilters}
-                </button>
-                {myClubsOnly && onManageClubs && (
+                  : t.transfers.emptyDesc
+              }
+              lang={lang}
+              resetLabel={lang === 'pl' ? 'Wyczyść filtry' : 'Clear filters'}
+              resetTestId="transfers-reset-filters"
+              onReset={resetAllFilters}
+              secondaryAction={
+                myClubsOnly && onManageClubs ? (
                   <button
                     type="button"
                     onClick={onManageClubs}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.09] text-xs font-semibold text-[#1D1D1F] dark:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11] border border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold text-[#1D1D1F] dark:text-white transition-all duration-150 active:scale-[0.97] cursor-pointer"
                   >
                     <Heart className="w-3.5 h-3.5 text-[#FF375F]" aria-hidden="true" />
                     <span>{t.transfers.manageFavorites}</span>
                   </button>
-                )}
-              </div>
-            </div>
+                ) : undefined
+              }
+            />
           ) : (
             <div
               data-testid="transfers-grid"
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"
             >
               {filtered.map((item) => {
-                const tier = getTransferReliabilityTier(item);
-                const visuals = getTierVisuals(tier);
-                const clubTags = resolveCardClubTags(item, lang);
-                const saved = isBookmarked(bookmarks, 'transfer', item.id);
-                const headline = item.headline?.[lang] ?? item.playerName;
-                const snippet = item.aiJustification?.[lang] ?? item.sourceNote[lang];
-                const reliabilityReason = item.reliabilityReason?.[lang];
+                const compactStatus = getTransferCompactStatus(item);
+                const clubRelation = resolveTransferClubRelation(item);
+                const detectedPlayer =
+                  item.detectedPlayerName ||
+                  extractPlayerNameFromTransfer(item) ||
+                  null;
+                const saved = bookmarkedTransferIds.has(item.id);
+                const headline = getTransferDisplayTitle(item, lang);
+                const pendingTranslation =
+                  lang === 'pl' &&
+                  isTranslating &&
+                  transferNeedsTranslation(item, 'pl');
                 const feeLabel = item.fee[lang];
                 const showFeeBadge =
                   Boolean(feeLabel) &&
                   feeLabel !== 'Negocjacje' &&
                   feeLabel !== 'In talks' &&
                   feeLabel !== 'Undisclosed';
+
                 const statusLabel =
-                  tier === 'confirmed'
-                    ? t.transfers.statusConfirmed
-                    : tier === 'reliable'
-                      ? t.transfers.statusReliable
+                  compactStatus === 'official'
+                    ? t.transfers.statusOfficial
+                    : compactStatus === 'talks'
+                      ? t.transfers.statusTalks
                       : t.transfers.statusRumor;
+
+                const statusPillClass =
+                  compactStatus === 'official'
+                    ? 'bg-[#FFB340] text-[#1D1D1F] border-transparent shadow-[0_6px_16px_-6px_rgba(255,179,64,0.8)]'
+                    : compactStatus === 'talks'
+                      ? 'bg-[#0A84FF]/92 text-white border-white/15'
+                      : 'bg-[#0B0C12]/82 text-white/95 border-white/15';
+
+                const cardFrameClass =
+                  compactStatus === 'official'
+                    ? 'glass-card-gold card-featured-glow'
+                    : 'glass-card card-interactive';
 
                 return (
                   <article
                     key={item.id}
                     data-testid="transfer-card"
-                    data-tier={tier}
-                    className={`rounded-[24px] p-5 sm:p-6 flex flex-col justify-between gap-4 ${visuals.cardClass}`}
+                    data-status={compactStatus}
+                    className={`h-full min-w-0 group cv-transfer-card relative rounded-3xl overflow-hidden flex flex-col glass-spotlight ${cardFrameClass}`}
                   >
-                    <div className="space-y-3.5">
-                      {/* Top row: Status Pill (Gold / Sapphire / Coral) + Relative Time + Bookmark */}
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          data-testid="transfer-status-pill"
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold tracking-[0.03em] border ${visuals.statusPillClass}`}
-                        >
-                          {tier === 'confirmed' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          ) : tier === 'reliable' ? (
-                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{statusLabel}</span>
-                        </span>
+                    {/* Top-right Bookmark icon button (sibling of main button -> zero nested buttons) */}
+                    <button
+                      type="button"
+                      data-testid="transfer-bookmark-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleTransferBookmark(item);
+                      }}
+                      aria-pressed={saved}
+                      aria-label={`${
+                        saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
+                      }: ${headline}`}
+                      title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
+                      className={`absolute top-3 right-3 z-20 w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+                        saved
+                          ? 'bg-[#FFB340] border-transparent text-[#1D1D1F] shadow-[0_6px_16px_-4px_rgba(255,179,64,0.85)]'
+                          : 'bg-[#0B0C12]/78 hover:bg-[#0B0C12]/92 border-white/16 text-white/90'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 shrink-0 ${saved ? 'fill-current' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono-num text-[11px] text-[#86868B] dark:text-[#8E8E93]">
-                            {item.updatedAgo[lang]}
-                          </span>
-                          <button
-                            type="button"
-                            data-testid="transfer-bookmark-btn"
-                            onClick={() => onToggleTransferBookmark(item)}
-                            aria-pressed={saved}
-                            aria-label={`${
-                              saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
-                            }: ${headline}`}
-                            title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
-                            className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all active:scale-95 cursor-pointer shrink-0 ${
-                              saved
-                                ? 'bg-[#FFB340]/18 border-[#FFB340]/45 text-[#9A5B00] dark:text-[#FFB340]'
-                                : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.13] border-black/[0.06] dark:border-white/[0.09] text-[#6E6E73] dark:text-[#A1A1AA]'
-                            }`}
-                          >
-                            <Bookmark
-                              className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Translated Headline + Fee Accent */}
-                      <div className="space-y-1.5">
-                        <h2 className="font-display font-bold text-[17px] sm:text-lg leading-snug tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] text-balance line-clamp-3">
-                          {headline}
-                        </h2>
-                        {showFeeBadge && (
-                          <div className="inline-flex items-center gap-1.5 font-mono-num text-xs font-bold text-[#0A84FF]">
-                            <span>{feeLabel}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Extracted Club Tags Strip (120-Club Dictionary) + Journalist Attribution */}
-                      {(clubTags.length > 0 ||
-                        (item.matchedJournalists && item.matchedJournalists.length > 0)) && (
-                        <div
-                          data-testid="transfer-club-tags"
-                          className="flex flex-wrap items-center gap-1.5"
-                        >
-                          {clubTags.map((club) => (
-                            <span
-                              key={club.id}
-                              data-testid="transfer-club-tag"
-                              className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.05] dark:border-white/[0.09] text-[11px] font-semibold text-[#1D1D1F] dark:text-[#E4E4E7]"
-                            >
-                              <span
-                                className="w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-mono-num font-bold text-white shrink-0 shadow-xs"
-                                style={{
-                                  backgroundColor: club.primaryColor,
-                                }}
-                                aria-hidden="true"
-                              >
-                                {club.shortName.slice(0, 2)}
-                              </span>
-                              <span className="truncate max-w-[140px]">{club.name}</span>
-                            </span>
-                          ))}
-
-                          {item.matchedJournalists?.slice(0, 2).map((journalist) => (
-                            <span
-                              key={journalist}
-                              data-testid="transfer-journalist-tag"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5E5CE6]/12 dark:bg-[#5E5CE6]/20 border border-[#5E5CE6]/25 text-[11px] font-semibold text-[#4338CA] dark:text-[#A5B4FC]"
-                            >
-                              <Radio className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>{journalist}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Smooth 10-Segment Colored Reliability Meter */}
-                      <div
-                        data-testid="reliability-meter"
-                        className="rounded-2xl p-3 bg-black/[0.03] dark:bg-white/[0.035] border border-black/[0.045] dark:border-white/[0.07] space-y-2"
+                    {/* Clickable Card Surface -> Opens TransferDetailModal */}
+                    <button
+                      type="button"
+                      data-testid="transfer-card-trigger"
+                      onClick={() => onSelectTransfer(item)}
+                      aria-label={headline}
+                      className="w-full min-w-0 flex-1 flex flex-col text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0A84FF]"
+                    >
+                      {/* 16:10 Real Player Photo Header (RSS -> PL/EN Wikipedia -> Club Crest) */}
+                      <TransferCardPhoto
+                        transfer={item}
+                        clubRelation={clubRelation}
+                        alt={headline}
+                        aspectClass="aspect-[16/10]"
                       >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="text-[#6E6E73] dark:text-[#A1A1AA] font-medium">
-                            {t.transfers.reliabilityMeter}
+                        {/* Top-left overlay: Compact Status Pill + Reliability X/10 */}
+                        <div className="absolute left-3 right-12 top-3 z-10 flex flex-wrap items-center gap-1.5">
+                          <span
+                            data-testid="transfer-status-pill"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold tracking-[0.03em] border whitespace-nowrap shrink-0 ${statusPillClass}`}
+                          >
+                            {compactStatus === 'official' ? (
+                              <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            ) : compactStatus === 'talks' ? (
+                              <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Flame className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{statusLabel}</span>
                           </span>
-                          <span className={`font-mono-num font-bold ${visuals.scoreTextClass}`}>
+
+                          <span
+                            data-testid="transfer-reliability-pill"
+                            className="inline-flex items-center px-2 py-1 rounded-full bg-[#0B0C12]/80 border border-white/15 text-white font-mono-num tabular-nums text-[10.5px] font-bold whitespace-nowrap shrink-0"
+                          >
                             {item.reliability}/10
                           </span>
-                        </div>
 
-                        <div
-                          className="grid grid-cols-10 gap-1"
-                          role="meter"
-                          aria-valuemin={1}
-                          aria-valuemax={10}
-                          aria-valuenow={item.reliability}
-                          aria-label={`${t.transfers.reliabilityMeter}: ${item.reliability} / 10`}
-                        >
-                          {Array.from({ length: 10 }, (_, idx) => (
+                          {pendingTranslation && (
                             <span
-                              key={idx}
-                              data-filled={idx < item.reliability ? 'true' : 'false'}
-                              className={`h-1.5 rounded-full transition-all duration-300 ${
-                                idx < item.reliability
-                                  ? visuals.segmentActiveClass
-                                  : 'bg-black/[0.08] dark:bg-white/[0.11]'
-                              }`}
-                            />
-                          ))}
+                              data-testid="translating-pill"
+                              className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0B0C12]/80 border border-white/15 text-white/90 text-[9.5px] font-semibold animate-pulse whitespace-nowrap shrink-0"
+                            >
+                              Tłumaczenie...
+                            </span>
+                          )}
                         </div>
 
-                        {reliabilityReason && (
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] leading-snug">
-                            {reliabilityReason}
-                          </p>
-                        )}
+                        {/* Bottom photo overlay: Optional Price Pill (right) + Tier-1 Insider tag (left) */}
+                        <div className="absolute inset-x-3 bottom-2.5 z-10 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            {item.matchedJournalists && item.matchedJournalists.length > 0 && (
+                              <span
+                                data-testid="transfer-journalist-tag"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0B0C12]/82 border border-[#FFB340]/40 text-[#FFB340] text-[10.5px] font-semibold max-w-full truncate"
+                              >
+                                <Radio className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{item.matchedJournalists[0]}</span>
+                              </span>
+                            )}
+                          </div>
+
+                          {showFeeBadge && (
+                            <span
+                              data-testid="transfer-fee-pill"
+                              className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FFB340] text-[#1D1D1F] font-mono-num text-[11px] font-extrabold tracking-tight shadow-[0_6px_16px_-6px_rgba(255,179,64,0.85)] shrink-0"
+                            >
+                              {feeLabel}
+                            </span>
+                          )}
+                        </div>
+                      </TransferCardPhoto>
+
+                      {/* Compact 2-Second Scannable Card Body */}
+                      <div className="p-4 sm:p-5 flex-1 min-w-0 flex flex-col gap-3.5">
+                        <div className="space-y-1.5 min-w-0">
+                          {/* Player Name Kicker + Relative Time */}
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span
+                              data-testid="transfer-player-name"
+                              className={`text-xs font-bold tracking-[-0.01em] truncate min-w-0 ${
+                                detectedPlayer
+                                  ? 'text-[#0A84FF] dark:text-[#5AC8FA]'
+                                  : 'text-[#6E6E73] dark:text-[#8E8E93]'
+                              }`}
+                            >
+                              {detectedPlayer || item.sourceName}
+                            </span>
+                            <span className="font-mono-num tabular-nums text-[11px] text-[#86868B] dark:text-[#8E8E93] whitespace-nowrap shrink-0">
+                              {item.updatedAgo[lang]}
+                            </span>
+                          </div>
+
+                          {/* Crisp 2-line Rumour Headline */}
+                          <h2 className="font-display font-bold text-[16px] sm:text-[17px] leading-[1.2] tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] transition-colors line-clamp-2 text-balance">
+                            {headline}
+                          </h2>
+                        </div>
+
+                        {/* Clean Club Direction Badge + Quiet Source Footer */}
+                        <div className="mt-auto pt-3 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-2 min-w-0">
+                          <div
+                            data-testid="transfer-club-tags"
+                            className="min-w-0 flex items-center gap-1.5"
+                          >
+                            {clubRelation.kind === 'move' && (
+                              <span
+                                data-testid="transfer-club-move"
+                                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full apple-meta-tag text-[11px] font-semibold max-w-full"
+                              >
+                                <TeamCrest
+                                  clubId={clubRelation.fromClub.id}
+                                  name={clubRelation.fromClub.name}
+                                  shortName={clubRelation.fromClub.shortName}
+                                  primaryColor={clubRelation.fromClub.primaryColor}
+                                  secondaryColor={clubRelation.fromClub.secondaryColor}
+                                  size="xs"
+                                />
+                                <span className="truncate max-w-[82px]">
+                                  {clubRelation.fromClub.name}
+                                </span>
+                                <ArrowRight
+                                  className="w-3 h-3 text-[#86868B] dark:text-[#8E8E93] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <TeamCrest
+                                  clubId={clubRelation.toClub.id}
+                                  name={clubRelation.toClub.name}
+                                  shortName={clubRelation.toClub.shortName}
+                                  primaryColor={clubRelation.toClub.primaryColor}
+                                  secondaryColor={clubRelation.toClub.secondaryColor}
+                                  size="xs"
+                                />
+                                <span className="truncate max-w-[82px]">
+                                  {clubRelation.toClub.name}
+                                </span>
+                              </span>
+                            )}
+
+                            {clubRelation.kind === 'departure' && (
+                              <span
+                                data-testid="transfer-club-departure"
+                                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full apple-meta-tag text-[11px] font-semibold max-w-full"
+                              >
+                                <TeamCrest
+                                  clubId={clubRelation.fromClub.id}
+                                  name={clubRelation.fromClub.name}
+                                  shortName={clubRelation.fromClub.shortName}
+                                  primaryColor={clubRelation.fromClub.primaryColor}
+                                  secondaryColor={clubRelation.fromClub.secondaryColor}
+                                  size="xs"
+                                />
+                                <span className="truncate max-w-[100px]">
+                                  {clubRelation.fromClub.name}
+                                </span>
+                                <ArrowRight
+                                  className="w-3 h-3 text-[#86868B] dark:text-[#8E8E93] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate opacity-80 font-medium">
+                                  {clubRelation.targetLabel[lang]}
+                                </span>
+                              </span>
+                            )}
+
+                            {clubRelation.kind === 'single' && (
+                              <span
+                                data-testid="transfer-club-single"
+                                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full apple-meta-tag text-[11px] font-semibold max-w-full"
+                              >
+                                <TeamCrest
+                                  clubId={clubRelation.club.id}
+                                  name={clubRelation.club.name}
+                                  shortName={clubRelation.club.shortName}
+                                  primaryColor={clubRelation.club.primaryColor}
+                                  secondaryColor={clubRelation.club.secondaryColor}
+                                  size="xs"
+                                />
+                                <span className="opacity-70 font-medium shrink-0">
+                                  {clubRelation.label[lang]}:
+                                </span>
+                                <span className="truncate max-w-[115px]">
+                                  {clubRelation.club.name}
+                                </span>
+                              </span>
+                            )}
+
+                            {clubRelation.kind === 'none' && (
+                              <span className="text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                                {item.sourceName}
+                              </span>
+                            )}
+                          </div>
+
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#86868B] dark:text-[#8E8E93] shrink-0">
+                            {clubRelation.kind !== 'none' && (
+                              <span className="hidden sm:inline truncate max-w-[82px]">
+                                {item.sourceName}
+                              </span>
+                            )}
+                            <ChevronRight
+                              className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:text-[#0A84FF] transition-all shrink-0"
+                              aria-hidden="true"
+                            />
+                          </span>
+                        </div>
                       </div>
-
-                      {/* Concise Translated Context Snippet */}
-                      {snippet && snippet !== headline && (
-                        <p className="text-xs text-[#515154] dark:text-[#A1A1AA] leading-relaxed line-clamp-2">
-                          {snippet}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Bottom Action Row: Clickable Original Source Pill + Grafika IG/TT Button */}
-                    <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
-                      {item.sourceUrl ? (
-                        <a
-                          href={item.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="transfer-source-link"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-black/[0.05] dark:border-white/[0.08] text-[11px] font-semibold text-[#1D1D1F] dark:text-[#E4E4E7] transition-colors min-w-0 max-w-[54%]"
-                        >
-                          <span className="truncate">{item.sourceName}</span>
-                          <ExternalLink className="w-3 h-3 text-[#0A84FF] shrink-0" aria-hidden="true" />
-                        </a>
-                      ) : (
-                        <span className="inline-flex items-center px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[11px] font-semibold text-[#6E6E73] dark:text-[#A1A1AA] truncate max-w-[54%]">
-                          {item.sourceName}
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        data-testid="transfer-studio-btn"
-                        onClick={() => onOpenStudio({ type: 'transfer', data: item })}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0A84FF]/12 hover:bg-[#0A84FF] text-[#0060DF] dark:text-[#64B5FF] hover:text-white dark:hover:text-white border border-[#0A84FF]/25 hover:border-transparent text-xs font-semibold transition-all active:scale-[0.97] shrink-0 cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>{t.transfers.studioShortBtn}</span>
-                      </button>
-                    </div>
+                    </button>
                   </article>
                 );
               })}
@@ -585,4 +621,4 @@ export function TransfersView({
       )}
     </div>
   );
-}
+});

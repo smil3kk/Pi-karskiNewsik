@@ -1,5 +1,6 @@
 import type {
   Club,
+  ClubDirectoryGroupId,
   Language,
   LeagueId,
   NewsArticle,
@@ -14,6 +15,10 @@ import {
   parseTikTokScriptParts,
   resolveClubId,
 } from './clubResolver.ts';
+import {
+  findClubMatchesOrdered,
+  isRoundupHeadline,
+} from './clubMatcher.ts';
 import { getBrandHashtag, getBrandName } from '../../config/brand.ts';
 
 export type ReliabilityTone = 'low' | 'medium' | 'high';
@@ -49,6 +54,33 @@ export function matchesKeywords(
   return trackedKeywords.some((kw) => haystack.includes(kw.toLowerCase()));
 }
 
+function findMatchedFollowedClubForArticle(
+  article: NewsArticle,
+  followedClubIds: string[]
+): string | undefined {
+  if (followedClubIds.length === 0) return undefined;
+  const titlePl = article.titlePl ?? article.title.pl;
+  const titleEn = article.title.en;
+
+  // Never let a multi-match European roundup hijack "Tylko moje kluby"
+  if (isRoundupHeadline(titlePl) || isRoundupHeadline(titleEn)) {
+    return undefined;
+  }
+
+  const followedSet = new Set(followedClubIds);
+
+  // 1. Primary club (clubIds[0]) is a followed club
+  const primaryClubId = article.clubIds[0];
+  if (primaryClubId && followedSet.has(primaryClubId)) {
+    return primaryClubId;
+  }
+
+  // 2. Any followed club (or its star player/alias) explicitly mentioned in the TITLE (PL or EN)
+  const titleMatches = findClubMatchesOrdered(`${titlePl} ${titleEn}`);
+  const titleHit = titleMatches.find((m) => followedSet.has(m.clubId));
+  return titleHit?.clubId;
+}
+
 export function filterNewsArticles(
   articles: NewsArticle[],
   selectedLeague: LeagueId,
@@ -61,17 +93,19 @@ export function filterNewsArticles(
       return false;
     }
     if (myClubsOnly) {
-      const clubMatch = article.clubIds.some((id) => followedClubIds.includes(id));
-      const keywordMatch = matchesKeywords(
-        [
-          article.title.pl,
-          article.title.en,
-          article.teaser.pl,
-          article.teaser.en,
-          ...article.keywords,
-        ],
-        trackedKeywords
+      const clubMatch = Boolean(
+        findMatchedFollowedClubForArticle(article, followedClubIds)
       );
+      const titlePl = article.titlePl ?? article.title.pl;
+      const isRoundup =
+        isRoundupHeadline(titlePl) || isRoundupHeadline(article.title.en);
+      // Match tracked keywords strictly on Title + explicit keywords (never buried roundup footnotes)
+      const keywordMatch =
+        !isRoundup &&
+        matchesKeywords(
+          [titlePl, article.title.pl, article.title.en, ...article.keywords],
+          trackedKeywords
+        );
       if (!clubMatch && !keywordMatch) {
         return false;
       }
@@ -164,21 +198,21 @@ export function filterTransfers(
 export function filterClubs(
   clubs: Club[],
   searchQuery: string,
-  leagueFilter: LeagueId
+  leagueOrGroupFilter: LeagueId | ClubDirectoryGroupId
 ): Club[] {
-  const q = searchQuery.trim().toLowerCase();
+  const q = normalizeTextKey(searchQuery);
   return clubs.filter((club) => {
-    if (leagueFilter !== 'all' && leagueFilter !== 'ucl' && club.leagueId !== leagueFilter) {
-      return false;
+    if (leagueOrGroupFilter !== 'all' && leagueOrGroupFilter !== 'ucl') {
+      const groupMatch =
+        club.directoryGroup === leagueOrGroupFilter ||
+        club.leagueId === leagueOrGroupFilter;
+      if (!groupMatch) return false;
     }
     if (!q) return true;
-    return (
-      club.name.toLowerCase().includes(q) ||
-      club.shortName.toLowerCase().includes(q) ||
-      club.stadium.toLowerCase().includes(q) ||
-      club.country.pl.toLowerCase().includes(q) ||
-      club.country.en.toLowerCase().includes(q)
+    const haystack = normalizeTextKey(
+      `${club.name} ${club.displayNamePl ?? ''} ${club.shortName} ${club.stadium} ${club.country.pl} ${club.country.en}`
     );
+    return haystack.includes(q);
   });
 }
 
@@ -200,13 +234,21 @@ export function buildPersonalizedFeed(
   const feed: PersonalizedFeedItem[] = [];
 
   for (const article of articles) {
-    const matchedClubId = article.clubIds.find((id) => followedClubIds.includes(id));
-    const matchedKw = trackedKeywords.find((kw) =>
-      [article.title.pl, article.title.en, article.teaser.pl, article.teaser.en, ...article.keywords]
-        .join(' ')
-        .toLowerCase()
-        .includes(kw.toLowerCase())
+    const matchedClubId = findMatchedFollowedClubForArticle(
+      article,
+      followedClubIds
     );
+    const titlePl = article.titlePl ?? article.title.pl;
+    const isRoundup =
+      isRoundupHeadline(titlePl) || isRoundupHeadline(article.title.en);
+    const matchedKw = isRoundup
+      ? undefined
+      : trackedKeywords.find((kw) =>
+          [titlePl, article.title.pl, article.title.en, ...article.keywords]
+            .join(' ')
+            .toLowerCase()
+            .includes(kw.toLowerCase())
+        );
     if (matchedClubId || matchedKw) {
       const clubName = matchedClubId ? clubsById[matchedClubId]?.name : undefined;
       feed.push({

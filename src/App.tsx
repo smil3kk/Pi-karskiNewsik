@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DailyReportSubView,
   Language,
   LeagueId,
   MatchMathAnalytics,
   MatchPick,
   NewsArticle,
+  ProfileSheetTab,
   StudioItem,
   TabId,
   ThemeMode,
   ToastMessage,
   TransferRumor,
+  VideoHighlightItem,
+  YouTubeChannelConfig,
 } from './types/portal';
 import {
   CLUBS,
@@ -21,6 +25,7 @@ import {
 import { TRANSLATIONS } from './data/translations';
 import { addUniqueKeyword } from './utils/portalLogic';
 import { resolveClubDisplay } from './utils/clubResolver';
+import { selectTopValuePick } from './utils/liveAwareness';
 import {
   addBlacklistWord,
   applyBlacklistToNews,
@@ -70,22 +75,30 @@ import {
 import type { GroundedSource } from './utils/liveDataParser';
 import {
   fetchDirectFootballFeeds,
+  fetchEspnMatches,
   readDirectFeedsCache,
+  selectTopStories,
   writeDirectFeedsCache,
   type DirectFeedBundle,
 } from '../services/directFeeds';
 import {
+  articleNeedsTranslation,
+  purgeLegacyTranslationAndFeedCaches,
   translateArticlesBatchFree,
   translateTransfersBatchFree,
+  transferNeedsTranslation,
 } from '../services/translator';
 import {
-  fetchLiveFootballIntelligence,
-  mapIntelItemsToTransfers,
-  mapIntelItemToNewsArticle,
-  readLiveIntelligenceCache,
-  type LiveFootballIntelItem,
-  type LiveIntelligenceBundle,
-} from '../services/liveFootballEngine';
+  filterGenuineTransfers,
+  selectSpotlightTransfer,
+} from '../services/transferFilter';
+import {
+  deduplicateNewsArticles,
+  deduplicateTransfers,
+} from '../services/deduplicator';
+import { extractFreeInsiderRadarItems } from '../services/insiderRadar';
+import { resolveClubAmbientGlow } from '../services/ambientTheme';
+import { triggerHaptic } from './utils/haptics';
 import {
   computeBaselineMatchAnalytics,
   fetchMatchMathAnalytics,
@@ -106,36 +119,57 @@ import {
   buildLiveTabTitle,
   LIVE_TAB_TITLE_INTERVAL_MS,
 } from '../services/liveTabTitle';
+import {
+  DEFAULT_OFFICIAL_YOUTUBE_CHANNELS,
+  extractYouTubeChannelId,
+  fetchOfficialVideoHighlights,
+  readCustomGoalSiteUrl,
+  readCustomYouTubeChannels,
+  sanitizeHttpUrl,
+  writeCustomGoalSiteUrl,
+  writeCustomYouTubeChannels,
+} from '../services/videoHighlights';
+import {
+  filterMensMatches,
+  filterMensNewsArticles,
+  filterMensTransfers,
+} from '../services/mensFootballFilter';
 import { getBrandDocumentTitle, getBrandShortName } from '../config/brand';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { BreakingTicker } from './components/BreakingTicker';
 import { Navbar } from './components/Navbar';
-import { DynamicBreakingIsland } from './components/layout/DynamicBreakingIsland';
 import { LivePulseDrawer } from './components/layout/LivePulseDrawer';
-import { BookmarksDrawer } from './components/layout/BookmarksDrawer';
 import { HomeView } from './components/HomeView';
-import { TransfersView } from './components/TransfersView';
-import { LeaguesClubsView } from './components/LeaguesClubsView';
+import { DailyReportHubView } from './components/DailyReportHubView';
 import { StatsPicksView } from './components/StatsPicksView';
 import {
   ArticleReaderModal,
   type ReaderMode,
 } from './components/modals/ArticleReaderModal';
-import { MatchAnalyticsModal } from './components/modals/MatchAnalyticsModal';
+import {
+  MatchAnalyticsModal,
+  type MatchSheetTab,
+} from './components/modals/MatchAnalyticsModal';
+import { TransferDetailModal } from './components/modals/TransferDetailModal';
+import { ProfilePreferencesSheet } from './components/modals/ProfilePreferencesSheet';
 import { SpotlightSearchModal } from './components/modals/SpotlightSearchModal';
 import { SlipSimulatorDrawer } from './components/modals/SlipSimulatorDrawer';
 import { HitRateJournalModal } from './components/modals/HitRateJournalModal';
 import { ValueCalculatorPopover } from './components/modals/ValueCalculatorPopover';
+import { VideoTheaterModal } from './components/modals/VideoTheaterModal';
 import { SocialStudioModal } from './components/SocialStudioModal';
 import { LiveSyncBar } from './components/LiveDataState';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
+import { BackToTopButton } from './components/BackToTopButton';
 
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) and Dark Titanium mode on initial load
   const [lang, setLang] = useState<Language>('pl');
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredThemeMode());
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [reportSubView, setReportSubView] =
+    useState<DailyReportSubView>('digest');
   const [selectedLeague, setSelectedLeague] = useState<LeagueId>('all');
   const [myClubsOnly, setMyClubsOnly] = useState(false);
 
@@ -162,13 +196,11 @@ export default function App() {
   const matchRemindersRef = useRef<MatchReminder[]>(matchReminders);
   matchRemindersRef.current = matchReminders;
 
-  // Instant hydration from 15-minute direct RSS + ESPN cache & 30-minute Gemini Search Intel cache
-  const [initialCache] = useState<DirectFeedBundle | null>(() =>
-    readDirectFeedsCache()
-  );
-  const [initialIntelCache] = useState<LiveIntelligenceBundle | null>(() =>
-    readLiveIntelligenceCache()
-  );
+  // Immediately wipe broken legacy cache keys on startup, then hydrate from v4 cache (ZERO Gemini tokens)
+  const [initialCache] = useState<DirectFeedBundle | null>(() => {
+    purgeLegacyTranslationAndFeedCaches();
+    return readDirectFeedsCache();
+  });
 
   const [rssArticles, setRssArticles] = useState<NewsArticle[]>(
     () => initialCache?.articles ?? []
@@ -186,38 +218,44 @@ export default function App() {
     () => initialCache?.groundedSources ?? []
   );
 
-  const [intelItems, setIntelItems] = useState<LiveFootballIntelItem[]>(
-    () => initialIntelCache?.items ?? []
-  );
-  const [intelFetchedAt, setIntelFetchedAt] = useState<string | null>(
-    () => initialIntelCache?.fetchedAt ?? null
-  );
-  const [intelSources, setIntelSources] = useState<GroundedSource[]>(
-    () => initialIntelCache?.groundedSources ?? []
-  );
-  const [isLoadingIntel, setIsLoadingIntel] = useState(false);
-  const [intelError, setIntelError] = useState<string | null>(null);
-
   const [isLoadingLive, setIsLoadingLive] = useState(() => !initialCache);
+  const [isLoadingMatches, setIsLoadingMatches] = useState(
+    () => !initialCache || initialCache.picks.length === 0
+  );
+  const [isTranslatingFeed, setIsTranslatingFeed] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [matchesError, setMatchesError] = useState<string | null>(null);
   const [activeArticle, setActiveArticle] = useState<NewsArticle | null>(null);
+  const [activeTransfer, setActiveTransfer] = useState<TransferRumor | null>(null);
   const [readerInitialMode, setReaderInitialMode] = useState<ReaderMode>('summary');
   const [studioItem, setStudioItem] = useState<StudioItem | null>(null);
   const [isLivePulseOpen, setIsLivePulseOpen] = useState(false);
   const [bookmarks, setBookmarks] = useState<SavedBookmarkItem[]>(() =>
     readBookmarks()
   );
-  const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [profileSheetTab, setProfileSheetTab] = useState<ProfileSheetTab>('clubs');
   const [activeSheetMatchId, setActiveSheetMatchId] = useState<string | null>(null);
+  const [activeSheetInitialTab, setActiveSheetInitialTab] =
+    useState<MatchSheetTab>('lineups');
   const [loadingDeepMatchId, setLoadingDeepMatchId] = useState<string | null>(null);
-  const [analyzingMatchId, setAnalyzingMatchId] = useState<string | null>(null);
-  const [matchAiErrors, setMatchAiErrors] = useState<Record<string, string>>({});
   const [deepAnalyticsMap, setDeepAnalyticsMap] = useState<
     Record<string, MatchMathAnalytics>
   >({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [customGoalSiteUrl, setCustomGoalSiteUrl] = useState<string>(() =>
+    readCustomGoalSiteUrl()
+  );
+  const [customYouTubeChannels, setCustomYouTubeChannels] = useState<
+    YouTubeChannelConfig[]
+  >(() => readCustomYouTubeChannels());
+  const [videoHighlights, setVideoHighlights] = useState<VideoHighlightItem[]>([]);
+  const [isLoadingHighlights, setIsLoadingHighlights] = useState(false);
+  const [activeTheaterVideo, setActiveTheaterVideo] =
+    useState<VideoHighlightItem | null>(null);
   const didInitFetchRef = useRef(false);
+  const lastHighlightsKeyRef = useRef<string>('');
 
   const t = TRANSLATIONS[lang];
 
@@ -235,6 +273,20 @@ export default function App() {
     }
   }, [lang]);
 
+  // Sync document.hidden -> html.tab-hidden so marquee & pulsing CSS animations pause immediately when backgrounded
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncVisibilityClass = () => {
+      document.documentElement.classList.toggle('tab-hidden', document.hidden);
+    };
+    syncVisibilityClass();
+    document.addEventListener('visibilitychange', syncVisibilityClass);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibilityClass);
+      document.documentElement.classList.remove('tab-hidden');
+    };
+  }, []);
+
   useEffect(() => {
     const applyLiveTabTitle = () => {
       const ctx = liveTabContextRef.current;
@@ -247,9 +299,8 @@ export default function App() {
       document.title = title;
     };
 
-    applyLiveTabTitle();
-
-    const intervalId = window.setInterval(() => {
+    const tickLiveTitleAndScores = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const ctx = liveTabContextRef.current;
       const { title, liveMatch } = buildLiveTabTitle(
         ctx.matchPicks,
@@ -259,8 +310,8 @@ export default function App() {
       );
       document.title = title;
 
-      // When a live match is in progress and tab is open, silently pull fresh ESPN scores (0 Gemini tokens)
-      if (liveMatch && typeof document !== 'undefined' && !document.hidden) {
+      // When a live match is in progress and tab is visible, silently pull fresh ESPN scores (0 Gemini tokens)
+      if (liveMatch) {
         void fetchDirectFootballFeeds({ forceRefresh: true })
           .then((freshBundle) => {
             if (freshBundle.picks.length > 0) {
@@ -272,10 +323,42 @@ export default function App() {
             // Keep existing live score silently on transient network hiccup
           });
       }
-    }, LIVE_TAB_TITLE_INTERVAL_MS);
+    };
+
+    applyLiveTabTitle();
+
+    let intervalId: number | null = null;
+    const startPolling = () => {
+      if (intervalId !== null) return;
+      intervalId = window.setInterval(
+        tickLiveTitleAndScores,
+        LIVE_TAB_TITLE_INTERVAL_MS
+      );
+    };
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      startPolling();
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        tickLiveTitleAndScores();
+        startPolling();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      window.clearInterval(intervalId);
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibility);
       document.title = getBrandDocumentTitle(liveTabContextRef.current.lang);
     };
   }, [matchPicks, followedClubIds, lang]);
@@ -289,9 +372,89 @@ export default function App() {
     writeStoredThemeMode(theme);
   }, [theme]);
 
+  const ambientGlow = useMemo(
+    () => resolveClubAmbientGlow(followedClubIds, CLUBS_BY_ID),
+    [followedClubIds]
+  );
+
   useEffect(() => {
     writeStoredStringList(USER_CLUBS_STORAGE_KEY, followedClubIds);
   }, [followedClubIds]);
+
+  // Dynamic Club-Tinted Ambient Top Glow (softly matches #1 followed club or defaults to Apple Sapphire)
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--ambient-primary-rgb', ambientGlow.primaryRgb);
+    root.style.setProperty('--ambient-secondary-rgb', ambientGlow.secondaryRgb);
+    root.dataset.ambientClub = ambientGlow.clubId ?? 'default';
+  }, [ambientGlow]);
+
+  // Delegated GPU-friendly Cursor Spotlight across .glass-spotlight cards (auto-disabled on touch/mobile & reduced motion)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+
+    const touchMedia = window.matchMedia('(hover: none), (pointer: coarse)');
+    const motionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    let rafId = 0;
+    let isListening = false;
+    let pendingTarget: HTMLElement | null = null;
+    let pendingX = 0;
+    let pendingY = 0;
+
+    const flush = () => {
+      rafId = 0;
+      if (!pendingTarget || document.hidden) return;
+      const rect = pendingTarget.getBoundingClientRect();
+      pendingTarget.style.setProperty('--spot-x', `${Math.round(pendingX - rect.left)}px`);
+      pendingTarget.style.setProperty('--spot-y', `${Math.round(pendingY - rect.top)}px`);
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' || document.hidden) return;
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        '.glass-spotlight'
+      );
+      if (!target) return;
+      pendingTarget = target;
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flush);
+      }
+    };
+
+    const syncListener = () => {
+      const shouldDisable = touchMedia.matches || motionMedia.matches;
+      if (shouldDisable && isListening) {
+        window.removeEventListener('pointermove', handlePointerMove);
+        isListening = false;
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        pendingTarget = null;
+      } else if (!shouldDisable && !isListening) {
+        window.addEventListener('pointermove', handlePointerMove, { passive: true });
+        isListening = true;
+      }
+    };
+
+    syncListener();
+    touchMedia.addEventListener?.('change', syncListener);
+    motionMedia.addEventListener?.('change', syncListener);
+
+    return () => {
+      touchMedia.removeEventListener?.('change', syncListener);
+      motionMedia.removeEventListener?.('change', syncListener);
+      if (isListening) {
+        window.removeEventListener('pointermove', handlePointerMove);
+      }
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   useEffect(() => {
     writeStoredStringList(USER_KEYWORDS_STORAGE_KEY, trackedKeywords);
@@ -365,16 +528,52 @@ export default function App() {
   const loadDirectFeeds = useCallback(
     async (forceRefresh = false, silent = false) => {
       setIsLoadingLive(true);
+      setIsLoadingMatches(true);
       setLiveError(null);
+      setMatchesError(null);
       try {
-        const bundle = await fetchDirectFootballFeeds({ forceRefresh });
-        setRssArticles(bundle.articles);
-        setRssTransfers(bundle.transfers);
+        const bundle = await fetchDirectFootballFeeds({
+          forceRefresh,
+          onMatchesReady: (readyPicks) => {
+            setMatchPicks(readyPicks);
+            setMatchesError(null);
+            setIsLoadingMatches(false);
+          },
+        });
+        // Always REPLACE state cleanly (never append) with strictly filtered & 4-layer deduplicated feeds
+        setRssArticles(deduplicateNewsArticles(bundle.articles));
+        setRssTransfers(
+          deduplicateTransfers(filterGenuineTransfers(bundle.transfers))
+        );
         setMatchPicks(bundle.picks);
         setFetchedAt(bundle.fetchedAt);
         setGroundedSources(bundle.groundedSources);
-        if (!silent) {
-          showToast(TRANSLATIONS[lang].live.fetchedToast, 'sapphire');
+
+        if (bundle.picks.length > 0) {
+          setMatchesError(null);
+          if (!silent) {
+            showToast(
+              lang === 'pl'
+                ? `Pobrano ${bundle.picks.length} prawdziwych meczów z ESPN!`
+                : `Fetched ${bundle.picks.length} real matches from ESPN!`,
+              'sapphire'
+            );
+          }
+        } else {
+          const diag =
+            bundle.espnDiagnostic ||
+            (lang === 'pl'
+              ? 'ESPN zwróciło 0 meczów (brak zaplanowanych spotkań lub blokada CORS/sieci).'
+              : 'ESPN returned 0 matches (no scheduled fixtures or network/CORS block).');
+          setMatchesError(diag);
+          if (!silent) {
+            showToast(
+              lang === 'pl'
+                ? `Brak meczów z ESPN (0) — ${diag}`
+                : `No ESPN matches fetched (0) — ${diag}`,
+              'gold'
+            );
+          }
         }
       } catch (err) {
         const message =
@@ -382,50 +581,103 @@ export default function App() {
             ? err.message
             : 'Unable to reach live RSS or ESPN feeds.';
         setLiveError(message);
+        setMatchesError(message);
+        if (!silent) {
+          showToast(
+            lang === 'pl'
+              ? `Błąd pobierania danych ESPN: ${message}`
+              : `Live ESPN fetch error: ${message}`,
+            'gold'
+          );
+        }
       } finally {
         setIsLoadingLive(false);
+        setIsLoadingMatches(false);
       }
     },
     [lang, showToast]
   );
 
-  // Multi-Source Gemini Search Intelligence (30-min cache + X Tier-1 Journalist Radar)
-  const loadLiveIntelligence = useCallback(
+  // Dedicated fast ESPN match hydration (used on mount when RSS cache exists with 0 cached matches)
+  const hydrateEspnMatchesOnly = useCallback(
     async (forceRefresh = false, silent = false) => {
-      setIsLoadingIntel(true);
-      setIntelError(null);
+      setIsLoadingMatches(true);
+      setMatchesError(null);
       try {
-        const bundle = await fetchLiveFootballIntelligence({ forceRefresh });
-        setIntelItems(bundle.items);
-        setIntelFetchedAt(bundle.fetchedAt);
-        setIntelSources(bundle.groundedSources);
-        if (!silent) {
-          showToast(TRANSLATIONS[lang].insiderRadar.toastRefreshed, 'gold');
+        const espnResult = await fetchEspnMatches(forceRefresh);
+        setMatchPicks(espnResult.picks);
+        if (espnResult.picks.length > 0) {
+          setMatchesError(null);
+          const nowIso = new Date().toISOString();
+          setFetchedAt((prev) => prev ?? nowIso);
+          writeDirectFeedsCache({
+            articles: translationStateRef.current.rssArticles,
+            transfers: translationStateRef.current.rssTransfers,
+            picks: espnResult.picks,
+            fetchedAt: nowIso,
+            groundedSources: [
+              ...translationStateRef.current.groundedSources.filter(
+                (s) => !s.url.includes('espn.com/soccer/scoreboard')
+              ),
+              ...espnResult.sources.slice(0, 2),
+            ],
+          });
+          if (!silent) {
+            showToast(
+              lang === 'pl'
+                ? `Pobrano ${espnResult.picks.length} prawdziwych meczów z ESPN!`
+                : `Fetched ${espnResult.picks.length} real matches from ESPN!`,
+              'sapphire'
+            );
+          }
+        } else {
+          const diag =
+            espnResult.diagnosticError ||
+            (lang === 'pl'
+              ? 'ESPN zwróciło 0 meczów (brak zaplanowanych spotkań lub blokada CORS/sieci).'
+              : 'ESPN returned 0 matches (no scheduled fixtures or network/CORS block).');
+          setMatchesError(diag);
+          if (!silent) {
+            showToast(
+              lang === 'pl'
+                ? `Brak meczów z ESPN (0) — ${diag}`
+                : `No ESPN matches fetched (0) — ${diag}`,
+              'gold'
+            );
+          }
         }
       } catch (err) {
         const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to load Gemini Search Football Intelligence right now.';
-        setIntelError(message);
+          err instanceof Error ? err.message : 'ESPN network/CORS error.';
+        setMatchesError(message);
+        if (!silent) {
+          showToast(
+            lang === 'pl'
+              ? `Błąd ESPN: ${message}`
+              : `ESPN error: ${message}`,
+            'gold'
+          );
+        }
       } finally {
-        setIsLoadingIntel(false);
+        setIsLoadingMatches(false);
       }
     },
     [lang, showToast]
   );
 
-  // Auto-load direct RSS + ESPN if 15-min cache is empty/expired (ZERO Gemini calls on page load)
+  // Auto-load direct RSS + ESPN on initial page load (and always hydrate ESPN if cached picks were empty!)
   useEffect(() => {
     if (didInitFetchRef.current) return;
     didInitFetchRef.current = true;
     if (!initialCache) {
       void loadDirectFeeds(false, true);
+    } else if (initialCache.picks.length === 0) {
+      void hydrateEspnMatchesOnly(true, true);
     }
-  }, [initialCache, loadDirectFeeds]);
+  }, [initialCache, loadDirectFeeds, hydrateEspnMatchesOnly]);
 
-  // Free browser-side Google Translate (permanent localStorage cache, ZERO Gemini tokens):
-  // Translates EN feeds -> PL when lang='pl', and PL feeds -> EN when lang='en'.
+  // Free 3-layer client-side translator (Google gtx -> MyMemory -> AllOrigins Google; ZERO Gemini tokens):
+  // Progressive waves: Wave 1 = Hero + Top 10 visible stories FIRST -> Wave 2 = Transfers -> Wave 3 = Older articles.
   const translationStateRef = useRef({
     rssArticles,
     rssTransfers,
@@ -443,113 +695,225 @@ export default function App() {
   useEffect(() => {
     const currentArticles = translationStateRef.current.rssArticles;
     const currentTransfers = translationStateRef.current.rssTransfers;
-    if (currentArticles.length === 0 && currentTransfers.length === 0) return;
+    if (currentArticles.length === 0 && currentTransfers.length === 0) {
+      setIsTranslatingFeed(false);
+      return;
+    }
 
-    const needsArticleTranslation = currentArticles.some(
-      (a) =>
-        (a.originalLang ?? 'en') !== lang &&
-        !a.translatedLangs?.[lang] &&
-        !a.aiEnhanced
+    const needsArticleTranslation = currentArticles.some((a) =>
+      articleNeedsTranslation(a, lang)
     );
-    const needsTransferTranslation = currentTransfers.some(
-      (tr) => (tr.originalLang ?? 'en') !== lang
+    const needsTransferTranslation = currentTransfers.some((tr) =>
+      transferNeedsTranslation(tr, lang)
     );
-    if (!needsArticleTranslation && !needsTransferTranslation) return;
+    if (!needsArticleTranslation && !needsTransferTranslation) {
+      setIsTranslatingFeed(false);
+      return;
+    }
 
     const runKey = `${lang}::${fetchedAt ?? 'none'}::${currentArticles.length}::${currentTransfers.length}`;
     if (lastTranslationRunKeyRef.current === runKey) return;
     lastTranslationRunKeyRef.current = runKey;
 
-    let cancelled = false;
+    const signal = { cancelled: false };
+
+    const persistLatestBundle = (
+      latestArticles: NewsArticle[],
+      latestTransfers: TransferRumor[]
+    ) => {
+      if (!fetchedAt) return;
+      writeDirectFeedsCache({
+        articles: latestArticles,
+        transfers: latestTransfers,
+        picks: translationStateRef.current.matchPicks,
+        fetchedAt,
+        groundedSources: translationStateRef.current.groundedSources,
+      });
+    };
 
     const runFreeTranslation = async () => {
-      const [translatedArticles, translatedTransfers] = await Promise.all([
-        translateArticlesBatchFree(currentArticles, lang, {
-          concurrency: 4,
-          onItemTranslated: (updated) => {
-            if (cancelled) return;
-            setRssArticles((prev) =>
-              prev.map((a) => (a.id === updated.id ? updated : a))
-            );
-            setActiveArticle((curr) =>
-              curr && curr.id === updated.id ? updated : curr
-            );
-          },
-        }),
-        translateTransfersBatchFree(currentTransfers, lang, {
-          concurrency: 4,
-          onItemTranslated: (updated) => {
-            if (cancelled) return;
-            setRssTransfers((prev) =>
-              prev.map((tr) => (tr.id === updated.id ? updated : tr))
-            );
-          },
-        }),
-      ]);
+      setIsTranslatingFeed(true);
+      try {
+        // Compute priority IDs: Hero + Top 10 visible stories first so above-the-fold flips into Polish immediately!
+        const heroStory =
+          currentArticles.find((a) => a.isHero) ?? currentArticles[0];
+        const topTen = selectTopStories(
+          currentArticles.filter((a) => a.id !== heroStory?.id),
+          10
+        );
+        const priorityIds: string[] = [];
+        if (heroStory) priorityIds.push(heroStory.id);
+        for (const item of topTen) {
+          if (!priorityIds.includes(item.id)) priorityIds.push(item.id);
+        }
+        const prioritySet = new Set(priorityIds);
 
-      if (cancelled) return;
+        const priorityArticles = priorityIds
+          .map((id) => currentArticles.find((a) => a.id === id))
+          .filter((a): a is NewsArticle => Boolean(a));
+        const restArticles = currentArticles.filter((a) => !prioritySet.has(a.id));
 
-      setRssArticles(translatedArticles);
-      setRssTransfers(translatedTransfers);
-      if (fetchedAt) {
-        writeDirectFeedsCache({
-          articles: translatedArticles,
-          transfers: translatedTransfers,
-          picks: translationStateRef.current.matchPicks,
-          fetchedAt,
-          groundedSources: translationStateRef.current.groundedSources,
-        });
+        const articleMap = new Map<string, NewsArticle>(
+          currentArticles.map((a) => [a.id, a])
+        );
+        const transferMap = new Map<string, TransferRumor>(
+          currentTransfers.map((tr) => [tr.id, tr])
+        );
+
+        const spotlightTr = selectSpotlightTransfer(currentTransfers);
+
+        // Wave 0.5: Translate Spotlight Transfer immediately so the Hottest Transfer hero card flips into Polish right away
+        if (spotlightTr && transferNeedsTranslation(spotlightTr, lang) && !signal.cancelled) {
+          await translateTransfersBatchFree([spotlightTr], lang, {
+            concurrency: 2,
+            batchPauseMs: 120,
+            signal,
+            onItemTranslated: (updated) => {
+              if (signal.cancelled) return;
+              transferMap.set(updated.id, updated);
+              setRssTransfers((prev) =>
+                prev.map((tr) => (tr.id === updated.id ? updated : tr))
+              );
+            },
+          });
+        }
+
+        // Wave 1: Top 10 visible + Hero articles FIRST (max 2 concurrent + 180ms pause between batches)
+        if (priorityArticles.length > 0 && !signal.cancelled) {
+          await translateArticlesBatchFree(priorityArticles, lang, {
+            concurrency: 2,
+            batchPauseMs: 180,
+            priorityIds,
+            signal,
+            onItemTranslated: (updated) => {
+              if (signal.cancelled) return;
+              articleMap.set(updated.id, updated);
+              setRssArticles((prev) =>
+                prev.map((a) => (a.id === updated.id ? updated : a))
+              );
+              setActiveArticle((curr) =>
+                curr && curr.id === updated.id ? updated : curr
+              );
+            },
+          });
+
+          if (!signal.cancelled) {
+            const wave1Articles = deduplicateNewsArticles(
+              currentArticles.map((a) => articleMap.get(a.id) ?? a)
+            );
+            const wave1Transfers = deduplicateTransfers(
+              filterGenuineTransfers(
+                currentTransfers.map((tr) => transferMap.get(tr.id) ?? tr)
+              )
+            );
+            persistLatestBundle(wave1Articles, wave1Transfers);
+          }
+        }
+
+        // Wave 2: Remaining Transfers (progressive updates for Transfers tab + Radar)
+        const remainingTransfers = currentTransfers.filter(
+          (tr) => !spotlightTr || tr.id !== spotlightTr.id
+        );
+        if (remainingTransfers.length > 0 && !signal.cancelled) {
+          await translateTransfersBatchFree(remainingTransfers, lang, {
+            concurrency: 2,
+            batchPauseMs: 180,
+            signal,
+            onItemTranslated: (updated) => {
+              if (signal.cancelled) return;
+              transferMap.set(updated.id, updated);
+              setRssTransfers((prev) =>
+                prev.map((tr) => (tr.id === updated.id ? updated : tr))
+              );
+              setActiveTransfer((curr) =>
+                curr && curr.id === updated.id ? updated : curr
+              );
+            },
+          });
+
+          if (!signal.cancelled) {
+            // Post-translation 4-layer dedupe & strict title gate so English + Polish duplicates collapse immediately
+            const wave2Articles = deduplicateNewsArticles(
+              currentArticles.map((a) => articleMap.get(a.id) ?? a)
+            );
+            const wave2Transfers = deduplicateTransfers(
+              filterGenuineTransfers(
+                currentTransfers.map((tr) => transferMap.get(tr.id) ?? tr)
+              )
+            );
+            persistLatestBundle(wave2Articles, wave2Transfers);
+          }
+        }
+
+        // Wave 3: Remaining older articles further down the feed
+        if (restArticles.length > 0 && !signal.cancelled) {
+          await translateArticlesBatchFree(restArticles, lang, {
+            concurrency: 2,
+            batchPauseMs: 180,
+            signal,
+            onItemTranslated: (updated) => {
+              if (signal.cancelled) return;
+              articleMap.set(updated.id, updated);
+              setRssArticles((prev) =>
+                prev.map((a) => (a.id === updated.id ? updated : a))
+              );
+              setActiveArticle((curr) =>
+                curr && curr.id === updated.id ? updated : curr
+              );
+            },
+          });
+        }
+
+        if (signal.cancelled) return;
+
+        // ALWAYS run 4-layer deduplication + strict title-only transfer gate AFTER translation completes
+        const finalArticles = deduplicateNewsArticles(
+          currentArticles.map((a) => articleMap.get(a.id) ?? a)
+        );
+        const finalTransfers = deduplicateTransfers(
+          filterGenuineTransfers(
+            currentTransfers.map((tr) => transferMap.get(tr.id) ?? tr)
+          )
+        );
+        setRssArticles(finalArticles);
+        setRssTransfers(finalTransfers);
+        persistLatestBundle(finalArticles, finalTransfers);
+      } finally {
+        if (!signal.cancelled) {
+          setIsTranslatingFeed(false);
+        }
       }
     };
 
     void runFreeTranslation();
     return () => {
-      cancelled = true;
+      signal.cancelled = true;
+      // Allow re-running cleanly if interrupted by language switch or refresh
+      if (lastTranslationRunKeyRef.current === runKey) {
+        lastTranslationRunKeyRef.current = '';
+      }
     };
   }, [lang, fetchedAt, rssArticles.length, rssTransfers.length]);
 
-  // Build unified multi-source article list:
-  // Keep crisp HD RSS Hero photo + enrich 12 multi-source Gemini Search stories with matching RSS photography
-  const intelArticles: NewsArticle[] = intelItems.map((item, idx) => {
-    const matchedRss = rssArticles.find(
-      (r) =>
-        Boolean(r.imageUrl) &&
-        (r.leagueId === item.league ||
-          r.clubIds.some((cid) =>
-            item.clubTags.some((tag) => tag.toLowerCase().includes(cid.replace(/-/g, ' ')))
-          ))
-    );
-    return mapIntelItemToNewsArticle(item, idx, matchedRss?.imageUrl);
-  });
-
-  const rawArticles: NewsArticle[] = (() => {
-    if (rssArticles.length === 0) return intelArticles;
-    if (intelArticles.length === 0) return rssArticles;
-    const heroRss = rssArticles.find((a) => a.isHero && a.imageUrl) ?? rssArticles[0];
-    const nonHeroIntel = intelArticles.map((a) => ({ ...a, isHero: false }));
-    const seenIds = new Set<string>([heroRss.id, ...nonHeroIntel.map((a) => a.id)]);
-    const extraRss = rssArticles
-      .filter((a) => !seenIds.has(a.id))
-      .slice(0, 12)
-      .map((a) => ({ ...a, isHero: false }));
-    return [{ ...heroRss, isHero: true }, ...nonHeroIntel, ...extraRss];
-  })();
-
-  const intelTransfers = mapIntelItemsToTransfers(intelItems);
-  const rawTransfers: TransferRumor[] = (() => {
-    if (intelTransfers.length === 0) return rssTransfers;
-    const merged = [...intelTransfers, ...rssTransfers];
-    return merged.map((tr, idx) => ({ ...tr, isSpotlight: idx === 0 }));
-  })();
-
-  // Pure client-side Custom Blacklist ("Nie chcę tego widzieć") — zero API calls, instant across entire app
+  // Pure client-side Men's-Only Guard + Custom Blacklist ("Nie chcę tego widzieć") — zero API calls, instant across entire app
   const filteredNewsBundle = useMemo(
-    () => applyBlacklistToNews(rawArticles, blacklistKeywords),
-    [rawArticles, blacklistKeywords]
+    () =>
+      applyBlacklistToNews(
+        deduplicateNewsArticles(filterMensNewsArticles(rssArticles)),
+        blacklistKeywords
+      ),
+    [rssArticles, blacklistKeywords]
   );
-  const filteredTransfersBundle = useMemo(
-    () => applyBlacklistToTransfers(rawTransfers, blacklistKeywords),
-    [rawTransfers, blacklistKeywords]
+  const filteredTransfersBundle = useMemo(() => {
+    const strictTransfers = deduplicateTransfers(
+      filterGenuineTransfers(filterMensTransfers(rssTransfers))
+    );
+    return applyBlacklistToTransfers(strictTransfers, blacklistKeywords);
+  }, [rssTransfers, blacklistKeywords]);
+
+  const mensMatchPicks = useMemo(
+    () => filterMensMatches(matchPicks),
+    [matchPicks]
   );
 
   const articles = filteredNewsBundle.visible;
@@ -557,15 +921,31 @@ export default function App() {
   const blacklistHiddenCount =
     filteredNewsBundle.hiddenCount + filteredTransfersBundle.hiddenCount;
 
-  const combinedSources: GroundedSource[] = (() => {
+  // 100% Free RSS Tier-1 Insider Radar ("Radar Dziennikarzy X" — ZERO Gemini tokens)
+  const freeInsiderItems = useMemo(
+    () => extractFreeInsiderRadarItems(articles, transfers, 12),
+    [articles, transfers]
+  );
+
+  const radarUpdatedLabel = useMemo(() => {
+    if (!fetchedAt) return '';
+    const d = new Date(fetchedAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(lang === 'pl' ? 'pl-PL' : 'en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }, [fetchedAt, lang]);
+
+  const combinedSources: GroundedSource[] = useMemo(() => {
     const map = new Map<string, GroundedSource>();
-    for (const src of [...groundedSources, ...intelSources]) {
+    for (const src of groundedSources) {
       if (src?.url && !map.has(src.url)) {
         map.set(src.url, src);
       }
     }
     return Array.from(map.values()).slice(0, 8);
-  })();
+  }, [groundedSources]);
 
   const handleOpenArticle = useCallback(
     (article: NewsArticle, mode: ReaderMode = 'deep') => {
@@ -573,15 +953,6 @@ export default function App() {
       setActiveArticle(article);
     },
     []
-  );
-
-  const handleOpenIntelItem = useCallback(
-    (item: LiveFootballIntelItem) => {
-      const existing = intelArticles.find((a) => a.id === item.id);
-      setReaderInitialMode('summary');
-      setActiveArticle(existing ?? mapIntelItemToNewsArticle(item, 0));
-    },
-    [intelArticles]
   );
 
   // Persist on-demand Gemini article translation/summary into state & cache
@@ -611,34 +982,9 @@ export default function App() {
     [fetchedAt, rssTransfers, matchPicks, groundedSources, lang, showToast]
   );
 
-  // Persist on-demand Gemini match analysis into state & cache
-  const handleMatchAnalyzed = useCallback(
-    (updated: MatchPick) => {
-      setMatchPicks((prev) => {
-        const next = prev.map((p) => (p.id === updated.id ? updated : p));
-        if (fetchedAt) {
-          writeDirectFeedsCache({
-            articles: rssArticles,
-            transfers: rssTransfers,
-            picks: next,
-            fetchedAt,
-            groundedSources,
-          });
-        }
-        return next;
-      });
-      showToast(
-        lang === 'pl'
-          ? 'Wygenerowano analizę taktyczną meczu przez Gemini AI!'
-          : 'Generated tactical Gemini AI match analysis!',
-        'gold'
-      );
-    },
-    [fetchedAt, rssArticles, rssTransfers, groundedSources, lang, showToast]
-  );
-
   const handleToggleFollowClub = useCallback(
     (clubId: string) => {
+      triggerHaptic(10);
       const clubName = CLUBS.find((c) => c.id === clubId)?.name ?? clubId;
       setFollowedClubIds((prev) => {
         const removing = prev.includes(clubId);
@@ -713,8 +1059,87 @@ export default function App() {
     showToast(TRANSLATIONS[lang].blacklist.resetToast, 'sapphire');
   }, [lang, showToast]);
 
+  const handleSaveCustomGoalSiteUrl = useCallback(
+    (rawUrl: string): boolean => {
+      const trimmed = (rawUrl || '').trim();
+      if (!trimmed) {
+        writeCustomGoalSiteUrl('');
+        setCustomGoalSiteUrl('');
+        showToast(
+          lang === 'pl'
+            ? 'Usunięto skrót „Moja strona z golami”.'
+            : 'Removed custom goal-clips site shortcut.',
+          'sapphire'
+        );
+        return true;
+      }
+      const safe = sanitizeHttpUrl(trimmed);
+      if (!safe) return false;
+      const saved = writeCustomGoalSiteUrl(safe);
+      if (!saved) return false;
+      setCustomGoalSiteUrl(saved);
+      showToast(
+        lang === 'pl'
+          ? 'Zapisano skrót „Moja strona z golami”!'
+          : 'Saved custom goal-clips site shortcut!',
+        'sapphire'
+      );
+      return true;
+    },
+    [lang, showToast]
+  );
+
+  const handleAddYouTubeChannel = useCallback(
+    (idOrUrl: string, customLabel?: string): boolean => {
+      const channelId = extractYouTubeChannelId(idOrUrl);
+      if (!channelId) return false;
+      const existsInBuiltIn = DEFAULT_OFFICIAL_YOUTUBE_CHANNELS.some(
+        (c) => c.id === channelId
+      );
+      const existsInCustom = customYouTubeChannels.some(
+        (c) => c.id === channelId
+      );
+      if (existsInBuiltIn || existsInCustom) return false;
+      const label = (customLabel || '').trim() || 'YouTube Official';
+      const next: YouTubeChannelConfig[] = [
+        ...customYouTubeChannels,
+        { id: channelId, name: label },
+      ].slice(0, 8);
+      setCustomYouTubeChannels(next);
+      writeCustomYouTubeChannels(next);
+      lastHighlightsKeyRef.current = '';
+      showToast(
+        lang === 'pl'
+          ? `Dodano kanał YouTube: ${label}`
+          : `Added YouTube channel: ${label}`,
+        'sapphire'
+      );
+      return true;
+    },
+    [customYouTubeChannels, lang, showToast]
+  );
+
+  const handleRemoveYouTubeChannel = useCallback(
+    (channelId: string) => {
+      setCustomYouTubeChannels((prev) => {
+        const next = prev.filter((c) => c.id !== channelId);
+        writeCustomYouTubeChannels(next);
+        return next;
+      });
+      lastHighlightsKeyRef.current = '';
+      showToast(
+        lang === 'pl'
+          ? 'Usunięto kanał YouTube ze skrótów.'
+          : 'Removed custom YouTube channel.',
+        'gold'
+      );
+    },
+    [lang, showToast]
+  );
+
   const handleToggleSlipLeg = useCallback(
     (leg: SlipLeg) => {
+      triggerHaptic(10);
       setSlipLegs((prev) => {
         const res = toggleSlipLeg(prev, leg);
         showToast(
@@ -761,12 +1186,28 @@ export default function App() {
   }, []);
 
   const handleSelectTab = useCallback((tab: TabId) => {
+    triggerHaptic(10);
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleOpenReportTab = useCallback(
+    (subView: DailyReportSubView = 'digest') => {
+      setReportSubView(subView);
+      handleSelectTab('report');
+    },
+    [handleSelectTab]
+  );
+
+  const openProfileSheet = useCallback((tab: ProfileSheetTab = 'clubs') => {
+    triggerHaptic(10);
+    setProfileSheetTab(tab);
+    setIsProfileOpen(true);
+  }, []);
+
   const handleToggleNewsBookmark = useCallback(
     (article: NewsArticle) => {
+      triggerHaptic(10);
       setBookmarks((prev) => {
         const res = toggleNewsBookmark(prev, article);
         showToast(
@@ -783,6 +1224,7 @@ export default function App() {
 
   const handleToggleTransferBookmark = useCallback(
     (transfer: TransferRumor) => {
+      triggerHaptic(10);
       setBookmarks((prev) => {
         const res = toggleTransferBookmark(prev, transfer);
         showToast(
@@ -810,10 +1252,40 @@ export default function App() {
     showToast(TRANSLATIONS[lang].bookmarks.clearedToast, 'sapphire');
   }, [lang, showToast]);
 
-  // Pure-JS 30-second countdown refresh (zero network calls)
+  // Pure-JS 30-second countdown refresh (auto-pauses when browser tab is hidden)
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const start = () => {
+      if (timer !== null) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) setNowMs(Date.now());
+      }, 30_000);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      start();
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNowMs(Date.now());
+        start();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   // Persist match reminders in localStorage whenever they change
@@ -821,9 +1293,10 @@ export default function App() {
     writeMatchReminders(matchReminders);
   }, [matchReminders]);
 
-  // Lightweight 60-second background interval firing 15-minute pre-match alerts
+  // Lightweight 60-second reminder check (auto-pauses when tab is hidden, catches up on return)
   useEffect(() => {
     const checkDueReminders = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const now = Date.now();
       const due = findDueMatchReminders(
         matchRemindersRef.current,
@@ -848,14 +1321,43 @@ export default function App() {
       );
     };
 
+    let interval: number | null = null;
+    const start = () => {
+      if (interval !== null) return;
+      interval = window.setInterval(checkDueReminders, REMINDER_CHECK_INTERVAL_MS);
+    };
+    const stop = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+
     checkDueReminders();
-    const interval = window.setInterval(checkDueReminders, REMINDER_CHECK_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    if (typeof document === 'undefined' || !document.hidden) {
+      start();
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        checkDueReminders();
+        start();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [lang, showToast]);
 
   const handleToggleMatchReminder = useCallback(
     async (pick: MatchPick) => {
       if (!pick.kickoffIso) return;
+      triggerHaptic(10);
       const home = resolveClubDisplay(
         pick.homeClubId,
         pick.homeTeamName,
@@ -929,7 +1431,7 @@ export default function App() {
         if (cancelled) return;
         setDeepAnalyticsMap((prev) => ({ ...prev, [matchId]: analytics }));
       },
-      8
+      14
     );
 
     return () => {
@@ -978,111 +1480,79 @@ export default function App() {
   );
 
   const handleOpenMatchSheet = useCallback(
-    (pick: MatchPick) => {
+    (pick: MatchPick, initialTab: MatchSheetTab = 'lineups') => {
+      setActiveSheetInitialTab(initialTab);
       setActiveSheetMatchId(pick.id);
       void loadDeepForMatch(pick, false);
     },
     [loadDeepForMatch]
   );
 
-  const handleAnalyzeMatchAi = useCallback(
-    async (pick: MatchPick) => {
-      setAnalyzingMatchId(pick.id);
-      setMatchAiErrors((prev) => {
-        const next = { ...prev };
-        delete next[pick.id];
-        return next;
-      });
-
+  // Lazy-fetch free official YouTube RSS + ESPN match video highlights when user opens Matches tab or any Match Sheet
+  const loadVideoHighlights = useCallback(
+    async (forceRefresh = false) => {
+      setIsLoadingHighlights(true);
       try {
-        const home = resolveClubDisplay(
-          pick.homeClubId,
-          pick.homeTeamName,
-          CLUBS_BY_ID,
-          lang
+        const items = await fetchOfficialVideoHighlights(
+          matchPicks,
+          customYouTubeChannels,
+          { forceRefresh }
         );
-        const away = resolveClubDisplay(
-          pick.awayClubId,
-          pick.awayTeamName,
-          CLUBS_BY_ID,
-          lang
-        );
-        const league = LEAGUES_BY_ID[pick.leagueId];
-
-        const response = await fetch('/api/ai/match', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            homeTeam: home.name,
-            awayTeam: away.name,
-            leagueName: league?.name.en ?? pick.leagueId,
-            kickoff: pick.kickoff.en,
-            homeForm: pick.homeForm,
-            awayForm: pick.awayForm,
-            homeRecord: pick.homeRecord,
-            awayRecord: pick.awayRecord,
-            matchState: pick.matchState,
-            scoreline:
-              pick.matchState === 'in' || pick.matchState === 'post'
-                ? `${pick.homeScore ?? 0}-${pick.awayScore ?? 0}`
-                : undefined,
-          }),
-        });
-
-        const payload = (await response.json().catch(() => ({}))) as {
-          probabilities?: { home: number; draw: number; away: number };
-          confidence?: 1 | 2 | 3 | 4 | 5;
-          recommendedPick?: { pl: string; en: string };
-          rationale?: { pl: string; en: string };
-          keyStats?: { pl: string[]; en: string[] };
-          error?: string;
-        };
-
-        if (!response.ok) {
-          throw new Error(payload.error || `HTTP ${response.status}`);
-        }
-
-        const updated: MatchPick = {
-          ...pick,
-          probabilities: payload.probabilities ?? pick.probabilities,
-          confidence: payload.confidence ?? pick.confidence,
-          recommendedPick: payload.recommendedPick ?? pick.recommendedPick,
-          rationale: payload.rationale ?? pick.rationale,
-          keyStats: payload.keyStats?.pl?.length ? payload.keyStats : pick.keyStats,
-          keyStatBadge: payload.keyStats?.pl?.[0]
-            ? { pl: payload.keyStats.pl[0], en: payload.keyStats.en[0] }
-            : pick.keyStatBadge,
-          aiAnalyzed: true,
-        };
-        handleMatchAnalyzed(updated);
-      } catch (err) {
-        setMatchAiErrors((prev) => ({
-          ...prev,
-          [pick.id]:
-            err instanceof Error
-              ? err.message
-              : 'Unable to analyze match right now.',
-        }));
+        setVideoHighlights(items);
       } finally {
-        setAnalyzingMatchId(null);
+        setIsLoadingHighlights(false);
       }
     },
-    [lang, handleMatchAnalyzed]
+    [matchPicks, customYouTubeChannels]
   );
 
-  const spotlightTransfer =
-    transfers.find((tr) => tr.isSpotlight) ?? transfers[0] ?? null;
-  const pickOfDay =
-    matchPicks.find((p) => p.isPickOfDay) ?? matchPicks[0] ?? null;
+  useEffect(() => {
+    const shouldLoad = activeTab === 'stats' || activeSheetMatchId !== null;
+    if (!shouldLoad) return;
+    const channelSig = customYouTubeChannels.map((c) => c.id).sort().join(',');
+    const key = `${channelSig}::${matchPicks.length}`;
+    if (lastHighlightsKeyRef.current === key && videoHighlights.length > 0) {
+      return;
+    }
+    lastHighlightsKeyRef.current = key;
+    void loadVideoHighlights(false);
+  }, [
+    activeTab,
+    activeSheetMatchId,
+    customYouTubeChannels,
+    matchPicks.length,
+    videoHighlights.length,
+    loadVideoHighlights,
+  ]);
+
+  const spotlightTransfer = useMemo(
+    () => selectSpotlightTransfer(transfers),
+    [transfers]
+  );
+  const pickOfDay = useMemo(
+    () => mensMatchPicks.find((p) => p.isPickOfDay) ?? mensMatchPicks[0] ?? null,
+    [mensMatchPicks]
+  );
+  const topValuePick = useMemo(
+    () => selectTopValuePick(mensMatchPicks, analyticsByMatchId, lang),
+    [mensMatchPicks, analyticsByMatchId, lang]
+  );
 
   const hasLiveData =
-    articles.length > 0 || transfers.length > 0 || matchPicks.length > 0;
-  const hasTicker = articles.length > 0 || matchPicks.length > 0;
-  const hasLiveMatches = matchPicks.some((p) => p.matchState === 'in');
+    articles.length > 0 || transfers.length > 0 || mensMatchPicks.length > 0;
+  const hasTicker = articles.length > 0 || mensMatchPicks.length > 0;
+  const hasLiveMatches = useMemo(
+    () => mensMatchPicks.some((p) => p.matchState === 'in'),
+    [mensMatchPicks]
+  );
 
-  const activeSheetPick = activeSheetMatchId
-    ? matchPicks.find((p) => p.id === activeSheetMatchId) ?? null
-    : null;
+  const activeSheetPick = useMemo(
+    () =>
+      activeSheetMatchId
+        ? mensMatchPicks.find((p) => p.id === activeSheetMatchId) ?? null
+        : null,
+    [activeSheetMatchId, mensMatchPicks]
+  );
   const activeSheetAnalytics = activeSheetPick
     ? analyticsByMatchId[activeSheetPick.id] ?? null
     : null;
@@ -1092,14 +1562,15 @@ export default function App() {
       {/* 1. Pinned 34px Continuous Scrolling Top News Ticker */}
       <BreakingTicker
         articles={articles}
-        picks={matchPicks}
+        picks={mensMatchPicks}
         analyticsMap={analyticsByMatchId}
         lang={lang}
+        isTranslating={isTranslatingFeed}
         onSelectArticle={(article) => handleOpenArticle(article, 'summary')}
         onSelectMatch={handleOpenMatchSheet}
       />
 
-      {/* 2. Floating Translucent Apple Glass Nav + iOS Frosted Bottom Tab Bar */}
+      {/* 2. Floating Translucent Apple Glass Nav + Top-Right LIVE Corner Pill + iOS Frosted Bottom Tab Bar */}
       <Navbar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -1111,36 +1582,28 @@ export default function App() {
         isRefreshing={isLoadingLive}
         onRefreshLive={() => void loadDirectFeeds(true, false)}
         onOpenLivePulse={() => setIsLivePulseOpen(true)}
-        bookmarksCount={bookmarks.length}
-        onOpenBookmarks={() => setIsBookmarksOpen(true)}
+        onOpenProfile={() => openProfileSheet('clubs')}
         onOpenSpotlight={() => setIsSpotlightOpen(true)}
         hasLiveMatches={hasLiveMatches}
         hasTicker={hasTicker}
+        liveArticles={articles}
+        livePicks={mensMatchPicks}
+        analyticsMap={analyticsByMatchId}
+        isTranslating={isTranslatingFeed}
+        onOpenArticle={(article) => handleOpenArticle(article, 'summary')}
+        onOpenMatch={handleOpenMatchSheet}
       />
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-mobile-nav-safe md:pb-16 space-y-6">
-        {/* Centered Apple Dynamic Island Alert Pill below Navbar on Home */}
-        {activeTab === 'home' && hasLiveData && (
-          <DynamicBreakingIsland
-            articles={articles}
-            picks={matchPicks}
-            analyticsMap={analyticsByMatchId}
-            lang={lang}
-            onOpenArticle={(article) => handleOpenArticle(article, 'summary')}
-            onOpenMatch={handleOpenMatchSheet}
-            onOpenLivePulse={() => setIsLivePulseOpen(true)}
-          />
-        )}
-
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 pb-mobile-nav-safe md:pb-20 space-y-7">
         {hasLiveData && (
           <LiveSyncBar
             lang={lang}
-            fetchedAt={fetchedAt ?? intelFetchedAt}
+            fetchedAt={fetchedAt}
             counts={{
               news: articles.length,
               transfers: transfers.length,
-              matches: matchPicks.length,
+              matches: mensMatchPicks.length,
             }}
             groundedSources={combinedSources}
             isLoading={isLoadingLive}
@@ -1148,132 +1611,148 @@ export default function App() {
             onRefresh={() => void loadDirectFeeds(true, false)}
             onClearTranslations={() => {
               clearTranslationCache();
+              lastTranslationRunKeyRef.current = '';
               showToast(t.cachePopover.clearedTranslationsToast, 'sapphire');
+              void loadDirectFeeds(true, true);
             }}
             onClearAllCache={() => {
               clearAllPortalCaches();
+              lastTranslationRunKeyRef.current = '';
               setDeepAnalyticsMap({});
               showToast(t.cachePopover.clearedAllToast, 'gold');
               void loadDirectFeeds(true, false);
             }}
             blacklistHiddenCount={blacklistHiddenCount}
-            onOpenBlacklistSettings={() => handleSelectTab('clubs')}
+            onOpenBlacklistSettings={() => openProfileSheet('blacklist')}
           />
         )}
 
-        {activeTab === 'home' && (
-          <HomeView
-            lang={lang}
-            articles={articles}
-            intelItems={intelItems}
-            intelFetchedAt={intelFetchedAt}
-            isLoadingIntel={isLoadingIntel}
-            intelError={intelError}
-            onRefreshIntel={() => void loadLiveIntelligence(true, false)}
-            onOpenIntelItem={handleOpenIntelItem}
-            spotlightTransfer={spotlightTransfer}
-            pickOfDay={pickOfDay}
-            isLoading={isLoadingLive}
-            error={liveError}
-            onFetchLive={() => {
-              void loadDirectFeeds(true, false);
-            }}
-            selectedLeague={selectedLeague}
-            onSelectLeague={setSelectedLeague}
-            myClubsOnly={myClubsOnly}
-            onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-            followedClubIds={followedClubIds}
-            trackedKeywords={trackedKeywords}
-            onOpenArticle={handleOpenArticle}
-            onOpenStudio={setStudioItem}
-            onNavigateTab={handleSelectTab}
-            bookmarks={bookmarks}
-            onToggleNewsBookmark={handleToggleNewsBookmark}
-            onToggleTransferBookmark={handleToggleTransferBookmark}
-            onCopyArticleShare={handleCopyArticleShare}
-          />
-        )}
+        <div key={activeTab} className="tab-fade-up">
+          {activeTab === 'home' && (
+            <HomeView
+              lang={lang}
+              articles={articles}
+              transfers={transfers}
+              matches={mensMatchPicks}
+              insiderItems={freeInsiderItems}
+              lastUpdatedLabel={radarUpdatedLabel}
+              spotlightTransfer={spotlightTransfer}
+              pickOfDay={pickOfDay}
+              topValuePick={topValuePick}
+              isLoading={isLoadingLive}
+              isTranslating={isTranslatingFeed}
+              error={liveError}
+              onFetchLive={() => {
+                void loadDirectFeeds(true, false);
+              }}
+              selectedLeague={selectedLeague}
+              onSelectLeague={setSelectedLeague}
+              myClubsOnly={myClubsOnly}
+              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+              followedClubIds={followedClubIds}
+              trackedKeywords={trackedKeywords}
+              onOpenArticle={handleOpenArticle}
+              onOpenMatch={handleOpenMatchSheet}
+              onOpenStudio={setStudioItem}
+              onOpenReportTab={handleOpenReportTab}
+              onNavigateStats={() => handleSelectTab('stats')}
+              bookmarks={bookmarks}
+              onToggleNewsBookmark={handleToggleNewsBookmark}
+              onToggleTransferBookmark={handleToggleTransferBookmark}
+              onCopyArticleShare={handleCopyArticleShare}
+            />
+          )}
 
-        {activeTab === 'transfers' && (
-          <TransfersView
-            lang={lang}
-            transfers={transfers}
-            isLoading={isLoadingLive}
-            error={liveError}
-            onFetchLive={() => void loadDirectFeeds(true, false)}
-            followedClubIds={followedClubIds}
-            myClubsOnly={myClubsOnly}
-            onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-            onOpenStudio={setStudioItem}
-            onManageClubs={() => handleSelectTab('clubs')}
-            bookmarks={bookmarks}
-            onToggleTransferBookmark={handleToggleTransferBookmark}
-          />
-        )}
+          {activeTab === 'report' && (
+            <DailyReportHubView
+              lang={lang}
+              activeSubView={reportSubView}
+              onSelectSubView={setReportSubView}
+              articles={articles}
+              transfers={transfers}
+              isLoading={isLoadingLive}
+              isTranslating={isTranslatingFeed}
+              error={liveError}
+              onFetchLive={() => void loadDirectFeeds(true, false)}
+              followedClubIds={followedClubIds}
+              trackedKeywords={trackedKeywords}
+              myClubsOnly={myClubsOnly}
+              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+              onOpenArticle={handleOpenArticle}
+              onOpenTransfer={setActiveTransfer}
+              onManageClubs={() => openProfileSheet('clubs')}
+              bookmarks={bookmarks}
+              onToggleTransferBookmark={handleToggleTransferBookmark}
+              onNotify={showToast}
+            />
+          )}
 
-        {activeTab === 'clubs' && (
-          <LeaguesClubsView
-            lang={lang}
-            clubs={CLUBS}
-            articles={articles}
-            transfers={transfers}
-            isLoading={isLoadingLive}
-            error={liveError}
-            onFetchLive={() => void loadDirectFeeds(true, false)}
-            followedClubIds={followedClubIds}
-            onToggleFollowClub={handleToggleFollowClub}
-            trackedKeywords={trackedKeywords}
-            onAddKeyword={handleAddKeyword}
-            onRemoveKeyword={handleRemoveKeyword}
-            blacklistKeywords={blacklistKeywords}
-            blacklistHiddenCount={blacklistHiddenCount}
-            onAddBlacklistWord={handleAddBlacklistWord}
-            onRemoveBlacklistWord={handleRemoveBlacklistWord}
-            onResetBlacklistWords={handleResetBlacklistWords}
-            onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
-            onOpenStudio={setStudioItem}
-          />
-        )}
-
-        {activeTab === 'stats' && (
-          <StatsPicksView
-            lang={lang}
-            picks={matchPicks}
-            isLoading={isLoadingLive}
-            error={liveError}
-            onFetchLive={() => void loadDirectFeeds(true, false)}
-            onOpenStudio={setStudioItem}
-            onMatchAnalyzed={handleMatchAnalyzed}
-            sharedAnalyticsMap={analyticsByMatchId}
-            onOpenMatchSheet={handleOpenMatchSheet}
-            myClubsOnly={myClubsOnly}
-            onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-            followedClubIds={followedClubIds}
-            trackedKeywords={trackedKeywords}
-            slipLegs={slipLegs}
-            onToggleSlipLeg={handleToggleSlipLeg}
-            journalCount={journalSlips.length}
-            onOpenJournal={() => setIsJournalOpen(true)}
-            onOpenValueCalc={() => setIsValueCalcOpen(true)}
-            matchReminders={matchReminders}
-            onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
-            onCopyTopMatches={handleCopyTopMatches}
-          />
-        )}
+          {activeTab === 'stats' && (
+            <StatsPicksView
+              lang={lang}
+              picks={mensMatchPicks}
+              isLoading={isLoadingLive || isLoadingMatches}
+              error={matchesError ?? liveError}
+              onFetchLive={() => void loadDirectFeeds(true, false)}
+              onOpenStudio={setStudioItem}
+              sharedAnalyticsMap={analyticsByMatchId}
+              onOpenMatchSheet={handleOpenMatchSheet}
+              myClubsOnly={myClubsOnly}
+              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+              followedClubIds={followedClubIds}
+              trackedKeywords={trackedKeywords}
+              slipLegs={slipLegs}
+              onToggleSlipLeg={handleToggleSlipLeg}
+              journalCount={journalSlips.length}
+              onOpenJournal={() => setIsJournalOpen(true)}
+              onOpenValueCalc={() => setIsValueCalcOpen(true)}
+              matchReminders={matchReminders}
+              onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
+              onCopyTopMatches={handleCopyTopMatches}
+              onToggleFollowClub={handleToggleFollowClub}
+              videoHighlights={videoHighlights}
+              isLoadingHighlights={isLoadingHighlights}
+              onPlayVideo={setActiveTheaterVideo}
+              onRefreshHighlights={() => void loadVideoHighlights(true)}
+              onOpenVideoSettings={() => openProfileSheet('video')}
+              customGoalSiteUrl={customGoalSiteUrl}
+            />
+          )}
+        </div>
       </main>
 
-      {/* Clean Minimal Frosted Footer */}
-      <footer className="border-t border-black/[0.06] dark:border-white/[0.08] bg-white/60 dark:bg-[#0A0B0F]/70 backdrop-blur-xl pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-0 transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="space-y-1">
+      {/* Ultra-Clean Luxury Minimalist Footer */}
+      <footer
+        data-testid="app-footer"
+        className="border-t border-black/[0.06] dark:border-white/[0.06] bg-white/75 dark:bg-[#0A0B0F]/80 pb-24 md:pb-0 transition-colors"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3.5 sm:gap-4 min-w-0">
             <BrandLogo lang={lang} compact />
-            <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-              {t.footer.tagline}
-            </p>
+            <span
+              className="hidden sm:inline-block w-px h-3.5 bg-black/[0.08] dark:bg-white/[0.08]"
+              aria-hidden="true"
+            />
+            <span
+              data-testid="footer-live-indicator"
+              className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#6E6E73] dark:text-[#8E8E93] whitespace-nowrap"
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-[#30D158] shadow-[0_0_8px_rgba(48,209,88,0.65)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>{lang === 'pl' ? 'Dane na żywo' : 'Live data'}</span>
+            </span>
           </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-[#86868B] dark:text-[#71717A]">
-            <span>{t.footer.copyright}</span>
-          </div>
+
+          <button
+            type="button"
+            data-testid="footer-scroll-top"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/[0.04] hover:bg-black/[0.07] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-black/[0.06] hover:border-black/[0.14] dark:border-white/[0.06] dark:hover:border-white/[0.16] text-[11.5px] font-semibold text-[#515154] hover:text-[#1D1D1F] dark:text-[#A1A1AA] dark:hover:text-white transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap"
+          >
+            <span>{lang === 'pl' ? 'Wróć na górę ↑' : 'Back to top ↑'}</span>
+          </button>
         </div>
       </footer>
 
@@ -1282,6 +1761,7 @@ export default function App() {
         article={activeArticle}
         lang={lang}
         initialMode={readerInitialMode}
+        isTranslating={isTranslatingFeed}
         isBookmarked={Boolean(
           activeArticle && isBookmarked(bookmarks, 'news', activeArticle.id)
         )}
@@ -1290,6 +1770,18 @@ export default function App() {
         onClose={() => setActiveArticle(null)}
         onOpenStudio={setStudioItem}
         onArticleEnhanced={handleArticleEnhanced}
+      />
+
+      <TransferDetailModal
+        transfer={activeTransfer}
+        lang={lang}
+        isTranslating={isTranslatingFeed}
+        isBookmarked={Boolean(
+          activeTransfer && isBookmarked(bookmarks, 'transfer', activeTransfer.id)
+        )}
+        onToggleBookmark={handleToggleTransferBookmark}
+        onOpenStudio={setStudioItem}
+        onClose={() => setActiveTransfer(null)}
       />
 
       <SocialStudioModal
@@ -1310,24 +1802,48 @@ export default function App() {
         onClose={() => setIsLivePulseOpen(false)}
         articles={articles}
         transfers={transfers}
-        picks={matchPicks}
+        picks={mensMatchPicks}
         lang={lang}
         onSelectArticle={(article) => handleOpenArticle(article, 'summary')}
         onSelectMatch={handleOpenMatchSheet}
-        onSelectTransfer={() => handleSelectTab('transfers')}
+        onSelectTransfer={(tr) => {
+          handleOpenReportTab('transfers');
+          setActiveTransfer(tr);
+        }}
       />
 
-      {/* Offline "Zapisane na później" Bookmarks Drawer */}
-      <BookmarksDrawer
-        isOpen={isBookmarksOpen}
-        onClose={() => setIsBookmarksOpen(false)}
-        bookmarks={bookmarks}
+      {/* Apple Liquid Glass Profile & Preferences Sheet (Moje Kluby · Czarna lista · Zapisane) */}
+      <ProfilePreferencesSheet
+        isOpen={isProfileOpen}
+        activeTab={profileSheetTab}
+        onSelectTab={setProfileSheetTab}
+        onClose={() => setIsProfileOpen(false)}
         lang={lang}
+        clubs={CLUBS}
+        followedClubIds={followedClubIds}
+        onToggleFollowClub={handleToggleFollowClub}
+        trackedKeywords={trackedKeywords}
+        onAddKeyword={handleAddKeyword}
+        onRemoveKeyword={handleRemoveKeyword}
+        blacklistKeywords={blacklistKeywords}
+        blacklistHiddenCount={blacklistHiddenCount}
+        onAddBlacklistWord={handleAddBlacklistWord}
+        onRemoveBlacklistWord={handleRemoveBlacklistWord}
+        onResetBlacklistWords={handleResetBlacklistWords}
+        bookmarks={bookmarks}
         onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
-        onOpenTransfer={() => handleSelectTab('transfers')}
+        onOpenTransfer={(tr) => {
+          setIsProfileOpen(false);
+          setActiveTransfer(tr);
+        }}
         onOpenStudio={setStudioItem}
         onRemoveBookmark={handleRemoveBookmark}
-        onClearAll={handleClearAllBookmarks}
+        onClearAllBookmarks={handleClearAllBookmarks}
+        customGoalSiteUrl={customGoalSiteUrl}
+        onSaveCustomGoalSiteUrl={handleSaveCustomGoalSiteUrl}
+        customYouTubeChannels={customYouTubeChannels}
+        onAddYouTubeChannel={handleAddYouTubeChannel}
+        onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
       />
 
       {/* Global On-Demand Apple Match Sheet (Accessible from Ticker, Island, Pulse Drawer & Matches Tab) */}
@@ -1339,16 +1855,23 @@ export default function App() {
         )}
         lang={lang}
         nowMs={nowMs}
-        isAnalyzingAi={Boolean(
-          activeSheetPick && analyzingMatchId === activeSheetPick.id
-        )}
-        aiError={activeSheetPick ? matchAiErrors[activeSheetPick.id] : undefined}
+        initialTab={activeSheetInitialTab}
         onClose={() => setActiveSheetMatchId(null)}
         onRefreshDeep={(p) => void loadDeepForMatch(p, true)}
-        onAnalyzeAi={(p) => void handleAnalyzeMatchAi(p)}
         onOpenStudio={setStudioItem}
         slipLegs={slipLegs}
         onToggleSlipLeg={handleToggleSlipLeg}
+        videoHighlights={videoHighlights}
+        customGoalSiteUrl={customGoalSiteUrl}
+        onPlayVideo={setActiveTheaterVideo}
+        onNotify={showToast}
+      />
+
+      {/* Portaled 60 FPS On-Demand Dark Theater Video Player (YouTube No-Cookie Embed / ESPN HD MP4) */}
+      <VideoTheaterModal
+        video={activeTheaterVideo}
+        lang={lang}
+        onClose={() => setActiveTheaterVideo(null)}
       />
 
       {/* Floating Apple Dynamic Pill + Frosted-Glass Dry-Run Slip Simulator Drawer */}
@@ -1386,18 +1909,26 @@ export default function App() {
         lang={lang}
         articles={articles}
         transfers={transfers}
-        picks={matchPicks}
+        picks={mensMatchPicks}
         followedClubIds={followedClubIds}
         blacklistHiddenCount={blacklistHiddenCount}
         onClose={() => setIsSpotlightOpen(false)}
         onSelectArticle={(article) => handleOpenArticle(article, 'deep')}
-        onSelectTransfer={() => handleSelectTab('transfers')}
+        onSelectTransfer={(tr) => {
+          setIsSpotlightOpen(false);
+          setActiveTransfer(tr);
+        }}
         onSelectMatch={handleOpenMatchSheet}
       />
 
       <ToastStack
         toasts={toasts}
         onDismiss={dismissToast}
+        offsetAbovePill={slipLegs.length > 0 && !isSlipDrawerOpen}
+      />
+
+      <BackToTopButton
+        lang={lang}
         offsetAbovePill={slipLegs.length > 0 && !isSlipDrawerOpen}
       />
 

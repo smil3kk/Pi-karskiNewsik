@@ -15,7 +15,13 @@ import {
   getBrandWatermark,
   getBrandWordmarkParts,
 } from '../config/brand';
-import { CLUBS_BY_ID, LEAGUES } from '../src/data/catalog';
+import { ALL_COMPETITIONS, CLUBS_BY_ID } from '../src/data/catalog';
+import {
+  getClubCrestUrl,
+  getLeagueLogoUrl,
+  isDarkClubCrest,
+  isDarkLeagueLogo,
+} from '../config/crests';
 import { computeBaselineMatchAnalytics } from './mathAnalytics';
 import { formatClubLabel, resolveClubDisplay } from '../src/utils/clubResolver';
 
@@ -237,7 +243,7 @@ export function extractMatchValuePosterData(
   const effectiveAnalytics = analytics ?? computeBaselineMatchAnalytics(pick);
   const homeInfo = resolveClubDisplay(pick.homeClubId, pick.homeTeamName, clubsById, lang);
   const awayInfo = resolveClubDisplay(pick.awayClubId, pick.awayTeamName, clubsById, lang);
-  const leagueObj = LEAGUES.find((l) => l.id === pick.leagueId);
+  const leagueObj = ALL_COMPETITIONS.find((l) => l.id === pick.leagueId);
   const leagueName = leagueObj ? leagueObj.name[lang] : pick.leagueId.toUpperCase();
 
   // Choose highest-signal Sofascore streak (prefer TeamStreaks >= 60%, else H2H streaks, else Best Value sample)
@@ -294,8 +300,8 @@ export function extractMatchValuePosterData(
     awayShort: awayInfo.shortName,
     homeColor: homeInfo.primaryColor,
     awayColor: awayInfo.primaryColor,
-    homeLogoUrl: pick.homeLogoUrl,
-    awayLogoUrl: pick.awayLogoUrl,
+    homeLogoUrl: getClubCrestUrl(pick.homeClubId, pick.homeLogoUrl, homeInfo.name),
+    awayLogoUrl: getClubCrestUrl(pick.awayClubId, pick.awayLogoUrl, awayInfo.name),
     scorelineText,
     isLive,
     isHotMatch: effectiveAnalytics.isHotMatch,
@@ -633,15 +639,20 @@ function drawLabeledPill(
     height?: number;
     padX?: number;
     dotColor?: string;
+    logoImg?: HTMLImageElement | null;
+    logoDarkBacking?: boolean;
   }
 ): number {
   const height = opts.height ?? 48;
   const padX = opts.padX ?? 24;
-  const dotExtra = opts.dotColor ? 20 : 0;
+  const hasLogo = Boolean(opts.logoImg);
+  const logoBox = hasLogo ? Math.round(height * 0.66) : 0;
+  const prefixExtra = hasLogo ? logoBox + 12 : opts.dotColor ? 20 : 0;
+  const leftPad = hasLogo ? Math.max(12, padX - 8) : padX;
   ctx.save();
   ctx.font = opts.font;
   const textW = ctx.measureText(text).width;
-  const w = Math.ceil(textW + padX * 2 + dotExtra);
+  const w = Math.ceil(textW + leftPad + padX + prefixExtra);
 
   drawGlassPill(ctx, x, y, w, height, {
     fill: opts.fill,
@@ -650,7 +661,30 @@ function drawLabeledPill(
     lineWidth: 1.5,
   });
 
-  if (opts.dotColor) {
+  if (opts.logoImg) {
+    const lx = x + leftPad;
+    const ly = y + (height - logoBox) / 2;
+    if (opts.logoDarkBacking) {
+      ctx.save();
+      drawRoundedRectPath(ctx, lx - 3, ly - 3, logoBox + 6, logoBox + 6, 8);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.fill();
+      ctx.restore();
+    }
+    const scale = Math.min(
+      logoBox / Math.max(1, opts.logoImg.naturalWidth),
+      logoBox / Math.max(1, opts.logoImg.naturalHeight)
+    );
+    const dw = opts.logoImg.naturalWidth * scale;
+    const dh = opts.logoImg.naturalHeight * scale;
+    ctx.drawImage(
+      opts.logoImg,
+      lx + (logoBox - dw) / 2,
+      ly + (logoBox - dh) / 2,
+      dw,
+      dh
+    );
+  } else if (opts.dotColor) {
     ctx.beginPath();
     ctx.arc(x + padX + 5, y + height / 2, 5.5, 0, Math.PI * 2);
     ctx.fillStyle = opts.dotColor;
@@ -661,7 +695,7 @@ function drawLabeledPill(
   ctx.font = opts.font;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText(text, x + padX + dotExtra, y + height / 2 + 1);
+  ctx.fillText(text, x + leftPad + prefixExtra, y + height / 2 + 1);
   ctx.restore();
   return w;
 }
@@ -970,12 +1004,21 @@ function drawBrandHeader(
   ctx.fillStyle = iconGrad;
   ctx.fill();
 
-  // Inner hexagon/pitch pulse mark
-  ctx.fillStyle = '#050507';
-  ctx.font = '900 22px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('⚽', m.contentX + 8 + iconSize / 2, headerY + 2 + iconSize / 2 + 1);
+  // Crisp geometric VeloGoal "V" speed-wing mark
+  const bx = m.contentX + 8;
+  const by = headerY + 2;
+  const s = iconSize / 24;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(bx + 3.75 * s, by + 5.5 * s);
+  ctx.lineTo(bx + 8.1 * s, by + 5.5 * s);
+  ctx.lineTo(bx + 12.1 * s, by + 15.85 * s);
+  ctx.lineTo(bx + 16.75 * s, by + 5.5 * s);
+  ctx.lineTo(bx + 20.35 * s, by + 5.5 * s);
+  ctx.lineTo(bx + 13.85 * s, by + 19.25 * s);
+  ctx.lineTo(bx + 10.35 * s, by + 19.25 * s);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 
   // Two-tone brand wordmark
@@ -1074,25 +1117,27 @@ function drawClubEmblemCircle(
   radius: number,
   shortName: string,
   primaryColor: string,
-  logoImg: HTMLImageElement | null
+  logoImg: HTMLImageElement | null,
+  isDarkLogo = false
 ): void {
   ctx.save();
-  // Outer glass ring
+  // Outer glass ring (soft white backing pill ONLY for dark-ink crests on Dark Titanium canvas)
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillStyle =
+    logoImg && isDarkLogo ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.06)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.strokeStyle =
+    logoImg && isDarkLogo ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.2)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
   if (logoImg) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius - 8, 0, Math.PI * 2);
-    ctx.clip();
+    const pad = Math.max(8, Math.round(radius * 0.2));
+    const maxDim = (radius - pad) * 2;
     const scale = Math.min(
-      ((radius - 12) * 2) / Math.max(1, logoImg.naturalWidth),
-      ((radius - 12) * 2) / Math.max(1, logoImg.naturalHeight)
+      maxDim / Math.max(1, logoImg.naturalWidth),
+      maxDim / Math.max(1, logoImg.naturalHeight)
     );
     const dw = logoImg.naturalWidth * scale;
     const dh = logoImg.naturalHeight * scale;
@@ -1148,9 +1193,20 @@ async function renderNewsPosterTemplate(
     }
   );
 
-  const leagueObj = LEAGUES.find((l) => l.id === art.leagueId);
+  const leagueObj = ALL_COMPETITIONS.find((l) => l.id === art.leagueId);
   const leagueLabel = (leagueObj?.name[lang] ?? 'FOOTBALL').toUpperCase();
   const sourceLabel = art.sourceName.toUpperCase().slice(0, 26);
+  const firstClub = art.clubIds[0] ? clubsById[art.clubIds[0]] : undefined;
+  const leagueLogoUrl = getLeagueLogoUrl(art.leagueId);
+  const firstClubLogoUrl = firstClub
+    ? getClubCrestUrl(firstClub.id, undefined, firstClub.name)
+    : undefined;
+
+  const [img, leagueLogoImg, clubCrestImg] = await Promise.all([
+    loadCorsImageSafe(art.imageUrl),
+    loadCorsImageSafe(leagueLogoUrl, 1800),
+    firstClubLogoUrl ? loadCorsImageSafe(firstClubLogoUrl, 1800) : Promise.resolve(null),
+  ]);
 
   // League & Source frosted glass pills
   const pillFont = '700 20px "JetBrains Mono", monospace';
@@ -1161,6 +1217,8 @@ async function renderNewsPosterTemplate(
     stroke: 'rgba(10, 132, 255, 0.4)',
     height: 44,
     padX: 22,
+    logoImg: leagueLogoImg,
+    logoDarkBacking: isDarkLeagueLogo(art.leagueId),
   });
 
   drawLabeledPill(ctx, m.contentX + 8 + leagueW + 14, topY, sourceLabel, {
@@ -1178,7 +1236,6 @@ async function renderNewsPosterTemplate(
   const frameW = m.contentWidth - 16;
   const frameH = m.format === '9:16' ? 430 : 475;
 
-  const img = await loadCorsImageSafe(art.imageUrl);
   if (img) {
     drawCoverImageInRoundedFrame(ctx, img, frameX, frameY, frameW, frameH, 30);
     // Crisp glass border over photo
@@ -1189,8 +1246,7 @@ async function renderNewsPosterTemplate(
     ctx.stroke();
     ctx.restore();
   } else {
-    // Bespoke Apple-Titanium geometric pitch & club emblem artwork fallback
-    const firstClub = art.clubIds[0] ? clubsById[art.clubIds[0]] : undefined;
+    // Bespoke Apple-Titanium geometric pitch & official club/league crest fallback
     const accentColor = firstClub?.primaryColor ?? '#0A84FF';
 
     ctx.save();
@@ -1229,7 +1285,11 @@ async function renderNewsPosterTemplate(
     ctx.lineTo(frameX + frameW / 2, frameY + frameH - 24);
     ctx.stroke();
 
-    // Center monogram badge
+    // Center official club crest or league logo
+    const emblemImg = clubCrestImg ?? leagueLogoImg;
+    const emblemDark = clubCrestImg
+      ? isDarkClubCrest(firstClub?.id, firstClub?.name)
+      : isDarkLeagueLogo(art.leagueId);
     drawClubEmblemCircle(
       ctx,
       frameX + frameW / 2,
@@ -1237,7 +1297,8 @@ async function renderNewsPosterTemplate(
       68,
       firstClub?.shortName ?? leagueLabel.slice(0, 3),
       accentColor,
-      null
+      emblemImg,
+      emblemDark
     );
 
     // Editorial kicker inside frame bottom
@@ -1391,9 +1452,14 @@ async function renderTransferPosterTemplate(
     }
   );
 
-  // Club Tags Transfer Route Card (FROM -> TO)
+  // Club Tags Transfer Route Card (FROM -> TO) with official ESPN PNG crests
   const fromClub = resolveClubDisplay(tr.fromClubId, tr.fromClub, clubsById, lang);
   const toClub = resolveClubDisplay(tr.toClubId, tr.toClub, clubsById, lang);
+
+  const [fromLogoImg, toLogoImg] = await Promise.all([
+    loadCorsImageSafe(getClubCrestUrl(tr.fromClubId, undefined, fromClub.name), 1800),
+    loadCorsImageSafe(getClubCrestUrl(tr.toClubId, undefined, toClub.name), 1800),
+  ]);
 
   const routeY = afterTitleY + 26;
   const routeH = 196;
@@ -1414,7 +1480,8 @@ async function renderTransferPosterTemplate(
     40,
     fromClub.shortName,
     fromClub.primaryColor,
-    null
+    fromLogoImg,
+    isDarkClubCrest(tr.fromClubId, fromClub.name)
   );
   ctx.save();
   ctx.fillStyle = '#A1A1AA';
@@ -1461,7 +1528,8 @@ async function renderTransferPosterTemplate(
     40,
     toClub.shortName,
     toClub.primaryColor,
-    null
+    toLogoImg,
+    isDarkClubCrest(tr.toClubId, toClub.name)
   );
   ctx.save();
   ctx.fillStyle = '#64D2FF';
@@ -1600,6 +1668,14 @@ async function renderMatchValuePosterTemplate(
     }
   );
 
+  // Load real ESPN league logo & team crests CORS-safely in parallel
+  const leagueLogoUrl = getLeagueLogoUrl(item.data.leagueId, item.data.leagueLogoUrl);
+  const [leagueLogo, homeLogo, awayLogo] = await Promise.all([
+    loadCorsImageSafe(leagueLogoUrl, 1800),
+    loadCorsImageSafe(data.homeLogoUrl, 1800),
+    loadCorsImageSafe(data.awayLogoUrl, 1800),
+  ]);
+
   // League + Kickoff frosted glass pills
   const pillFont = '700 20px "JetBrains Mono", monospace';
   const w1 = drawLabeledPill(ctx, m.contentX + 8, topY, data.leagueName.toUpperCase(), {
@@ -1609,6 +1685,8 @@ async function renderMatchValuePosterTemplate(
     stroke: 'rgba(255, 255, 255, 0.16)',
     height: 44,
     padX: 22,
+    logoImg: leagueLogo,
+    logoDarkBacking: isDarkLeagueLogo(item.data.leagueId),
   });
   drawLabeledPill(ctx, m.contentX + 8 + w1 + 14, topY, data.kickoffText.toUpperCase(), {
     font: pillFont,
@@ -1619,12 +1697,6 @@ async function renderMatchValuePosterTemplate(
     padX: 22,
     dotColor: data.isLive ? '#FF375F' : undefined,
   });
-
-  // Load real ESPN team crests CORS-safely in parallel
-  const [homeLogo, awayLogo] = await Promise.all([
-    loadCorsImageSafe(data.homeLogoUrl, 1800),
-    loadCorsImageSafe(data.awayLogoUrl, 1800),
-  ]);
 
   // Matchup Header Card (Teams + Crests + VS / Scoreline)
   const cardX = m.contentX + 8;
@@ -1643,8 +1715,26 @@ async function renderMatchValuePosterTemplate(
   const centerCx = cardX + cardW * 0.5;
   const crestCy = matchupY + 88;
 
-  drawClubEmblemCircle(ctx, leftCx, crestCy, 52, data.homeShort, data.homeColor, homeLogo);
-  drawClubEmblemCircle(ctx, rightCx, crestCy, 52, data.awayShort, data.awayColor, awayLogo);
+  drawClubEmblemCircle(
+    ctx,
+    leftCx,
+    crestCy,
+    52,
+    data.homeShort,
+    data.homeColor,
+    homeLogo,
+    isDarkClubCrest(item.data.homeClubId, data.homeName)
+  );
+  drawClubEmblemCircle(
+    ctx,
+    rightCx,
+    crestCy,
+    52,
+    data.awayShort,
+    data.awayColor,
+    awayLogo,
+    isDarkClubCrest(item.data.awayClubId, data.awayName)
+  );
 
   // Center VS or Live Score badge
   drawGlassPill(ctx, centerCx - 54, crestCy - 30, 108, 60, {

@@ -4,9 +4,15 @@ import {
   buildEspnDateWindow,
   buildSevenDayCalendar,
   filterMatchesBySchedule,
+  filterMatchesToSevenDayWindow,
+  formatBroadcastKickoffPill,
   formatLiveCountdown,
   formatPolandKickoff,
+  getMatchPolandDateKey,
+  getSevenDayWindow,
+  groupMatchesByLeague,
   isMarqueeMatch,
+  pickDefaultCalendarDateKey,
   toPolandDateKey,
 } from './matchSchedule';
 import type { MatchPick } from '../types/portal';
@@ -20,7 +26,9 @@ function makeStubPick(overrides: Partial<MatchPick> = {}): MatchPick {
     homeTeamName: overrides.homeTeamName ?? 'Arsenal',
     awayTeamName: overrides.awayTeamName ?? 'Liverpool',
     kickoff: { pl: 'sob., 19.12, 18:30', en: 'Sat, 19 Dec, 18:30' },
-    kickoffIso: overrides.kickoffIso ?? '2026-12-19T17:30:00Z',
+    kickoffIso:
+      overrides.kickoffIso ??
+      `${overrides.dateKey ?? '2026-12-19'}T17:30:00Z`,
     dateKey: overrides.dateKey ?? '2026-12-19',
     matchState: overrides.matchState ?? 'pre',
     isMarquee: overrides.isMarquee ?? true,
@@ -37,19 +45,107 @@ function makeStubPick(overrides: Partial<MatchPick> = {}): MatchPick {
   };
 }
 
-test('buildEspnDateWindow produces 5-day Yesterday..+3 range in Poland timezone', () => {
-  // 2026-12-18 12:00 UTC = 2026-12-18 13:00 CET
-  const now = new Date('2026-12-18T12:00:00Z');
+test('buildEspnDateWindow and getSevenDayWindow produce exact 7-day Yesterday..+5 range in Europe/Warsaw', () => {
+  // 2026-12-20 12:00 UTC = 2026-12-20 13:00 CET
+  const now = new Date('2026-12-20T12:00:00Z');
   const win = buildEspnDateWindow(now);
-  assert.equal(win.rangeParam, '20261217-20261221');
+  assert.equal(win.rangeParam, '20261219-20261225');
   assert.deepEqual(win.dayParams, [
-    '20261217',
-    '20261218',
     '20261219',
     '20261220',
     '20261221',
+    '20261222',
+    '20261223',
+    '20261224',
+    '20261225',
   ]);
+  const seven = getSevenDayWindow(now);
+  assert.equal(seven.todayKey, '2026-12-20');
+  assert.equal(seven.dateKeys.length, 7);
+  // 23:30 UTC in December is 00:30 next day in Europe/Warsaw
   assert.equal(toPolandDateKey('2026-12-18T23:30:00Z'), '2026-12-19');
+});
+
+test('filterMatchesToSevenDayWindow drops out-of-window UEFA/stale matches, fixes Warsaw dateKey, and dedupes by event.id', () => {
+  const now = new Date('2026-12-20T12:00:00Z'); // Window: 2026-12-19 .. 2026-12-25
+  const picks: MatchPick[] = [
+    // Valid match on Sunday Dec 20
+    makeStubPick({
+      id: 'espn-pl-1',
+      matchExternalId: 'ev-101',
+      kickoffIso: '2026-12-20T16:30:00Z',
+      dateKey: '2026-12-20',
+    }),
+    // Duplicate event.id — must be dropped
+    makeStubPick({
+      id: 'espn-pl-1-dup',
+      matchExternalId: 'ev-101',
+      kickoffIso: '2026-12-20T16:30:00Z',
+      dateKey: '2026-12-20',
+    }),
+    // Late UTC kickoff on Dec 20 23:15Z -> Dec 21 00:15 CET in Poland!
+    makeStubPick({
+      id: 'espn-es-late',
+      matchExternalId: 'ev-102',
+      kickoffIso: '2026-12-20T23:15:00Z',
+      dateKey: '2026-12-20', // stale UTC dateKey must be corrected
+    }),
+    // Stale Conference League match from Dec 17 (outside -1..+5 window) — MUST BE DROPPED
+    makeStubPick({
+      id: 'espn-uecl-stale',
+      matchExternalId: 'ev-999',
+      leagueId: 'conference-league',
+      kickoffIso: '2026-12-17T20:00:00Z',
+      dateKey: '2026-12-17',
+    }),
+    // Far-future match on Dec 28 (outside +5 window) — MUST BE DROPPED
+    makeStubPick({
+      id: 'espn-future',
+      matchExternalId: 'ev-1000',
+      kickoffIso: '2026-12-28T15:00:00Z',
+      dateKey: '2026-12-28',
+    }),
+  ];
+
+  const filtered = filterMatchesToSevenDayWindow(picks, now);
+  assert.equal(filtered.length, 2);
+  assert.equal(filtered[0].matchExternalId, 'ev-101');
+  assert.equal(filtered[0].dateKey, '2026-12-20');
+  assert.equal(filtered[1].matchExternalId, 'ev-102');
+  assert.equal(filtered[1].dateKey, '2026-12-21');
+  assert.equal(getMatchPolandDateKey(filtered[1]), '2026-12-21');
+});
+
+test('pickDefaultCalendarDateKey selects Today if Today has matches, else closest day with matches', () => {
+  const now = new Date('2026-12-20T12:00:00Z'); // Today = 2026-12-20
+  const calWithToday = buildSevenDayCalendar(
+    [
+      makeStubPick({ id: 'm-sat', kickoffIso: '2026-12-19T15:00:00Z', dateKey: '2026-12-19' }),
+      makeStubPick({ id: 'm-sun', kickoffIso: '2026-12-20T15:00:00Z', dateKey: '2026-12-20' }),
+    ],
+    'pl',
+    now
+  );
+  assert.equal(pickDefaultCalendarDateKey(calWithToday), '2026-12-20');
+
+  // When Today has 0 matches, tie between Yesterday (-1) and Tomorrow (+1) prefers upcoming Tomorrow
+  const calNoTodayTie = buildSevenDayCalendar(
+    [
+      makeStubPick({ id: 'm-sat', kickoffIso: '2026-12-19T15:00:00Z', dateKey: '2026-12-19' }),
+      makeStubPick({ id: 'm-mon', kickoffIso: '2026-12-21T15:00:00Z', dateKey: '2026-12-21' }),
+    ],
+    'pl',
+    now
+  );
+  assert.equal(pickDefaultCalendarDateKey(calNoTodayTie), '2026-12-21');
+
+  // When only Yesterday has matches, selects Yesterday
+  const calOnlyYesterday = buildSevenDayCalendar(
+    [makeStubPick({ id: 'm-sat', kickoffIso: '2026-12-19T15:00:00Z', dateKey: '2026-12-19' })],
+    'pl',
+    now
+  );
+  assert.equal(pickDefaultCalendarDateKey(calOnlyYesterday), '2026-12-19');
 });
 
 test('buildSevenDayCalendar renders 7 consecutive days with Polish labels and match counts', () => {
@@ -151,3 +247,36 @@ test('isMarqueeMatch and filterMatchesBySchedule filter days and big matches cle
   assert.equal(filterMatchesBySchedule(list, 'all', true).length, 2);
   assert.equal(filterMatchesBySchedule(list, 'all', false, 'serie-a').length, 1);
 });
+
+test('groupMatchesByLeague floats live competitions first and preserves flagship & intra-league order', () => {
+  const list: MatchPick[] = [
+    makeStubPick({ id: 'ek-1', leagueId: 'ekstraklasa', matchState: 'pre' }),
+    makeStubPick({ id: 'pl-1', leagueId: 'premier-league', matchState: 'pre' }),
+    makeStubPick({ id: 'sa-live', leagueId: 'serie-a', matchState: 'in', liveClock: "67'" }),
+    makeStubPick({ id: 'pl-2', leagueId: 'premier-league', matchState: 'pre' }),
+    makeStubPick({ id: 'ucl-1', leagueId: 'ucl', matchState: 'pre' }),
+  ];
+
+  const groups = groupMatchesByLeague(list);
+  assert.deepEqual(
+    groups.map((g) => g.leagueId),
+    ['serie-a', 'ucl', 'premier-league', 'ekstraklasa']
+  );
+  assert.equal(groups[0].liveCount, 1);
+  assert.deepEqual(
+    groups[2].picks.map((p) => p.id),
+    ['pl-1', 'pl-2']
+  );
+});
+
+test('formatBroadcastKickoffPill extracts 24h Warsaw time and Today/Tomorrow labels', () => {
+  const nowMs = Date.parse('2026-12-19T12:00:00Z');
+  const todayPl = formatBroadcastKickoffPill('2026-12-19T19:45:00Z', '', 'pl', nowMs);
+  assert.equal(todayPl.timeLabel, '20:45');
+  assert.equal(todayPl.dayLabel, 'Dziś');
+
+  const tomorrowEn = formatBroadcastKickoffPill('2026-12-20T16:30:00Z', '', 'en', nowMs);
+  assert.equal(tomorrowEn.timeLabel, '17:30');
+  assert.equal(tomorrowEn.dayLabel, 'Tomorrow');
+});
+

@@ -1,20 +1,27 @@
 import { motion } from 'motion/react';
 import {
   Activity,
-  ArrowLeftRight,
   BarChart3,
-  Bookmark,
-  Heart,
+  FileText,
   Home,
   Moon,
   RefreshCw,
   Search,
   Sun,
+  User,
 } from 'lucide-react';
-import type { Language, TabId, ThemeMode } from '../types/portal';
+import type {
+  Language,
+  MatchMathAnalytics,
+  MatchPick,
+  NewsArticle,
+  TabId,
+  ThemeMode,
+} from '../types/portal';
 import { TRANSLATIONS } from '../data/translations';
 import { getBrandName } from '../../config/brand';
 import { BrandLogo } from './BrandLogo';
+import { LiveCornerWidget } from './layout/LiveCornerWidget';
 
 interface NavbarProps {
   activeTab: TabId;
@@ -27,12 +34,21 @@ interface NavbarProps {
   isRefreshing: boolean;
   onRefreshLive: () => void;
   onOpenLivePulse: () => void;
-  bookmarksCount?: number;
-  onOpenBookmarks: () => void;
+  onOpenProfile: () => void;
   onOpenSpotlight: () => void;
   hasLiveMatches?: boolean;
   hasTicker?: boolean;
+  liveArticles?: NewsArticle[];
+  livePicks?: MatchPick[];
+  analyticsMap?: Record<string, MatchMathAnalytics>;
+  isTranslating?: boolean;
+  onOpenArticle?: (article: NewsArticle) => void;
+  onOpenMatch?: (pick: MatchPick) => void;
 }
+
+const EMPTY_ARTICLES: NewsArticle[] = [];
+const EMPTY_PICKS: MatchPick[] = [];
+const EMPTY_ANALYTICS: Record<string, MatchMathAnalytics> = {};
 
 export function Navbar({
   activeTab,
@@ -45,15 +61,20 @@ export function Navbar({
   isRefreshing,
   onRefreshLive,
   onOpenLivePulse,
-  bookmarksCount = 0,
-  onOpenBookmarks,
+  onOpenProfile,
   onOpenSpotlight,
   hasLiveMatches = false,
   hasTicker = false,
+  liveArticles = EMPTY_ARTICLES,
+  livePicks = EMPTY_PICKS,
+  analyticsMap = EMPTY_ANALYTICS,
+  isTranslating = false,
+  onOpenArticle,
+  onOpenMatch,
 }: NavbarProps) {
   const t = TRANSLATIONS[lang];
 
-  // Exact 4 segmented tabs requested: Główna, Transfery, Mecze i Typy AI, Moje Kluby
+  // Strictly 3 crisp main tabs: Główna, Raport Dnia, Mecze i Typy
   const navItems: { id: TabId; label: string; mobileLabel: string; icon: typeof Home }[] = [
     {
       id: 'home',
@@ -62,22 +83,16 @@ export function Navbar({
       icon: Home,
     },
     {
-      id: 'transfers',
-      label: t.nav.transfers,
-      mobileLabel: t.nav.transfers,
-      icon: ArrowLeftRight,
+      id: 'report',
+      label: t.nav.report,
+      mobileLabel: t.nav.reportMobile,
+      icon: FileText,
     },
     {
       id: 'stats',
       label: t.nav.stats,
-      mobileLabel: lang === 'pl' ? 'Mecze AI' : 'AI Picks',
+      mobileLabel: lang === 'pl' ? 'Mecze' : 'Matches',
       icon: BarChart3,
-    },
-    {
-      id: 'clubs',
-      label: t.nav.clubs,
-      mobileLabel: lang === 'pl' ? 'Kluby' : 'Clubs',
-      icon: Heart,
     },
   ];
 
@@ -89,7 +104,7 @@ export function Navbar({
           hasTicker ? 'top-[40px] sm:top-[42px]' : 'top-2.5 sm:top-3.5'
         } z-40 px-2.5 sm:px-6 pointer-events-none transition-[top] duration-200`}
       >
-        <header className="pointer-events-auto max-w-7xl mx-auto rounded-[22px] bg-white/80 dark:bg-[#12131A]/75 backdrop-blur-2xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_14px_34px_-18px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.14)] px-2.5 sm:px-5 h-14 md:h-[62px] flex items-center justify-between gap-1.5 lg:gap-6 transition-colors">
+        <header className="pointer-events-auto max-w-7xl mx-auto rounded-[22px] bg-white/80 dark:bg-[#12131A]/75 backdrop-blur-2xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_14px_34px_-18px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.14)] px-2.5 sm:px-5 h-14 md:h-[62px] flex items-center justify-between gap-1.5 lg:gap-5 transition-colors">
           {/* Left: Minimalist Apple Logo */}
           <button
             type="button"
@@ -105,10 +120,11 @@ export function Navbar({
             </span>
           </button>
 
-          {/* Center: 4 Segmented Glass Tabs (Desktop) */}
+          {/* Center: 3 Crisp Frosted Apple Segmented Tabs (Desktop) */}
           <nav
             aria-label="Main navigation"
-            className="hidden md:flex items-center p-1 rounded-[16px] bg-black/[0.045] dark:bg-white/[0.055] border border-black/[0.04] dark:border-white/[0.06]"
+            data-testid="desktop-main-nav"
+            className="hidden md:flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.055] border border-black/[0.05] dark:border-white/[0.08]"
           >
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
@@ -116,9 +132,10 @@ export function Navbar({
                 <button
                   key={item.id}
                   type="button"
+                  data-testid={`nav-tab-${item.id}`}
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative px-3.5 lg:px-4 py-1.5 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 rounded-[12px] cursor-pointer flex items-center gap-1.5 ${
+                  className={`relative px-4 lg:px-5 py-1.5 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 rounded-xl cursor-pointer flex items-center gap-1.5 ${
                     isActive
                       ? 'text-white'
                       : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
@@ -128,29 +145,17 @@ export function Navbar({
                     <motion.span
                       layoutId="apple-segmented-pill"
                       transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                      className="absolute inset-0 rounded-[12px] bg-[#0A84FF] shadow-[0_6px_16px_-6px_rgba(10,132,255,0.75),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                      className="absolute inset-0 rounded-xl bg-[#0A84FF] shadow-[0_6px_16px_-6px_rgba(10,132,255,0.75),inset_0_1px_0_rgba(255,255,255,0.28)]"
                       aria-hidden="true"
                     />
                   )}
                   <span className="relative z-10">{item.label}</span>
-                  {item.id === 'clubs' && (
-                    <span
-                      data-testid="followed-clubs-count"
-                      className={`relative z-10 font-mono-num text-[11px] font-semibold ${
-                        isActive
-                          ? 'text-white/85'
-                          : 'text-[#86868B] dark:text-[#71717A]'
-                      }`}
-                    >
-                      {followedCount}
-                    </span>
-                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Right: Spotlight Search (⌘K) + Bookmarks + Oś czasu + PL|EN + Theme + Refresh */}
+          {/* Right: Spotlight (⌘K) + Oś czasu (lg+) + PL|EN + Theme + Refresh + LIVE Corner + Profile */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Translucent Apple Spotlight Search Pill (⌘K / /) */}
             <button
@@ -170,51 +175,20 @@ export function Navbar({
               </kbd>
             </button>
 
-            {/* Bookmarks ("Zapisane na później") Drawer Trigger with count badge */}
-            <button
-              type="button"
-              data-testid="bookmarks-trigger"
-              onClick={onOpenBookmarks}
-              aria-label={
-                bookmarksCount > 0
-                  ? `${t.bookmarks.triggerLabel} (${bookmarksCount})`
-                  : t.bookmarks.triggerLabel
-              }
-              title={t.bookmarks.drawerTitle}
-              className="relative inline-flex items-center justify-center w-[30px] h-[30px] sm:w-9 sm:h-9 rounded-full bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-95 cursor-pointer shrink-0"
-            >
-              <Bookmark
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${
-                  bookmarksCount > 0
-                    ? 'text-[#9A5B00] dark:text-[#FFB340] fill-current'
-                    : 'text-[#515154] dark:text-[#D1D1D6]'
-                }`}
-                aria-hidden="true"
-              />
-              {bookmarksCount > 0 && (
-                <span
-                  data-testid="bookmarks-count-badge"
-                  className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FFB340] text-[#1D1D1F] font-mono-num tabular-nums text-[9.5px] font-bold flex items-center justify-center shadow-[0_2px_6px_rgba(0,0,0,0.28)]"
-                >
-                  {bookmarksCount > 99 ? '99+' : bookmarksCount}
-                </span>
-              )}
-            </button>
-
-            {/* Collapsible "Oś czasu 24h" / "Live Pulse" Drawer Trigger */}
+            {/* Collapsible "Oś czasu 24h" Drawer Trigger (lg+; on mobile accessible inside LIVE corner popover) */}
             <button
               type="button"
               data-testid="live-pulse-trigger"
               onClick={onOpenLivePulse}
               aria-label={t.liveAwareness.pulseBtn}
               title={t.liveAwareness.pulseTitle}
-              className="relative inline-flex items-center justify-center gap-1.5 h-[30px] w-[30px] sm:h-9 sm:w-9 lg:w-auto lg:px-3 rounded-full bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs font-semibold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex relative items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs font-semibold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Activity
-                className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0A84FF] shrink-0"
+                className="w-4 h-4 text-[#0A84FF] shrink-0"
                 aria-hidden="true"
               />
-              <span className="hidden lg:inline">{t.liveAwareness.pulseBtn}</span>
+              <span>{t.liveAwareness.pulseBtn}</span>
               {hasLiveMatches && (
                 <span
                   className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0"
@@ -223,17 +197,26 @@ export function Navbar({
               )}
             </button>
 
-            {/* PL | EN Pill Toggle */}
+            {/* Compact PL/EN Switch on narrow mobile (<sm) + Full PL|EN Pill on sm+ */}
+            <button
+              type="button"
+              onClick={() => onChangeLang(lang === 'pl' ? 'en' : 'pl')}
+              aria-label={t.nav.languageLabel}
+              title={t.nav.languageLabel}
+              className="sm:hidden w-[30px] h-[30px] rounded-full inline-flex items-center justify-center bg-[#0A84FF]/15 border border-[#0A84FF]/30 text-[#0071E3] dark:text-[#5AC8FA] font-mono-num text-[10px] font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+            >
+              {lang.toUpperCase()}
+            </button>
             <div
               role="group"
               aria-label={t.nav.languageLabel}
-              className="inline-flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08] shrink-0"
+              className="hidden sm:inline-flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.05] dark:border-white/[0.08] shrink-0"
             >
               <button
                 type="button"
                 onClick={() => onChangeLang('pl')}
                 aria-pressed={lang === 'pl'}
-                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full font-mono-num text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-full font-mono-num text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   lang === 'pl'
                     ? 'bg-[#0A84FF] text-white shadow-[0_2px_8px_-2px_rgba(10,132,255,0.65)]'
                     : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
@@ -245,7 +228,7 @@ export function Navbar({
                 type="button"
                 onClick={() => onChangeLang('en')}
                 aria-pressed={lang === 'en'}
-                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full font-mono-num text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-full font-mono-num text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   lang === 'en'
                     ? 'bg-[#0A84FF] text-white shadow-[0_2px_8px_-2px_rgba(10,132,255,0.65)]'
                     : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
@@ -292,16 +275,55 @@ export function Navbar({
                 {isRefreshing ? t.nav.refreshing : t.nav.refresh}
               </span>
             </button>
+
+            {/* Discreet Top-Right Corner LIVE Button + Frosted Dropdown Popover (Collapsed by Default) */}
+            {onOpenArticle && onOpenMatch && (
+              <LiveCornerWidget
+                articles={liveArticles}
+                picks={livePicks}
+                analyticsMap={analyticsMap}
+                lang={lang}
+                isTranslating={isTranslating}
+                onOpenArticle={onOpenArticle}
+                onOpenMatch={onOpenMatch}
+                onOpenLivePulse={onOpenLivePulse}
+              />
+            )}
+
+            {/* Top-Right Apple Profile & Preferences Avatar Button (Moje Kluby · Czarna lista · Zapisane) */}
+            <button
+              type="button"
+              data-testid="profile-preferences-trigger"
+              onClick={onOpenProfile}
+              aria-label={
+                followedCount > 0
+                  ? `${t.nav.profileAria} (${followedCount})`
+                  : t.nav.profileAria
+              }
+              title={t.nav.profileLabel}
+              className="relative inline-flex items-center justify-center w-[32px] h-[32px] sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-[#0A84FF]/15 to-[#0A84FF]/5 dark:from-white/[0.14] dark:to-white/[0.05] hover:from-[#0A84FF]/24 hover:to-[#0A84FF]/12 dark:hover:from-white/[0.20] dark:hover:to-white/[0.10] border border-[#0A84FF]/25 dark:border-white/[0.16] text-[#0071E3] dark:text-[#F5F5F7] shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 cursor-pointer shrink-0"
+            >
+              <User className="w-4 h-4 sm:w-[17px] sm:h-[17px]" strokeWidth={2.1} aria-hidden="true" />
+              {followedCount > 0 && (
+                <span
+                  data-testid="followed-clubs-count"
+                  className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#0A84FF] text-white font-mono-num tabular-nums text-[9.5px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#12131A] shadow-[0_2px_6px_rgba(10,132,255,0.45)]"
+                >
+                  {followedCount > 99 ? '99+' : followedCount}
+                </span>
+              )}
+            </button>
           </div>
         </header>
       </div>
 
-      {/* iOS-Style Frosted Glass Bottom Tab Bar (Mobile) */}
+      {/* Floating iPhone-Style Apple Liquid Glass Pill Dock (Mobile Only — strictly 3 core tabs) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/85 dark:bg-[#12131A]/85 backdrop-blur-2xl border-t border-black/[0.08] dark:border-white/[0.10] shadow-[0_-10px_30px_-14px_rgba(0,0,0,0.12)] dark:shadow-[0_-12px_32px_-12px_rgba(0,0,0,0.85)] pb-safe"
+        data-testid="mobile-bottom-nav"
+        className="md:hidden fixed bottom-4 left-4 right-4 max-w-md mx-auto z-40 rounded-full bg-white/86 dark:bg-[#14161F]/82 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl shadow-black/15 dark:shadow-[0_22px_50px_-10px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.14)] px-2 py-1.5"
       >
-        <div className="h-[60px] grid grid-cols-4 items-center px-2">
+        <div className="grid grid-cols-3 items-center gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -309,22 +331,38 @@ export function Navbar({
               <button
                 key={item.id}
                 type="button"
+                data-testid={`mobile-nav-tab-${item.id}`}
                 onClick={() => onSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-2xl transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] cursor-pointer px-1 ${
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-full transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] cursor-pointer px-2 py-1 ${
                   isActive
-                    ? 'text-[#0A84FF]'
+                    ? 'text-[#0A84FF] bg-[#0A84FF]/[0.08] dark:bg-[#0A84FF]/[0.12]'
                     : 'text-[#86868B] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
                 }`}
               >
-                <Icon
-                  className={`w-[20px] h-[20px] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive ? 'scale-105' : ''
+                <span className="relative flex flex-col items-center">
+                  <Icon
+                    className={`w-[19px] h-[19px] shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      isActive ? 'scale-105' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.35 : 1.9}
+                    aria-hidden="true"
+                  />
+                  <span
+                    data-testid={isActive ? 'mobile-nav-active-dot' : undefined}
+                    aria-hidden="true"
+                    className={`mt-1 w-1 h-1 rounded-full transition-all duration-150 ${
+                      isActive
+                        ? 'bg-[#0A84FF] opacity-100 shadow-[0_0_8px_1px_rgba(10,132,255,0.85)] scale-100'
+                        : 'bg-transparent opacity-0 scale-50'
+                    }`}
+                  />
+                </span>
+                <span
+                  className={`text-[10px] leading-none tracking-tight truncate max-w-full ${
+                    isActive ? 'font-bold' : 'font-semibold'
                   }`}
-                  strokeWidth={isActive ? 2.4 : 1.9}
-                  aria-hidden="true"
-                />
-                <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
+                >
                   {item.mobileLabel}
                 </span>
               </button>

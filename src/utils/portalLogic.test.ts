@@ -112,7 +112,7 @@ const SAMPLE_PICK: MatchPick = {
   isPickOfDay: true,
 };
 
-test('filterNewsArticles filters by league and followed clubs/keywords', () => {
+test('filterNewsArticles filters by league and strictly matches followed clubs/keywords on title or primary club (blocking roundups)', () => {
   const onlyLaLiga = filterNewsArticles(SAMPLE_ARTICLES, 'la-liga', false, [], []);
   assert.equal(onlyLaLiga.length, 1);
   assert.equal(onlyLaLiga[0].id, 'art-1');
@@ -124,6 +124,61 @@ test('filterNewsArticles filters by league and followed clubs/keywords', () => {
   const byKeyword = filterNewsArticles(SAMPLE_ARTICLES, 'all', true, [], ['Lewandowski']);
   assert.equal(byKeyword.length, 1);
   assert.equal(byKeyword[0].id, 'art-1');
+
+  const extra: NewsArticle[] = [
+    ...SAMPLE_ARTICLES,
+    {
+      ...SAMPLE_ARTICLES[0],
+      id: 'art-roundup',
+      leagueId: 'ucl',
+      clubIds: [],
+      keywords: ['Leverkusen'],
+      title: {
+        pl: 'Piłka nożna w Europie: Leverkusen wygrywa thriller',
+        en: 'European football: Leverkusen edge thriller',
+      },
+      teaser: {
+        pl: 'W innym meczu FC Barcelona zdobyła trzy punkty.',
+        en: 'Elsewhere FC Barcelona claimed three points.',
+      },
+    },
+    {
+      ...SAMPLE_ARTICLES[1],
+      id: 'art-secondary-only',
+      leagueId: 'premier-league',
+      clubIds: ['man-city', 'arsenal'],
+      keywords: ['Manchester City'],
+      title: {
+        pl: 'Dublet Haalanda daje City zwycięstwo',
+        en: 'Haaland double lifts Man City',
+      },
+      teaser: {
+        pl: 'Arsenal traci punkty w wyścigu o tytuł.',
+        en: 'Arsenal lose ground in title race.',
+      },
+    },
+  ];
+
+  // Following Barcelona MUST NOT match the European roundup whose teaser mentions Barcelona
+  const barcaOnly = filterNewsArticles(extra, 'all', true, ['barcelona'], []);
+  assert.deepEqual(
+    barcaOnly.map((a) => a.id),
+    ['art-1']
+  );
+
+  // Following Arsenal MUST NOT match the Haaland/Man City headline where Arsenal is only clubIds[1] & teaser
+  const arsenalOnly = filterNewsArticles(extra, 'all', true, ['arsenal'], []);
+  assert.deepEqual(
+    arsenalOnly.map((a) => a.id),
+    ['art-2']
+  );
+
+  // Following Man City MATCHES Haaland headline via primary club & star-player title alias
+  const cityOnly = filterNewsArticles(extra, 'all', true, ['man-city'], []);
+  assert.deepEqual(
+    cityOnly.map((a) => a.id),
+    ['art-secondary-only']
+  );
 });
 
 test('filterTransfers handles confirmed (9-10), reliable (7+), journalist radar, and favorite clubs', () => {
@@ -190,17 +245,19 @@ test('filterTransfers handles confirmed (9-10), reliable (7+), journalist radar,
 test('clubResolver resolves known aliases and synthesizes display clubs for external teams', () => {
   assert.equal(resolveClubId('Bayern Monachium'), 'bayern');
   assert.equal(resolveClubId('Real Madryt'), 'real-madrid');
+  assert.equal(resolveClubId('Sporting CP'), 'sporting');
+  assert.equal(resolveClubId('Reprezentacja Polski'), 'poland');
 
-  const external = resolveClubDisplay('sporting-cp', 'Sporting CP', CLUBS_BY_ID, 'pl');
-  assert.equal(external.name, 'Sporting CP');
-  assert.equal(external.shortName, 'SC');
+  const external = resolveClubDisplay('club-brugge', 'Club Brugge', CLUBS_BY_ID, 'pl');
+  assert.equal(external.name, 'Club Brugge');
+  assert.equal(external.shortName, 'CB');
 
   const freeAgentPl = resolveClubDisplay('free-agent', 'Free Agent', CLUBS_BY_ID, 'pl');
   assert.equal(freeAgentPl.name, 'Wolny zawodnik');
   assert.equal(freeAgentPl.shortName, 'WZ');
 });
 
-test('keyword normalization and personalized feed matching work cleanly', () => {
+test('keyword normalization, 80+ team directory filtering, and personalized feed matching work cleanly', () => {
   assert.equal(normalizeKeyword('  '), null);
   assert.equal(normalizeKeyword('a'), null);
   assert.equal(normalizeKeyword('  Yamal  '), 'Yamal');
@@ -208,9 +265,25 @@ test('keyword normalization and personalized feed matching work cleanly', () => 
   const next = addUniqueKeyword(['Yamal'], 'yamal');
   assert.equal(next.length, 1);
 
-  const clubsMatched = filterClubs(CLUBS, 'Lech', 'all');
+  assert.ok(CLUBS.length >= 80);
+  assert.equal(filterClubs(CLUBS, '', 'ekstraklasa').length, 18);
+  assert.equal(filterClubs(CLUBS, '', 'national-teams').length, 10);
+
+  const clubsMatched = filterClubs(CLUBS, 'Lech Poznań', 'all');
   assert.equal(clubsMatched.length, 1);
   assert.equal(clubsMatched[0].id, 'lech');
+
+  const lechPrefix = filterClubs(CLUBS, 'Lech', 'all');
+  assert.equal(lechPrefix.length, 2);
+
+  // Diacritic-insensitive Polish search
+  const lodzMatch = filterClubs(CLUBS, 'Lodz', 'ekstraklasa');
+  assert.equal(lodzMatch.length, 1);
+  assert.equal(lodzMatch[0].id, 'widzew');
+
+  const polandMatch = filterClubs(CLUBS, 'Polska', 'national-teams');
+  assert.equal(polandMatch.length, 1);
+  assert.equal(polandMatch[0].id, 'poland');
 
   const feed = buildPersonalizedFeed(
     SAMPLE_ARTICLES,

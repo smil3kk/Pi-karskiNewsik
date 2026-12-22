@@ -41,14 +41,25 @@ export function ValueCalculatorPopover({
       aria-modal="true"
       aria-labelledby="value-calc-title"
       data-testid="value-calculator-popover"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-md ios-backdrop-enter"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-[26px] bg-white/95 dark:bg-[#12131A]/95 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.12] shadow-[0_30px_80px_rgba(0,0,0,0.48)] overflow-hidden">
+      <div className="ios-sheet-enter w-full max-w-[calc(100vw-24px)] sm:max-w-md max-h-[90dvh] flex flex-col rounded-[26px] bg-white/95 dark:bg-[#12131A]/95 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.12] shadow-[0_30px_80px_rgba(0,0,0,0.48)] overflow-hidden">
+        {/* Mobile iOS Bottom-Sheet Drag Handle */}
+        <div
+          className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="sheet-drag-handle"
+            className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+          />
+        </div>
+
         {/* Header */}
-        <div className="px-5 py-4 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3">
+        <div className="px-5 pt-3.5 sm:pt-4 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-9 h-9 rounded-2xl bg-[#0A84FF]/14 border border-[#0A84FF]/30 text-[#0A84FF] inline-flex items-center justify-center shrink-0">
               <Calculator className="w-4 h-4" aria-hidden="true" />

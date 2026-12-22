@@ -6,6 +6,12 @@ import type {
   TransferRumor,
 } from '../src/types/portal';
 import { formatRelativeTime } from '../src/utils/clubResolver';
+import { cleanRawText, isNativePolishText } from './translator';
+import {
+  extractPlayerNameFromTransfer,
+  isGenuineTransferCandidate,
+  stripFeedFooterJunk,
+} from './transferFilter';
 
 export interface ClubDictionaryEntry extends TransferClubTag {
   aliases: string[];
@@ -866,7 +872,19 @@ export const TOP_120_CLUBS: ClubDictionaryEntry[] = [
     shortName: 'ZAG',
     primaryColor: '#F37021',
     secondaryColor: '#FFFFFF',
-    aliases: ['zagłębie lubin', 'zaglebie lubin', 'zagłębia lubin', 'miedziowi'],
+    aliases: [
+      'zagłębie lubin',
+      'zaglebie lubin',
+      'zagłębia lubin',
+      'zaglebia lubin',
+      'zagłębie',
+      'zaglebie',
+      'zagłębia',
+      'zaglebia',
+      'zagłębiu',
+      'zaglebiu',
+      'miedziowi',
+    ],
   },
   {
     id: 'piast',
@@ -1284,12 +1302,22 @@ function findAliasPosition(
 }
 
 /**
- * Pure deterministic transfer story detector using bilingual PL/EN keywords.
+ * Strict deterministic transfer story detector:
+ * - Hard-rejects matchday/liveblog/fixture junk (including `v` / `vs` patterns)
+ * - Hard-requires transfer-dedicated source (`transfery.info`) OR real PL/EN transfer keyword
  */
-export function isTransferStoryText(title: string, description = ''): boolean {
-  const lead = (description || '').slice(0, 320);
-  const haystack = `${title} ${lead}`;
-  return TRANSFER_KEYWORD_PATTERNS.some((re) => re.test(haystack));
+export function isTransferStoryText(
+  title: string,
+  description = '',
+  sourceName = '',
+  sourceUrl = ''
+): boolean {
+  return isGenuineTransferCandidate({
+    title,
+    description,
+    sourceName,
+    sourceUrl,
+  });
 }
 
 /**
@@ -1530,6 +1558,7 @@ export interface RawTransferCandidate {
   pubDate: string;
   description: string;
   fullBody?: string;
+  imageUrl?: string;
   sourceName: string;
   sourceLang: Language;
 }
@@ -1542,27 +1571,27 @@ export function parseRawRssItemToTransfer(
   item: RawTransferCandidate,
   isSpotlight = false
 ): TransferRumor {
+  const cleanTitle = stripFeedFooterJunk(cleanRawText(item.title));
+  const cleanDesc = stripFeedFooterJunk(cleanRawText(item.description));
+  const cleanFullBody = stripFeedFooterJunk(cleanRawText(item.fullBody ?? ''));
   const richBody =
-    item.fullBody && item.fullBody.length >= item.description.length
-      ? item.fullBody
-      : item.description;
-  const fullText = `${item.title} ${richBody}`;
-  const headlineClubs = extractMentionedClubs(item.title, 4);
-  const bodyClubs =
-    headlineClubs.length >= 2
-      ? headlineClubs
-      : extractMentionedClubs(fullText, 4);
-
-  // Merge headline clubs first so order reflects headline prominence
-  const clubMap = new Map<string, TransferClubTag>();
-  for (const c of [...headlineClubs, ...bodyClubs]) {
-    if (!clubMap.has(c.id)) clubMap.set(c.id, c);
-    if (clubMap.size >= 4) break;
-  }
-  const mentionedClubs = Array.from(clubMap.values());
+    cleanFullBody && cleanFullBody.length >= cleanDesc.length
+      ? cleanFullBody
+      : cleanDesc;
+  const detectedLang: Language = isNativePolishText(
+    `${cleanTitle} ${richBody.slice(0, 220)}`,
+    item.link,
+    item.sourceName
+  )
+    ? 'pl'
+    : item.sourceLang;
+  const fullText = `${cleanTitle} ${richBody}`;
+  // STRICT TITLE-ONLY CLUB EXTRACTION: NEVER guess or extract clubs from body text!
+  // If no known club appears explicitly in the headline, mentionedClubs stays [] (club = null).
+  const mentionedClubs = extractMentionedClubs(cleanTitle, 4);
 
   const reliabilityEval = scoreTransferReliability({
-    title: item.title,
+    title: cleanTitle,
     description: richBody,
     sourceName: item.sourceName,
   });
@@ -1578,29 +1607,43 @@ export function parseRawRssItemToTransfer(
   const toClubTag = mentionedClubs[1];
 
   const displayHeadline =
-    item.title.length > 108
-      ? `${item.title.slice(0, 106).trim()}…`
-      : item.title;
+    cleanTitle.length > 108
+      ? `${cleanTitle.slice(0, 106).trim()}…`
+      : cleanTitle;
   const noteSnippet =
     richBody.length > 260
       ? `${richBody.slice(0, 257).trim()}…`
-      : richBody || item.title;
+      : richBody || cleanTitle;
+
+  const detectedPlayerName =
+    extractPlayerNameFromTransfer({
+      headline: { pl: displayHeadline, en: displayHeadline },
+      playerName: displayHeadline,
+      mentionedClubs,
+    }) ?? undefined;
+
+  const normalizedImageUrl =
+    item.imageUrl && /^https?:\/\//i.test(item.imageUrl.trim())
+      ? item.imageUrl.trim()
+      : undefined;
 
   const keywords = Array.from(
     new Set([
       ...mentionedClubs.map((c) => c.name),
+      ...(detectedPlayerName ? [detectedPlayerName] : []),
       ...reliabilityEval.matchedJournalists,
       item.sourceName,
     ])
   ).slice(0, 6);
 
   return {
-    id: makeStableTransferId(item.link || item.title),
+    id: makeStableTransferId(item.link || cleanTitle),
     playerName: displayHeadline,
     headline: {
       pl: displayHeadline,
       en: displayHeadline,
     },
+    titlePl: detectedLang === 'pl' ? displayHeadline : undefined,
     position:
       reliabilityEval.tier === 'confirmed'
         ? 'HERE WE GO'
@@ -1609,12 +1652,10 @@ export function parseRawRssItemToTransfer(
           : 'RUMOR',
     status: reliabilityEval.status,
     reliabilityTier: reliabilityEval.tier,
-    fromClubId: fromClubTag?.id ?? 'transfer-market',
-    toClubId: toClubTag?.id ?? 'transfer-market',
-    fromClub: fromClubTag?.name ?? item.sourceName,
-    toClub:
-      toClubTag?.name ??
-      (item.sourceLang === 'pl' ? 'Rynek transferowy' : 'Transfer Market'),
+    fromClubId: fromClubTag?.id ?? '',
+    toClubId: toClubTag?.id ?? '',
+    fromClub: fromClubTag?.name,
+    toClub: toClubTag?.name,
     mentionedClubs,
     matchedJournalists: reliabilityEval.matchedJournalists,
     isJournalistRadar: reliabilityEval.isJournalistRadar,
@@ -1625,15 +1666,19 @@ export function parseRawRssItemToTransfer(
       pl: noteSnippet,
       en: noteSnippet,
     },
+    summaryPl: detectedLang === 'pl' ? noteSnippet : undefined,
     sourceName: item.sourceName,
     sourceUrl: item.link,
+    imageUrl: normalizedImageUrl,
+    detectedPlayerName,
     sourceTier:
       reliabilityEval.score >= 9 ? 1 : reliabilityEval.score >= 7 ? 2 : 3,
     updatedAgo: relTime,
     updatedAt: isoDate,
     isSpotlight,
     keywords,
-    originalLang: item.sourceLang,
+    originalLang: detectedLang,
+    translatedLangs: detectedLang === 'pl' ? { pl: true } : { en: true },
   };
 }
 

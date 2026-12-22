@@ -5,11 +5,11 @@ import type { Language } from '../src/types/portal';
  * Edit these three constants to rename the entire portal (navbar wordmark,
  * footer, browser tab title, Social Studio captions, and PNG watermarks) in 3 seconds.
  */
-export const BRAND_PL = 'Piłkarski Newsik';
-export const BRAND_EN = 'PitchPulse';
-export const BRAND_SHORT_PL = 'Newsik';
-export const BRAND_SHORT_EN = 'PitchPulse';
-export const USE_SINGLE_GLOBAL_NAME = false;
+export const BRAND_PL = 'VeloGoal';
+export const BRAND_EN = 'VeloGoal';
+export const BRAND_SHORT_PL = 'VeloGoal';
+export const BRAND_SHORT_EN = 'VeloGoal';
+export const USE_SINGLE_GLOBAL_NAME = true;
 
 export const PWA_THEME_COLOR = '#050507';
 export const PWA_BACKGROUND_COLOR = '#050507';
@@ -34,8 +34,8 @@ export function getBrandShortName(
 
 /**
  * Splits a brand name into a crisp two-tone wordmark for the Apple glass header/footer.
- * - Multi-word names (e.g. "Piłkarski Newsik") split at the last space.
- * - CamelCase names (e.g. "PitchPulse") split at the internal capital letter.
+ * - Multi-word names split at the last space.
+ * - CamelCase names (e.g. "VeloGoal") split at the internal capital letter.
  */
 export function getBrandWordmarkParts(
   lang: Language,
@@ -69,8 +69,8 @@ export function getBrandWordmarkParts(
 export function getBrandDocumentTitle(lang: Language): string {
   const name = getBrandName(lang);
   return lang === 'pl'
-    ? `${name} — Piłka Nożna, Transfery i Statystyki AI`
-    : `${name} — Live Football News, Transfers & AI Match Analytics`;
+    ? `${name} — Piłka Nożna na Żywo, Raport Dnia i Statystyki`
+    : `${name} — Live Football, Daily Briefing & Stats`;
 }
 
 export function getBrandCopyright(lang: Language): string {

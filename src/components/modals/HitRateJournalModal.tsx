@@ -80,14 +80,25 @@ export function HitRateJournalModal({
       aria-modal="true"
       aria-labelledby="journal-sheet-title"
       data-testid="hit-rate-journal-modal"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/60 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/60 backdrop-blur-md ios-backdrop-enter"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[86vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[#F5F5F7]/96 dark:bg-[#12131A]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_32px_96px_rgba(0,0,0,0.55)] overflow-hidden">
+      <div className="ios-sheet-enter w-full max-w-[calc(100vw-24px)] sm:max-w-2xl max-h-[90dvh] sm:max-h-[86dvh] flex flex-col rounded-[26px] sm:rounded-[28px] bg-[#F5F5F7]/96 dark:bg-[#12131A]/96 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.11] shadow-[0_32px_96px_rgba(0,0,0,0.55)] overflow-hidden">
+        {/* Mobile iOS Bottom-Sheet Drag Handle */}
+        <div
+          className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="sheet-drag-handle"
+            className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/20"
+          />
+        </div>
+
         {/* Header */}
-        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4 shrink-0">
+        <div className="px-5 sm:px-6 pt-3.5 sm:pt-5 pb-4 border-b border-black/[0.07] dark:border-white/[0.08] space-y-4 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-10 h-10 rounded-2xl bg-[#FFB340]/16 border border-[#FFB340]/35 text-[#9A5B00] dark:text-[#FFB340] inline-flex items-center justify-center shrink-0">

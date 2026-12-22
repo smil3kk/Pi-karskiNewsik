@@ -15,12 +15,17 @@ import type {
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
 import { TRANSLATIONS } from '../../data/translations';
 import { buildDynamicIslandData } from '../../utils/liveAwareness';
+import {
+  articleNeedsTranslation,
+  getArticleDisplayTitle,
+} from '../../../services/translator';
 
 interface DynamicBreakingIslandProps {
   articles: NewsArticle[];
   picks: MatchPick[];
   analyticsMap: Record<string, MatchMathAnalytics>;
   lang: Language;
+  isTranslating?: boolean;
   onOpenArticle: (article: NewsArticle) => void;
   onOpenMatch: (pick: MatchPick) => void;
   onOpenLivePulse: () => void;
@@ -33,6 +38,7 @@ export function DynamicBreakingIsland({
   picks,
   analyticsMap,
   lang,
+  isTranslating = false,
   onOpenArticle,
   onOpenMatch,
   onOpenLivePulse,
@@ -157,12 +163,12 @@ export function DynamicBreakingIsland({
       className="relative z-30 flex justify-center w-full"
     >
       <div
-        className={`w-full transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+        className={`w-full ${
           isExpanded ? 'max-w-[660px]' : 'max-w-[500px]'
         }`}
       >
         <div
-          className={`overflow-hidden bg-[#0B0C12]/95 dark:bg-[#0D0E15]/92 backdrop-blur-3xl text-[#F5F5F7] border border-white/[0.13] shadow-[0_20px_48px_-18px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] transition-[border-radius,box-shadow] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          className={`overflow-hidden bg-[#0B0C12]/95 dark:bg-[#0D0E15]/92 backdrop-blur-2xl text-[#F5F5F7] border border-white/[0.13] shadow-[0_20px_48px_-18px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] ${
             isExpanded ? 'rounded-[28px]' : 'rounded-[21px]'
           }`}
         >
@@ -200,9 +206,20 @@ export function DynamicBreakingIsland({
               {/* Rotating Breaking Headline Preview */}
               <span className="text-xs sm:text-[13px] font-medium text-white/92 truncate">
                 {activeHeadline
-                  ? activeHeadline.title[lang]
+                  ? getArticleDisplayTitle(activeHeadline, lang)
                   : data.topValuePick?.tickerLabel}
               </span>
+              {activeHeadline &&
+                lang === 'pl' &&
+                isTranslating &&
+                articleNeedsTranslation(activeHeadline, 'pl') && (
+                  <span
+                    data-testid="translating-pill"
+                    className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#0A84FF]/22 border border-[#5AC8FA]/40 text-[9px] font-semibold text-[#A5D8FF] animate-pulse shrink-0"
+                  >
+                    Tłumaczenie...
+                  </span>
+                )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -264,9 +281,21 @@ export function DynamicBreakingIsland({
                               0{idx + 1}
                             </span>
                             <div className="min-w-0">
-                              <p className="text-xs sm:text-[13px] font-semibold text-white/95 group-hover:text-[#5AC8FA] transition-colors line-clamp-1">
-                                {story.title[lang]}
-                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-xs sm:text-[13px] font-semibold text-white/95 group-hover:text-[#5AC8FA] transition-colors line-clamp-1">
+                                  {getArticleDisplayTitle(story, lang)}
+                                </p>
+                                {lang === 'pl' &&
+                                  isTranslating &&
+                                  articleNeedsTranslation(story, 'pl') && (
+                                    <span
+                                      data-testid="translating-pill"
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#0A84FF]/22 border border-[#5AC8FA]/40 text-[9px] font-semibold text-[#A5D8FF] animate-pulse shrink-0"
+                                    >
+                                      Tłumaczenie...
+                                    </span>
+                                  )}
+                              </div>
                               <div className="flex items-center gap-1.5 text-[11px] text-white/55 mt-0.5">
                                 <span className="truncate">{meta}</span>
                                 <span aria-hidden="true">·</span>
