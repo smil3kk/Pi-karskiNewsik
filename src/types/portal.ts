@@ -390,6 +390,9 @@ export interface MatchMathAnalytics {
   lineups?: MatchLineupsData;
   videos?: VideoHighlightItem[];
   goalEvents?: MatchGoalEvent[];
+  liveStats?: MatchLiveStatRow[];
+  liveStatsFetched?: boolean;
+  keyEvents?: MatchKeyEvent[];
 }
 
 export type MatchesSubView =
@@ -565,4 +568,32 @@ export interface MatchGoalEvent {
   isOwnGoal?: boolean;
   detail?: string;
 }
+
+export interface MatchLiveStatRow {
+  key: string;
+  label: LocalizedText;
+  homeValue: number;
+  awayValue: number;
+  homeDisplay: string;
+  awayDisplay: string;
+  suffix?: string;
+  maxScale?: number;
+  lowerIsBetter?: boolean;
+}
+
+export type MatchKeyEventType = 'goal' | 'yellow-card' | 'red-card' | 'substitution';
+
+export interface MatchKeyEvent {
+  id: string;
+  type: MatchKeyEventType;
+  minute: string;
+  playerName: string;
+  secondaryPlayerName?: string;
+  teamSide: 'home' | 'away';
+  teamName: string;
+  isPenalty?: boolean;
+  isOwnGoal?: boolean;
+  detail?: string;
+}
+
 

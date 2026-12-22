@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { motion } from 'motion/react';
 import {
   Activity,
@@ -36,6 +37,7 @@ interface NavbarProps {
   onOpenLivePulse: () => void;
   onOpenProfile: () => void;
   onOpenSpotlight: () => void;
+  onOpenAdminStudio?: () => void;
   hasLiveMatches?: boolean;
   hasTicker?: boolean;
   liveArticles?: NewsArticle[];
@@ -63,6 +65,7 @@ export function Navbar({
   onOpenLivePulse,
   onOpenProfile,
   onOpenSpotlight,
+  onOpenAdminStudio,
   hasLiveMatches = false,
   hasTicker = false,
   liveArticles = EMPTY_ARTICLES,
@@ -73,6 +76,20 @@ export function Navbar({
   onOpenMatch,
 }: NavbarProps) {
   const t = TRANSLATIONS[lang];
+  const logoClicksRef = useRef<number[]>([]);
+
+  const handleLogoClick = () => {
+    const now = Date.now();
+    const recent = logoClicksRef.current.filter((ts) => now - ts < 2500);
+    recent.push(now);
+    logoClicksRef.current = recent;
+    if (recent.length >= 5) {
+      logoClicksRef.current = [];
+      onOpenAdminStudio?.();
+      return;
+    }
+    onSelectTab('home');
+  };
 
   // Strictly 3 crisp main tabs: Główna, Raport Dnia, Mecze i Typy
   const navItems: { id: TabId; label: string; mobileLabel: string; icon: typeof Home }[] = [
@@ -105,10 +122,10 @@ export function Navbar({
         } z-40 px-2.5 sm:px-6 pointer-events-none transition-[top] duration-200`}
       >
         <header className="pointer-events-auto max-w-7xl mx-auto rounded-[22px] bg-white/80 dark:bg-[#12131A]/75 backdrop-blur-2xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_14px_34px_-18px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.14)] px-2.5 sm:px-5 h-14 md:h-[62px] flex items-center justify-between gap-1.5 lg:gap-5 transition-colors">
-          {/* Left: Minimalist Apple Logo */}
+          {/* Left: Minimalist Apple Logo (5x rapid click opens hidden Admin Studio) */}
           <button
             type="button"
-            onClick={() => onSelectTab('home')}
+            onClick={handleLogoClick}
             className="flex items-center cursor-pointer rounded-xl focus-visible:outline-[#0A84FF] shrink-0"
             aria-label={`${getBrandName(lang)} Home`}
           >

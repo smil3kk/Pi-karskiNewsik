@@ -60,11 +60,11 @@ export {
   isRoundupHeadline,
 };
 
-export const DIRECT_CACHE_KEY = 'velogoal_feeds_v8';
-export const TRANSFERS_CACHE_KEY = 'velogoal_transfers_v8';
+export const DIRECT_CACHE_KEY = 'velogoal_feeds_v9';
+export const TRANSFERS_CACHE_KEY = 'velogoal_transfers_v9';
 export const DIRECT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const RSS_FETCH_TIMEOUT_MS = 5000; // Strict 5000ms ceiling per feed
-export const MATCHES_CACHE_KEY = 'velogoal_matches_v8';
+export const MATCHES_CACHE_KEY = 'velogoal_matches_v9';
 export const MATCHES_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const STANDINGS_CACHE_PREFIX = 'pitchpulse_espn_standings_v1_';
 export const STANDINGS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes

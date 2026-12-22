@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -15,6 +15,10 @@ import type {
 } from '../types/portal';
 import { CLUBS_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
+import {
+  handleClubSpotlightMouseMove,
+  resolveClubAccentHex,
+} from '../utils/clubColors';
 import { getReliabilityTone } from '../utils/portalLogic';
 import { resolveClubDisplay } from '../utils/clubResolver';
 import {
@@ -145,11 +149,18 @@ export function SpotlightTransferCard({
 
   const backdropPrimary = featuredClub?.primaryColor ?? '#0A84FF';
   const backdropSecondary = featuredClub?.secondaryColor ?? '#FFB340';
+  const clubAccent = resolveClubAccentHex(
+    featuredClub?.id ?? transfer.toClubId ?? transfer.fromClubId,
+    `${featuredClub?.name ?? ''} ${transfer.toClub ?? ''} ${transfer.fromClub ?? ''} ${displayTitle}`,
+    featuredClub?.primaryColor
+  );
 
   return (
     <article
       data-testid="spotlight-transfer-card"
-      className="rounded-[24px] glass-card glass-spotlight overflow-hidden flex flex-col card-interactive"
+      onMouseMove={handleClubSpotlightMouseMove}
+      style={{ '--club-accent': clubAccent } as CSSProperties}
+      className="rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col card-interactive"
     >
       {/* 16:9 Real Player / Article Photo Header with smooth bottom fade */}
       <div

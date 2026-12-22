@@ -18,6 +18,8 @@ import type {
   FormResult,
   Language,
   MarketValuePick,
+  MatchKeyEvent,
+  MatchLiveStatRow,
   MatchMathAnalytics,
   MatchPick,
   StreakTone,
@@ -28,12 +30,16 @@ import {
   buildGoalSiteMatchUrl,
   buildGoalSiteSearchPhrase,
   copyGoalSearchPhraseSafely,
-  findHighlightForMatch,
   getGoalBridgeToastMessage,
 } from '../../../services/videoHighlights';
+import {
+  fetchLiveEspnMatchSummary,
+  type LiveEspnSummarySnapshot,
+} from '../../../services/mathAnalytics';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
 import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { TRANSLATIONS } from '../../data/translations';
+import { resolveClubAccentHex } from '../../utils/clubColors';
 import { resolveClubDisplay } from '../../utils/clubResolver';
 import { formatLiveCountdown } from '../../utils/matchSchedule';
 import {
@@ -44,7 +50,6 @@ import {
 } from '../../utils/analyticalTools';
 import { ClubCrest } from '../ClubCrest';
 import { LeagueLogo } from '../LeagueLogo';
-import { MatchHighlightCard } from '../MatchHighlightCard';
 import { MatchLineupsTab } from '../MatchLineupsTab';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
@@ -177,6 +182,91 @@ function DualComparisonBar({
                 : 'bg-[#FFB340]/55'
             }`}
             style={{ width: `${awayWidth}%` }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LiveMatchStatBar({
+  row,
+  lang,
+  homeColor,
+  awayColor,
+}: {
+  row: MatchLiveStatRow;
+  lang: Language;
+  homeColor: string;
+  awayColor: string;
+}) {
+  const total = row.homeValue + row.awayValue;
+  const ceiling = row.maxScale ?? Math.max(row.homeValue, row.awayValue, 1);
+  const homeWidth =
+    row.key === 'possession' && total > 0
+      ? Math.max(6, Math.min(100, Math.round((row.homeValue / total) * 100)))
+      : row.homeValue === 0
+        ? 0
+        : Math.max(8, Math.min(100, Math.round((row.homeValue / ceiling) * 100)));
+  const awayWidth =
+    row.key === 'possession' && total > 0
+      ? Math.max(6, Math.min(100, Math.round((row.awayValue / total) * 100)))
+      : row.awayValue === 0
+        ? 0
+        : Math.max(8, Math.min(100, Math.round((row.awayValue / ceiling) * 100)));
+
+  const homeLeads = row.lowerIsBetter
+    ? row.homeValue < row.awayValue
+    : row.homeValue > row.awayValue;
+  const awayLeads = row.lowerIsBetter
+    ? row.awayValue < row.homeValue
+    : row.awayValue > row.homeValue;
+
+  return (
+    <div data-testid={`live-stat-row-${row.key}`} className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span
+          className="font-mono-num tabular-nums font-bold"
+          style={{ color: homeLeads ? homeColor : undefined }}
+        >
+          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA]'}>
+            {row.homeDisplay}
+            {row.suffix ?? ''}
+          </span>
+        </span>
+        <span className="text-[11px] font-semibold text-[#515154] dark:text-[#A1A1AA] text-center">
+          {row.label[lang]}
+        </span>
+        <span
+          className="font-mono-num tabular-nums font-bold"
+          style={{ color: awayLeads ? awayColor : undefined }}
+        >
+          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA]'}>
+            {row.awayDisplay}
+            {row.suffix ?? ''}
+          </span>
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5 items-center">
+        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
+          <div
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${homeWidth}%`,
+              backgroundColor: homeColor,
+              opacity: homeLeads || row.homeValue === row.awayValue ? 0.95 : 0.52,
+            }}
+          />
+        </div>
+        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
+          <div
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${awayWidth}%`,
+              backgroundColor: awayColor,
+              opacity: awayLeads || row.homeValue === row.awayValue ? 0.95 : 0.52,
+            }}
           />
         </div>
       </div>
@@ -328,22 +418,93 @@ export function MatchAnalyticsModal({
   onOpenStudio,
   slipLegs = [],
   onToggleSlipLeg,
-  videoHighlights = [],
   customGoalSiteUrl = '',
-  onPlayVideo,
   onNotify,
 }: MatchAnalyticsModalProps) {
   const [activeTab, setActiveTab] = useState<MatchSheetTab>(initialTab);
   const [homeAccordionOpen, setHomeAccordionOpen] = useState(true);
   const [awayAccordionOpen, setAwayAccordionOpen] = useState(true);
+  const [liveSummary, setLiveSummary] = useState<LiveEspnSummarySnapshot | null>(null);
+  const [isLoadingLiveSummary, setIsLoadingLiveSummary] = useState(false);
+  const [liveSummaryDone, setLiveSummaryDone] = useState(false);
+  const [liveRefreshNonce, setLiveRefreshNonce] = useState(0);
 
   useEffect(() => {
     if (pick?.id) {
       setActiveTab(initialTab);
       setHomeAccordionOpen(true);
       setAwayAccordionOpen(true);
+      setLiveSummary(null);
+      setLiveSummaryDone(false);
     }
   }, [pick?.id, initialTab]);
+
+  // Direct ESPN summary fetch for LIVE (in) and FINISHED (post) matches — zero localStorage cache, 30s auto-refresh while open for live games
+  useEffect(() => {
+    if (!pick) return;
+    const isLiveOrFinished = pick.matchState === 'in' || pick.matchState === 'post';
+    if (!isLiveOrFinished || !pick.espnLeagueSlug || !pick.matchExternalId) {
+      setLiveSummaryDone(true);
+      return;
+    }
+
+    let cancelled = false;
+    const slug = pick.espnLeagueSlug;
+    const eventId = pick.matchExternalId;
+    const meta = {
+      homeTeamId: pick.homeTeamEspnId ?? '',
+      awayTeamId: pick.awayTeamEspnId ?? '',
+      homeTeamName: pick.homeTeamName ?? pick.homeClubId,
+      awayTeamName: pick.awayTeamName ?? pick.awayClubId,
+    };
+
+    const runFetch = async (showSpinner: boolean) => {
+      if (showSpinner) setIsLoadingLiveSummary(true);
+      try {
+        const snapshot = await fetchLiveEspnMatchSummary(slug, eventId, meta);
+        if (!cancelled) {
+          if (snapshot) {
+            setLiveSummary(snapshot);
+          }
+          setLiveSummaryDone(true);
+        }
+      } finally {
+        if (!cancelled && showSpinner) {
+          setIsLoadingLiveSummary(false);
+        }
+      }
+    };
+
+    void runFetch(true);
+
+    if (pick.matchState === 'in') {
+      const intervalId = window.setInterval(() => {
+        if (!document.hidden) {
+          void runFetch(false);
+        }
+      }, 30_000);
+      return () => {
+        cancelled = true;
+        window.clearInterval(intervalId);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pick?.id,
+    pick?.matchState,
+    pick?.espnLeagueSlug,
+    pick?.matchExternalId,
+    pick?.homeTeamEspnId,
+    pick?.awayTeamEspnId,
+    pick?.homeTeamName,
+    pick?.awayTeamName,
+    pick?.homeClubId,
+    pick?.awayClubId,
+    liveRefreshNonce,
+  ]);
 
   useEffect(() => {
     if (!pick) return;
@@ -397,11 +558,6 @@ export function MatchAnalyticsModal({
     return { resultDc, goalsBtts, cornersCards };
   }, [analytics]);
 
-  const matchedHighlight = useMemo(() => {
-    if (!pick) return null;
-    return findHighlightForMatch(pick, videoHighlights, analytics?.videos ?? []);
-  }, [pick, videoHighlights, analytics?.videos]);
-
   if (!pick || !analytics) return null;
 
   const t = TRANSLATIONS[lang];
@@ -409,11 +565,54 @@ export function MatchAnalyticsModal({
   const tb = t.topBets;
   const home = resolveClubDisplay(pick.homeClubId, pick.homeTeamName, CLUBS_BY_ID, lang);
   const away = resolveClubDisplay(pick.awayClubId, pick.awayTeamName, CLUBS_BY_ID, lang);
+  const effectiveMatchState = liveSummary?.matchState ?? pick.matchState;
+  const effectiveHomeScore = liveSummary?.homeScore ?? pick.homeScore;
+  const effectiveAwayScore = liveSummary?.awayScore ?? pick.awayScore;
+  const effectiveLiveClock = liveSummary?.liveClock ?? pick.liveClock;
+  const isLiveOrFinished =
+    effectiveMatchState === 'in' || effectiveMatchState === 'post';
+
+  const resolvedLiveStats: MatchLiveStatRow[] =
+    liveSummary && liveSummary.liveStats.length > 0
+      ? liveSummary.liveStats
+      : analytics.liveStats ?? [];
+
+  const resolvedKeyEvents: MatchKeyEvent[] =
+    liveSummary && liveSummary.keyEvents.length > 0
+      ? liveSummary.keyEvents
+      : analytics.keyEvents && analytics.keyEvents.length > 0
+        ? analytics.keyEvents
+        : (analytics.goalEvents ?? []).map((g) => ({
+            id: g.id,
+            type: 'goal' as const,
+            minute: g.minute,
+            playerName: g.scorerName,
+            teamSide: g.teamSide,
+            teamName: g.teamName,
+            isPenalty: g.isPenalty,
+            isOwnGoal: g.isOwnGoal,
+            detail: g.detail,
+          }));
+
+  const homeBarColor = resolveClubAccentHex(
+    pick.homeClubId,
+    home.name,
+    home.primaryColor
+  );
+  const rawAwayBarColor = resolveClubAccentHex(
+    pick.awayClubId,
+    away.name,
+    away.primaryColor
+  );
+  const awayBarColor =
+    rawAwayBarColor.toLowerCase() === homeBarColor.toLowerCase()
+      ? '#FFB340'
+      : rawAwayBarColor;
   const league = LEAGUES_BY_ID[pick.leagueId];
   const countdown = formatLiveCountdown(
     pick.kickoffIso,
-    pick.matchState,
-    pick.liveClock,
+    effectiveMatchState,
+    effectiveLiveClock,
     lang,
     nowMs
   );
@@ -584,7 +783,7 @@ export function MatchAnalyticsModal({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {(pick.matchState === 'in' || pick.matchState === 'post') &&
+              {isLiveOrFinished &&
                 (() => {
                   const headerGoalsHref = buildGoalSiteMatchUrl(
                     customGoalSiteUrl,
@@ -628,13 +827,16 @@ export function MatchAnalyticsModal({
               </button>
               <button
                 type="button"
-                onClick={() => onRefreshDeep(pick)}
-                disabled={isLoadingDeep}
+                onClick={() => {
+                  onRefreshDeep(pick);
+                  setLiveRefreshNonce((n) => n + 1);
+                }}
+                disabled={isLoadingDeep || isLoadingLiveSummary}
                 aria-label={ms.refresh}
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[#515154] dark:text-[#D1D1D6] inline-flex items-center justify-center transition-all duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
-                  className={`w-4 h-4 ${isLoadingDeep ? 'animate-spin' : ''}`}
+                  className={`w-4 h-4 ${isLoadingDeep || isLoadingLiveSummary ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
               </button>
@@ -669,14 +871,14 @@ export function MatchAnalyticsModal({
               </div>
 
               <div className="flex flex-col items-center justify-center px-1 sm:px-3 text-center shrink-0">
-                {pick.matchState === 'in' || pick.matchState === 'post' ? (
+                {isLiveOrFinished ? (
                   <>
                     <span className="font-mono-num tabular-nums text-xl sm:text-[28px] leading-none font-extrabold tracking-tight text-[#1D1D1F] dark:text-white whitespace-nowrap">
-                      {pick.homeScore ?? '0'} : {pick.awayScore ?? '0'}
+                      {effectiveHomeScore ?? '0'} : {effectiveAwayScore ?? '0'}
                     </span>
                     <span
                       className={`text-[10px] font-bold mt-0.5 whitespace-nowrap ${
-                        pick.matchState === 'in' ? 'text-[#FF375F]' : 'text-[#86868B]'
+                        effectiveMatchState === 'in' ? 'text-[#FF375F]' : 'text-[#86868B]'
                       }`}
                     >
                       {countdown.label}
@@ -714,7 +916,7 @@ export function MatchAnalyticsModal({
             {/* Mobile-only clean 2nd row: Home Form | Countdown | Away Form (zero overlap at 360px) */}
             <div className="sm:hidden flex items-center justify-between gap-1.5 pt-0.5 min-w-0">
               <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
-              {pick.matchState !== 'in' && pick.matchState !== 'post' && (
+              {!isLiveOrFinished && (
                 <span className="font-mono-num tabular-nums text-[10px] font-semibold text-[#0A84FF] whitespace-nowrap shrink-0">
                   {countdown.label}
                 </span>
@@ -783,18 +985,101 @@ export function MatchAnalyticsModal({
             </div>
           )}
 
-          {/* Official Match Highlight, YouTube Fallback, Goal Timeline & Custom Goal-Site Bridge */}
-          <MatchHighlightCard
-            lang={lang}
-            matchState={pick.matchState}
-            homeName={home.name}
-            awayName={away.name}
-            highlight={matchedHighlight}
-            goalEvents={analytics.goalEvents}
-            customGoalSiteUrl={customGoalSiteUrl}
-            onPlayVideo={(vid) => onPlayVideo?.(vid)}
-            onNotifyGoalBridge={(msg) => onNotify?.(msg, 'sapphire')}
-          />
+          {/* Przebieg meczu: ALL ESPN keyEvents (⚽ goals + ▶ Gol bridge, 🟨 yellow cards, 🟥 red cards, 🔄 substitutions) */}
+          {isLiveOrFinished && resolvedKeyEvents.length > 0 && (
+            <div
+              data-testid="match-sheet-timeline"
+              className="rounded-2xl bg-white/95 dark:bg-[#10131C]/92 border border-black/[0.07] dark:border-white/[0.09] p-3.5 sm:p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                  {lang === 'pl' ? 'Przebieg meczu' : 'Match Timeline'}
+                </h4>
+                <span className="font-mono-num tabular-nums text-[11px] text-[#86868B]">
+                  {resolvedKeyEvents.length}
+                </span>
+              </div>
+              <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                {resolvedKeyEvents.map((ev) => {
+                  const icon =
+                    ev.type === 'goal'
+                      ? '⚽'
+                      : ev.type === 'yellow-card'
+                        ? '🟨'
+                        : ev.type === 'red-card'
+                          ? '🟥'
+                          : '🔄';
+                  const perGoalHref =
+                    ev.type === 'goal'
+                      ? buildGoalSiteMatchUrl(
+                          customGoalSiteUrl,
+                          home.name,
+                          away.name,
+                          ev.playerName
+                        )
+                      : null;
+
+                  return (
+                    <div
+                      key={ev.id}
+                      data-testid="match-timeline-row"
+                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="font-mono-num tabular-nums font-bold text-[#0A84FF] min-w-[36px] shrink-0">
+                          {ev.minute}
+                        </span>
+                        <span className="text-xs shrink-0" aria-hidden="true">
+                          {icon}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate block">
+                            {ev.type === 'substitution' && ev.secondaryPlayerName
+                              ? `${ev.playerName} ⇄ ${ev.secondaryPlayerName}`
+                              : ev.playerName}
+                            {ev.isPenalty ? (lang === 'pl' ? ' (k.)' : ' (P)') : ''}
+                            {ev.isOwnGoal ? (lang === 'pl' ? ' (sam.)' : ' (OG)') : ''}
+                          </span>
+                          <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate block">
+                            {ev.teamName}
+                          </span>
+                        </div>
+                      </div>
+                      {perGoalHref && (
+                        <a
+                          href={perGoalHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="goal-event-bridge-link"
+                          onClick={() => {
+                            const phrase = buildGoalSiteSearchPhrase({
+                              homeTeamName: home.name,
+                              awayTeamName: away.name,
+                              scorerName: ev.playerName,
+                            });
+                            void copyGoalSearchPhraseSafely(phrase);
+                            onNotify?.(
+                              getGoalBridgeToastMessage(lang, customGoalSiteUrl),
+                              'sapphire'
+                            );
+                          }}
+                          aria-label={
+                            lang === 'pl'
+                              ? `Obejrzyj gol ${ev.playerName} w nowej karcie`
+                              : `Watch ${ev.playerName} goal in a new tab`
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] hover:bg-[#30D158]/18 border border-black/[0.06] dark:border-white/[0.09] hover:border-[#30D158]/40 text-[11px] font-semibold text-[#147A31] dark:text-[#30D158] transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Play className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
+                          <span>{lang === 'pl' ? 'Gol' : 'Goal'}</span>
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* TAB 1: SKŁADY (Pitch + Injuries + Collapsible Bench) */}
           {activeTab === 'lineups' && (
@@ -807,9 +1092,88 @@ export function MatchAnalyticsModal({
             />
           )}
 
-          {/* TAB 2: STATYSTYKI (Match Stats + H2H + Home vs Away Form Accordions) */}
+          {/* TAB 2: STATYSTYKI (Real Live/Finished Match Stats at TOP -> Pre-match Averages -> H2H -> Form Accordions) */}
           {activeTab === 'stats' && (
             <div data-testid="sheet-panel-stats" className="space-y-6">
+              {/* REAL LIVE & FINISHED MATCH STATS (VERY TOP OF "STATYSTYKI") */}
+              {isLiveOrFinished && (
+                <section
+                  data-testid="live-match-stats-section"
+                  className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.03] p-4 sm:p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#1D1D1F] dark:text-white flex items-center gap-2">
+                      <span>{lang === 'pl' ? 'Statystyki meczu' : 'Match Stats'}</span>
+                      {effectiveMatchState === 'in' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/15 text-[#FF375F] text-[10px] font-extrabold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-pulse" />
+                          LIVE
+                        </span>
+                      )}
+                    </h3>
+                    {effectiveMatchState === 'in' && (
+                      <span className="text-[10px] font-mono-num text-[#86868B]">
+                        {lang === 'pl' ? 'Auto-odświeżanie 30s' : 'Auto-refresh 30s'}
+                      </span>
+                    )}
+                  </div>
+
+                  {isLoadingLiveSummary && resolvedLiveStats.length === 0 ? (
+                    <div className="space-y-3" aria-busy="true">
+                      <Shimmer className="h-5 w-full rounded-lg" />
+                      <Shimmer className="h-5 w-full rounded-lg" />
+                      <Shimmer className="h-5 w-full rounded-lg" />
+                    </div>
+                  ) : resolvedLiveStats.length > 0 ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between text-xs font-bold gap-2">
+                        <span
+                          className="inline-flex items-center gap-1.5 truncate"
+                          style={{ color: homeBarColor }}
+                        >
+                          <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="xs" />
+                          <span className="truncate">{home.name}</span>
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1.5 truncate"
+                          style={{ color: awayBarColor }}
+                        >
+                          <span className="truncate">{away.name}</span>
+                          <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="xs" />
+                        </span>
+                      </div>
+                      {resolvedLiveStats.map((row) => (
+                        <LiveMatchStatBar
+                          key={row.key}
+                          row={row}
+                          lang={lang}
+                          homeColor={homeBarColor}
+                          awayColor={awayBarColor}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    liveSummaryDone && (
+                      <p
+                        data-testid="live-stats-unavailable-note"
+                        className="text-xs text-[#6E6E73] dark:text-[#8E8E93] rounded-xl bg-black/[0.03] dark:bg-white/[0.035] px-3.5 py-2.5"
+                      >
+                        {lang === 'pl'
+                          ? 'ESPN nie podaje szczegółowych statystyk na żywo dla tego meczu'
+                          : 'ESPN does not provide detailed live stats for this match'}
+                      </p>
+                    )
+                  )}
+                </section>
+              )}
+
+              {/* Pre-match Averages Header */}
+              {isLiveOrFinished && (
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                  {lang === 'pl' ? 'Średnie przedmeczowe' : 'Pre-match averages'}
+                </h3>
+              )}
+
               {/* Tempo Summary */}
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">

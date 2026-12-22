@@ -64,16 +64,49 @@ const WOMENS_TEXT_PATTERNS: RegExp[] = [
   /\bcharlton\s+athletic\s+women\b/i,
   /\b(?:arsenal|chelsea|liverpool|tottenham|everton|brighton|aston\s+villa|west\s+ham|crystal\s+palace|leicester|manchester\s+united|manchester\s+city|man\s+utd|man\s+city)\s+women\b/i,
   /\bladies\s+fc\b/i,
-  // Prominent women's football managers / fixtures often covered without "Women" in short headlines
-  /\bren[eé]e\s+slegers\b/iu,
+  // Prominent women's football players & coaches (often covered without "Women" in headlines/URLs)
+  /\bsam\s+kerr\b/i,
+  /\bkerr\b/i,
+  /\blauren\s+james\b/i,
+  /\balessia\s+russo\b/i,
+  /\bleah\s+williamson\b/i,
+  /\bmary\s+earps\b/i,
+  /\blucy\s+bronze\b/i,
+  /\bbeth\s+mead\b/i,
+  /\bmiedema\b/i,
+  /\bchloe\s+kelly\b/i,
+  /\bkeira\s+walsh\b/i,
+  /\bgeorgia\s+stanway\b/i,
+  /\bmillie\s+bright\b/i,
+  /\bfran\s+kirby\b/i,
+  /\balexia\s+putellas\b/i,
+  /\bputellas\b/i,
+  /\baitana\s+bonmat[ií]\b/iu,
+  /\bbonmat[ií]\b/iu,
+  /\bewa\s+pajor\b/i,
+  /\bpajor\b/i,
+  /\bada\s+hegerberg\b/i,
+  /\bhegerberg\b/i,
+  /\btrinity\s+rodman\b/i,
+  /\bsophia\s+smith\b/i,
+  /\bmegan\s+rapinoe\b/i,
+  /\balex\s+morgan\b/i,
+  /\bsonia\s+bompastor\b/i,
+  /\bbompastor\b/i,
   /\bemma\s+hayes\b/i,
   /\bsarina\s+wiegman\b/i,
-  /\bsonia\s+bompastor\b/i,
+  /\bmayra\s+ram[ií]rez\b/iu,
+  /\bcatarina\s+macario\b/i,
+  /\berin\s+cuthbert\b/i,
+  /\bguro\s+reiten\b/i,
+  /\bkatie\s+mccabe\b/i,
+  /\bkhadija\s+shaw\b/i,
+  /\bbunny\s+shaw\b/i,
+  /\bren[eé]e\s+slegers\b/iu,
   /\bjonas\s+eidevall\b/i,
   /\bmarc\s+skinner\b/i,
   /\bgareth\s+taylor\b/i,
   /\bnina\s+patalon\b/i,
-  /\bewa\s+pajor\b/i,
   // Polish women's football terms (Unicode-safe boundaries so diacritics never break matching)
   /(?:^|[^\p{L}\p{N}])pi[łl]kark(?:a|i|ę|e|ą|o|om|ach|ami)?(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])pi[łl]karek(?=$|[^\p{L}\p{N}])/iu,
@@ -91,7 +124,11 @@ export function isWomensFootballUrl(url?: string | null): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  return WOMENS_URL_AND_TAG_PATTERNS.some((re) => re.test(trimmed));
+  if (WOMENS_URL_AND_TAG_PATTERNS.some((re) => re.test(trimmed))) {
+    return true;
+  }
+  const slugWords = trimmed.replace(/[/?#&=._-]+/g, ' ');
+  return WOMENS_TEXT_PATTERNS.some((re) => re.test(slugWords));
 }
 
 export function isWomensFootballText(text?: string | null): boolean {

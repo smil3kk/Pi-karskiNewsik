@@ -158,6 +158,7 @@ import { HitRateJournalModal } from './components/modals/HitRateJournalModal';
 import { ValueCalculatorPopover } from './components/modals/ValueCalculatorPopover';
 import { VideoTheaterModal } from './components/modals/VideoTheaterModal';
 import { SocialStudioModal } from './components/SocialStudioModal';
+import { AdminStudioModal } from './components/AdminStudioModal';
 import { LiveSyncBar } from './components/LiveDataState';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
@@ -183,6 +184,7 @@ export default function App() {
     readBlacklistKeywords()
   );
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
+  const [isAdminStudioOpen, setIsAdminStudioOpen] = useState(false);
   const [slipLegs, setSlipLegs] = useState<SlipLeg[]>(() => readSlipDraft());
   const [isSlipDrawerOpen, setIsSlipDrawerOpen] = useState(false);
   const [journalSlips, setJournalSlips] = useState<JournalSlip[]>(() =>
@@ -284,6 +286,31 @@ export default function App() {
     return () => {
       document.removeEventListener('visibilitychange', syncVisibilityClass);
       document.documentElement.classList.remove('tab-hidden');
+    };
+  }, []);
+
+  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A AND /#admin hash (on load + hashchange)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const checkHash = () => {
+      if (window.location.hash.toLowerCase() === '#admin') {
+        setIsAdminStudioOpen(true);
+      }
+    };
+    checkHash();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setIsAdminStudioOpen(true);
+      }
+    };
+
+    window.addEventListener('hashchange', checkHash);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', checkHash);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
@@ -1465,7 +1492,13 @@ export default function App() {
   const loadDeepForMatch = useCallback(
     async (pick: MatchPick, forceRefresh = false) => {
       const existing = deepAnalyticsMap[pick.id];
-      if (!forceRefresh && existing && existing.source === 'espn-deep') {
+      if (
+        !forceRefresh &&
+        pick.matchState !== 'in' &&
+        existing &&
+        existing.source === 'espn-deep' &&
+        (pick.matchState !== 'post' || existing.liveStatsFetched)
+      ) {
         return;
       }
       setLoadingDeepMatchId(pick.id);
@@ -1584,6 +1617,7 @@ export default function App() {
         onOpenLivePulse={() => setIsLivePulseOpen(true)}
         onOpenProfile={() => openProfileSheet('clubs')}
         onOpenSpotlight={() => setIsSpotlightOpen(true)}
+        onOpenAdminStudio={() => setIsAdminStudioOpen(true)}
         hasLiveMatches={hasLiveMatches}
         hasTicker={hasTicker}
         liveArticles={articles}
@@ -1793,6 +1827,20 @@ export default function App() {
             : undefined
         }
         onClose={() => setStudioItem(null)}
+        onNotify={showToast}
+      />
+
+      <AdminStudioModal
+        isOpen={isAdminStudioOpen}
+        lang={lang}
+        articles={articles}
+        transfers={transfers}
+        onClose={() => {
+          setIsAdminStudioOpen(false);
+          if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
+            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+          }
+        }}
         onNotify={showToast}
       />
 

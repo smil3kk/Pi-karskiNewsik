@@ -51,6 +51,7 @@ const LEGACY_CACHE_KEYS_EXACT = [
   'velogoal_matches_v5',
   'velogoal_matches_v6',
   'velogoal_matches_v7',
+  'velogoal_matches_v8',
   'velogoal_trans_v1',
   'velogoal_trans_v2',
   'velogoal_trans_v3',
@@ -62,6 +63,7 @@ const LEGACY_CACHE_KEYS_EXACT = [
   'velogoal_feeds_v5',
   'velogoal_feeds_v6',
   'velogoal_feeds_v7',
+  'velogoal_feeds_v8',
   'velogoal_transfers_v1',
   'velogoal_transfers_v2',
   'velogoal_transfers_v3',
@@ -69,6 +71,7 @@ const LEGACY_CACHE_KEYS_EXACT = [
   'velogoal_transfers_v5',
   'velogoal_transfers_v6',
   'velogoal_transfers_v7',
+  'velogoal_transfers_v8',
 ];
 
 const LEGACY_CACHE_PREFIXES = [
@@ -83,9 +86,9 @@ const LEGACY_CACHE_PREFIXES = [
 
 const ACTIVE_CACHE_KEYS = new Set<string>([
   TRANSLATION_CACHE_KEY,
-  'velogoal_feeds_v8',
-  'velogoal_transfers_v8',
-  'velogoal_matches_v8',
+  'velogoal_feeds_v9',
+  'velogoal_transfers_v9',
+  'velogoal_matches_v9',
   LINEUPS_CACHE_KEY,
 ]);
 

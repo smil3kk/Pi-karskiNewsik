@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -16,6 +16,10 @@ import type {
 } from '../types/portal';
 import { CLUBS_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
+import {
+  handleClubSpotlightMouseMove,
+  resolveClubAccentHex,
+} from '../utils/clubColors';
 import {
   filterTransfers,
   isJournalistRadarTransfer,
@@ -372,12 +376,28 @@ export const TransfersView = memo(function TransfersView({
                     ? 'glass-card-gold card-featured-glow'
                     : 'glass-card card-interactive';
 
+                const primaryClubId =
+                  clubRelation.kind === 'move'
+                    ? clubRelation.toClub.id
+                    : clubRelation.kind === 'departure'
+                      ? clubRelation.fromClub.id
+                      : clubRelation.kind === 'single'
+                        ? clubRelation.club.id
+                        : item.toClubId || item.fromClubId;
+                const clubAccent = resolveClubAccentHex(
+                  primaryClubId,
+                  `${item.toClub ?? ''} ${item.fromClub ?? ''} ${headline} ${item.headline?.en ?? ''}`,
+                  primaryClubId ? CLUBS_BY_ID[primaryClubId]?.primaryColor : undefined
+                );
+
                 return (
                   <article
                     key={item.id}
                     data-testid="transfer-card"
                     data-status={compactStatus}
-                    className={`h-full min-w-0 group cv-transfer-card relative rounded-3xl overflow-hidden flex flex-col glass-spotlight ${cardFrameClass}`}
+                    onMouseMove={handleClubSpotlightMouseMove}
+                    style={{ '--club-accent': clubAccent } as CSSProperties}
+                    className={`h-full min-w-0 group cv-transfer-card relative rounded-3xl overflow-hidden flex flex-col club-spotlight ${cardFrameClass}`}
                   >
                     {/* Top-right Bookmark icon button (sibling of main button -> zero nested buttons) */}
                     <button

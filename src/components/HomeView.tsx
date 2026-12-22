@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -27,6 +27,10 @@ import type {
 import { CLUBS_BY_ID, LEAGUES, LEAGUES_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
 import { filterNewsArticles } from '../utils/portalLogic';
+import {
+  handleClubSpotlightMouseMove,
+  resolveClubAccentHex,
+} from '../utils/clubColors';
 import { resolveClubDisplay } from '../utils/clubResolver';
 import type { TopValuePickSelection } from '../utils/liveAwareness';
 import { triggerHaptic } from '../utils/haptics';
@@ -424,9 +428,19 @@ export const HomeView = memo(function HomeView({
         {/* Left (2/3 width): Massive Featured Hero News Card */}
         <article
           data-testid="bento-hero-card"
+          onMouseMove={handleClubSpotlightMouseMove}
+          style={
+            {
+              '--club-accent': resolveClubAccentHex(
+                heroPrimaryClub?.id ?? heroStory.clubIds[0],
+                `${heroPrimaryClub?.name ?? ''} ${heroTitle} ${heroStory.title.en ?? ''}`,
+                heroPrimaryClub?.primaryColor
+              ),
+            } as CSSProperties
+          }
           className={`${
             hasRightBentoColumn ? 'lg:col-span-8' : 'lg:col-span-12'
-          } relative rounded-[28px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#050507] min-h-[430px] sm:min-h-[490px] lg:min-h-[536px] flex flex-col justify-between group card-featured-glow shadow-[0_20px_48px_-26px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_22px_52px_-26px_rgba(0,0,0,0.82)]`}
+          } relative rounded-[28px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#050507] min-h-[430px] sm:min-h-[490px] lg:min-h-[536px] flex flex-col justify-between group club-spotlight card-featured-glow shadow-[0_20px_48px_-26px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_22px_52px_-26px_rgba(0,0,0,0.82)]`}
         >
           <MediaFrame
             src={heroStory.imageUrl}
@@ -633,7 +647,17 @@ export const HomeView = memo(function HomeView({
                   key={story.id}
                   data-testid="bento-secondary-card"
                   onClick={() => onOpenArticle(story, 'deep')}
-                  className="flex-1 rounded-[22px] glass-card glass-spotlight overflow-hidden flex items-stretch group card-interactive cursor-pointer min-h-[126px]"
+                  onMouseMove={handleClubSpotlightMouseMove}
+                  style={
+                    {
+                      '--club-accent': resolveClubAccentHex(
+                        sClub?.id ?? story.clubIds[0],
+                        `${sClub?.name ?? ''} ${sTitle} ${story.title.en ?? ''}`,
+                        sClub?.primaryColor
+                      ),
+                    } as CSSProperties
+                  }
+                  className="flex-1 rounded-[22px] glass-card club-spotlight overflow-hidden flex items-stretch group card-interactive cursor-pointer min-h-[126px]"
                 >
                   {/* Compact Horizontal Image */}
                   <div className="w-[116px] sm:w-[140px] lg:w-[122px] xl:w-[136px] shrink-0 relative overflow-hidden border-r border-black/[0.06] dark:border-white/[0.07]">
@@ -1070,7 +1094,17 @@ export const HomeView = memo(function HomeView({
                 <article
                   key={article.id}
                   data-testid="home-news-card"
-                  className="h-full min-w-0 cv-news-card rounded-[24px] glass-card glass-spotlight overflow-hidden flex flex-col group card-interactive"
+                  onMouseMove={handleClubSpotlightMouseMove}
+                  style={
+                    {
+                      '--club-accent': resolveClubAccentHex(
+                        primaryClub?.id ?? article.clubIds[0],
+                        `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
+                        primaryClub?.primaryColor
+                      ),
+                    } as CSSProperties
+                  }
+                  className="h-full min-w-0 cv-news-card rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col group card-interactive"
                 >
                   <div className="flex-1 min-w-0 flex flex-col">
                     <div
