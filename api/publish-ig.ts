@@ -58,7 +58,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const providedPassword =
       readHeader(req.headers, 'x-admin-password') ||
       readHeader(req.headers, 'x-admin-pin');
-    const expectedPassword = (process.env.ADMIN_PASSWORD || 'K4Aovkff').trim();
+    const expectedPassword = (process.env.ADMIN_PASSWORD || '1346').trim();
     if (!providedPassword || providedPassword !== expectedPassword) {
       res.status(401).json({
         ok: false,

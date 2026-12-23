@@ -33,8 +33,8 @@ import {
   getTransferDisplayTitle,
 } from '../../services/translator';
 
-const ADMIN_SESSION_STORAGE_KEY = 'velogoal_admin_session_v2';
-const ADMIN_AUTH_HASH = 'S0FBb3ZrZmY='; // base64-encoded access key (never rendered in UI)
+const ADMIN_SESSION_STORAGE_KEY = 'velogoal_admin_session_v3';
+const LEGACY_ADMIN_KEYS = ['velogoal_admin_pin_v1', 'velogoal_admin_session_v2'];
 
 const IG_HANDLE = '@velogoal3k';
 const TIKTOK_HANDLE_PLAIN = 'velogoal';
@@ -73,17 +73,17 @@ interface PublishStatus {
 }
 
 function verifyPasswordLocal(candidate: string): boolean {
-  try {
-    return btoa(candidate.trim()) === ADMIN_AUTH_HASH;
-  } catch {
-    return false;
-  }
+  return candidate.trim() === '1346';
 }
 
 function readPersistedSession(): string | null {
   try {
+    for (const oldKey of LEGACY_ADMIN_KEYS) {
+      window.localStorage.removeItem(oldKey);
+    }
     const saved = window.localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
-    if (saved && verifyPasswordLocal(saved)) return saved;
+    if (saved && verifyPasswordLocal(saved)) return saved.trim();
+    window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
     return null;
   } catch {
     return null;
