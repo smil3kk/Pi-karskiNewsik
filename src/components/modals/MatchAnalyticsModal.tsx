@@ -54,6 +54,155 @@ import { MatchLineupsTab } from '../MatchLineupsTab';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
 
+interface VerifiedMatchHighlight {
+  title: string;
+  competition: string;
+  date: string;
+  thumbnail: string;
+  embedHtml: string;
+  matchviewUrl: string;
+}
+
+const HIGHLIGHTS_CACHE_TTL_MS = 15 * 60 * 1000;
+let verifiedHighlightsCache: {
+  fetchedAt: number;
+  items: VerifiedMatchHighlight[];
+} | null = null;
+let verifiedHighlightsInflight: Promise<VerifiedMatchHighlight[]> | null = null;
+
+async function fetchVerifiedHighlightsCached(): Promise<VerifiedMatchHighlight[]> {
+  if (
+    verifiedHighlightsCache &&
+    Date.now() - verifiedHighlightsCache.fetchedAt < HIGHLIGHTS_CACHE_TTL_MS
+  ) {
+    return verifiedHighlightsCache.items;
+  }
+  if (verifiedHighlightsInflight) return verifiedHighlightsInflight;
+
+  verifiedHighlightsInflight = fetch('/api/highlights')
+    .then(async (res) => {
+      if (!res.ok) return [] as VerifiedMatchHighlight[];
+      const data = (await res.json()) as { highlights?: VerifiedMatchHighlight[] };
+      const items = Array.isArray(data?.highlights) ? data.highlights : [];
+      verifiedHighlightsCache = { fetchedAt: Date.now(), items };
+      return items;
+    })
+    .catch(() => [] as VerifiedMatchHighlight[])
+    .finally(() => {
+      verifiedHighlightsInflight = null;
+    });
+
+  return verifiedHighlightsInflight;
+}
+
+const AMBIGUOUS_SINGLE_TOKENS = new Set([
+  'real',
+  'manchester',
+  'united',
+  'city',
+  'milan',
+  'atletico',
+  'sporting',
+  'dinamo',
+  'dynamo',
+  'olympique',
+  'borussia',
+  'eintracht',
+  'athletic',
+  'inter',
+  'racing',
+]);
+
+function normalizeHighlightTeamName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/g, 'l')
+    .replace(/\bman\s+utd\b/g, 'manchester united')
+    .replace(/\bman\s+city\b/g, 'manchester city')
+    .replace(/\bpsg\b/g, 'paris saint germain')
+    .replace(/\bspurs\b/g, 'tottenham hotspur')
+    .replace(/\bwolves\b/g, 'wolverhampton wanderers')
+    .replace(/\bbarca\b/g, 'barcelona')
+    .replace(/\butd\b/g, 'united')
+    .replace(/\bst\b/g, 'saint')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(
+      /\b(fc|cf|sc|ac|afc|ssc|as|rc|rcd|cd|ud|sv|tsg|vfb|vfl|rb|fk|sk|ks|mk|de|la|el)\b/g,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function teamNamesMatchStrict(aRaw: string, bRaw: string): boolean {
+  const a = normalizeHighlightTeamName(aRaw);
+  const b = normalizeHighlightTeamName(bRaw);
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  if (shorter.length < 4) return false;
+
+  const shortTokens = shorter.split(' ').filter((w) => w.length >= 3);
+  if (shortTokens.length === 0) return false;
+  if (shortTokens.length === 1 && AMBIGUOUS_SINGLE_TOKENS.has(shortTokens[0])) {
+    return false;
+  }
+
+  // Prevent conflicting city/club pairs (e.g. Manchester City vs Manchester United)
+  const conflictPairs: Array<[string, string]> = [
+    ['city', 'united'],
+    ['madrid', 'atletico'],
+    ['milan', 'inter'],
+    ['barcelona', 'espanyol'],
+    ['betis', 'sevilla'],
+    ['benfica', 'sporting'],
+  ];
+  const aTokens = new Set(a.split(' '));
+  const bTokens = new Set(b.split(' '));
+  for (const [x, y] of conflictPairs) {
+    if ((aTokens.has(x) && bTokens.has(y)) || (aTokens.has(y) && bTokens.has(x))) {
+      return false;
+    }
+  }
+
+  return shortTokens.every((tok) => longer.includes(tok));
+}
+
+function findVerifiedHighlightForFixture(
+  items: VerifiedMatchHighlight[],
+  homeNames: string[],
+  awayNames: string[]
+): VerifiedMatchHighlight | null {
+  for (const item of items) {
+    const parts = item.title.split(/\s+[-–—]\s+/);
+    if (parts.length !== 2) continue;
+    const [sideA, sideB] = parts;
+
+    const directMatch =
+      homeNames.some((h) => teamNamesMatchStrict(h, sideA)) &&
+      awayNames.some((a) => teamNamesMatchStrict(a, sideB));
+    const swappedMatch =
+      homeNames.some((h) => teamNamesMatchStrict(h, sideB)) &&
+      awayNames.some((a) => teamNamesMatchStrict(a, sideA));
+
+    if (directMatch || swappedMatch) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function extractSafeHighlightIframeSrc(embedHtml: string): string | null {
+  const match = embedHtml.match(/<iframe[^>]+src=["'](https:\/\/[^"'\s<>]+)["']/i);
+  if (!match?.[1]) return null;
+  const src = match[1].replace(/&amp;/g, '&');
+  return /^https:\/\/[a-z0-9.-]+\//i.test(src) ? src : null;
+}
+
 export type MatchSheetTab = 'lineups' | 'stats' | 'picks';
 
 interface MatchAnalyticsModalProps {
@@ -504,6 +653,60 @@ export function MatchAnalyticsModal({
     pick?.homeClubId,
     pick?.awayClubId,
     liveRefreshNonce,
+  ]);
+
+  const [verifiedHighlight, setVerifiedHighlight] =
+    useState<VerifiedMatchHighlight | null>(null);
+  const [isHighlightPlayerOpen, setIsHighlightPlayerOpen] = useState(false);
+
+  // Fetch verified men's highlights ONLY for FINISHED ('post') matches
+  const isFinishedMatch = (liveSummary?.matchState ?? pick?.matchState) === 'post';
+  useEffect(() => {
+    setVerifiedHighlight(null);
+    setIsHighlightPlayerOpen(false);
+    if (!pick || !isFinishedMatch) return;
+
+    const homeResolved = resolveClubDisplay(
+      pick.homeClubId,
+      pick.homeTeamName,
+      CLUBS_BY_ID,
+      lang
+    );
+    const awayResolved = resolveClubDisplay(
+      pick.awayClubId,
+      pick.awayTeamName,
+      CLUBS_BY_ID,
+      lang
+    );
+    const homeCandidates = [pick.homeTeamName, homeResolved.name].filter(
+      (n): n is string => Boolean(n && n.trim())
+    );
+    const awayCandidates = [pick.awayTeamName, awayResolved.name].filter(
+      (n): n is string => Boolean(n && n.trim())
+    );
+
+    let cancelled = false;
+    void fetchVerifiedHighlightsCached().then((items) => {
+      if (cancelled || items.length === 0) return;
+      const found = findVerifiedHighlightForFixture(
+        items,
+        homeCandidates,
+        awayCandidates
+      );
+      if (!cancelled) setVerifiedHighlight(found);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pick?.id,
+    pick?.homeClubId,
+    pick?.awayClubId,
+    pick?.homeTeamName,
+    pick?.awayTeamName,
+    isFinishedMatch,
+    lang,
   ]);
 
   useEffect(() => {
@@ -984,6 +1187,87 @@ export function MatchAnalyticsModal({
               </div>
             </div>
           )}
+
+          {/* Verified Men's Match Highlight (FINISHED matches only — renders nothing if unavailable) */}
+          {isFinishedMatch &&
+            verifiedHighlight &&
+            (() => {
+              const safeIframeSrc = extractSafeHighlightIframeSrc(
+                verifiedHighlight.embedHtml
+              );
+              if (!safeIframeSrc) return null;
+              return (
+                <div
+                  data-testid="verified-match-highlight-card"
+                  className="rounded-2xl bg-white/95 dark:bg-[#10131C]/92 border border-black/[0.07] dark:border-white/[0.09] overflow-hidden"
+                >
+                  <div className="p-3.5 sm:p-4 flex items-center gap-3.5">
+                    {verifiedHighlight.thumbnail && (
+                      <div className="relative w-24 sm:w-28 aspect-video rounded-xl overflow-hidden bg-black/80 border border-black/[0.08] dark:border-white/[0.1] shrink-0">
+                        <img
+                          src={verifiedHighlight.thumbnail}
+                          alt={verifiedHighlight.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                          <span className="w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center">
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" aria-hidden="true" />
+                          </span>
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#147A31] dark:text-[#30D158]">
+                        {lang === 'pl' ? 'Skrót meczu (Wideo)' : 'Match Highlights (Video)'}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
+                        {verifiedHighlight.title}
+                      </div>
+                      {verifiedHighlight.competition && (
+                        <div className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                          {verifiedHighlight.competition}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="toggle-verified-highlight-btn"
+                      onClick={() => setIsHighlightPlayerOpen((prev) => !prev)}
+                      className="h-9 px-3.5 rounded-full bg-[#30D158]/16 hover:bg-[#30D158]/24 border border-[#30D158]/35 text-[#147A31] dark:text-[#30D158] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                      <span>
+                        {isHighlightPlayerOpen
+                          ? lang === 'pl'
+                            ? 'Ukryj'
+                            : 'Hide'
+                          : lang === 'pl'
+                            ? 'Obejrzyj skrót'
+                            : 'Watch highlights'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {isHighlightPlayerOpen && (
+                    <div className="px-3.5 sm:px-4 pb-3.5 sm:pb-4">
+                      <div className="w-full aspect-video rounded-xl overflow-hidden bg-black border border-white/[0.1]">
+                        <iframe
+                          src={safeIframeSrc}
+                          title={verifiedHighlight.title}
+                          className="w-full h-full border-0"
+                          sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                          allowFullScreen
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Przebieg meczu: ALL ESPN keyEvents (⚽ goals + ▶ Gol bridge, 🟨 yellow cards, 🟥 red cards, 🔄 substitutions) */}
           {isLiveOrFinished && resolvedKeyEvents.length > 0 && (
