@@ -1,7 +1,7 @@
 import { ImageResponse } from '@vercel/og';
 
 export const config = {
-  runtime: 'edge',
+  runtime: 'nodejs',
 };
 
 const WIDTH = 1080;
@@ -387,8 +387,24 @@ function buildCardElement(params: {
   );
 }
 
-export default async function handler(req: Request): Promise<Response> {
-  const { searchParams } = new URL(req.url);
+interface NodeApiRequest {
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+interface NodeApiResponse {
+  status: (code: number) => NodeApiResponse;
+  setHeader: (name: string, value: string) => void;
+  send: (body: Buffer | string) => void;
+}
+
+export default async function handler(
+  req: NodeApiRequest,
+  res: NodeApiResponse
+): Promise<void> {
+  const hostHeader = req.headers.host;
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader || 'velogoal.vercel.app';
+  const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
   const rawType = (searchParams.get('type') || 'news').toLowerCase();
   const type: CardType =
     rawType === 'transfer' || rawType === 'match' || rawType === 'pick'
@@ -408,12 +424,12 @@ export default async function handler(req: Request): Promise<Response> {
 
   const imageDataUri = rawImg ? await fetchSafeImageDataUri(rawImg) : null;
 
-  const headers = {
-    'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
-  };
+  const cacheControl =
+    'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400';
 
+  let imageResponse: ImageResponse;
   try {
-    return new ImageResponse(
+    imageResponse = new ImageResponse(
       buildCardElement({
         title,
         subtitle,
@@ -426,12 +442,11 @@ export default async function handler(req: Request): Promise<Response> {
       {
         width: WIDTH,
         height: HEIGHT,
-        headers,
       }
     );
   } catch {
     // Graceful fallback without remote photo so Meta Graph API never rejects the image URL
-    return new ImageResponse(
+    imageResponse = new ImageResponse(
       buildCardElement({
         title,
         subtitle,
@@ -444,8 +459,12 @@ export default async function handler(req: Request): Promise<Response> {
       {
         width: WIDTH,
         height: HEIGHT,
-        headers,
       }
     );
   }
+
+  const pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', cacheControl);
+  res.status(200).send(pngBuffer);
 }
