@@ -5,7 +5,7 @@ import {
   maybePolishCaptionWithGemini,
   publishToInstagram,
   type IgPostCategory,
-} from '../_lib/instagram';
+} from '../_lib/instagram.js';
 
 interface ApiRequest {
   method?: string;
@@ -319,101 +319,110 @@ async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  if (req.method && req.method !== 'GET' && req.method !== 'POST') {
-    res.status(405).json({ ok: false, error: 'Method Not Allowed' });
-    return;
-  }
-
-  const cronSecret = (process.env.CRON_SECRET || '').trim();
-  if (cronSecret) {
-    const auth = req.headers.authorization || req.headers.Authorization;
-    const authValue = Array.isArray(auth) ? auth[0] : auth || '';
-    if (authValue !== `Bearer ${cronSecret}`) {
-      res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
+  try {
+    if (req.method && req.method !== 'GET' && req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'Method Not Allowed' });
       return;
     }
-  }
 
-  // Zero-DB duplicate & rotation check using last 10 posts from Meta Graph API
-  const recentPosts = await fetchRecentInstagramPosts(10);
-  const recentCaptions = recentPosts.map((p) => p.caption).filter(Boolean);
-  const lastCategory: IgPostCategory | null =
-    recentCaptions.length > 0 ? inferCategoryFromCaption(recentCaptions[0]) : null;
-  const preferredOrder = getCategoryOrder(lastCategory);
-
-  const [rssCandidates, matchCandidates] = await Promise.all([
-    fetchRssCandidates(),
-    fetchEspnMatchCandidates(),
-  ]);
-
-  const byCategory: Record<IgPostCategory, CandidateItem[]> = {
-    news: rssCandidates.filter((c) => c.category === 'news'),
-    transfer: rssCandidates.filter((c) => c.category === 'transfer'),
-    match: matchCandidates,
-  };
-
-  let chosen: CandidateItem | null = null;
-  for (const cat of preferredOrder) {
-    const fresh = byCategory[cat].find((cand) => !isDuplicateOfRecent(cand, recentCaptions));
-    if (fresh) {
-      chosen = fresh;
-      break;
+    const cronSecret = (process.env.CRON_SECRET || '').trim();
+    if (cronSecret) {
+      const auth = req.headers.authorization || req.headers.Authorization;
+      const authValue = Array.isArray(auth) ? auth[0] : auth || '';
+      if (authValue !== `Bearer ${cronSecret}`) {
+        res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
+        return;
+      }
     }
-  }
 
-  if (!chosen) {
+    // Zero-DB duplicate & rotation check using last 10 posts from Meta Graph API
+    const recentPosts = await fetchRecentInstagramPosts(10);
+    const recentCaptions = recentPosts.map((p) => p.caption).filter(Boolean);
+    const lastCategory: IgPostCategory | null =
+      recentCaptions.length > 0 ? inferCategoryFromCaption(recentCaptions[0]) : null;
+    const preferredOrder = getCategoryOrder(lastCategory);
+
+    const [rssCandidates, matchCandidates] = await Promise.all([
+      fetchRssCandidates(),
+      fetchEspnMatchCandidates(),
+    ]);
+
+    const byCategory: Record<IgPostCategory, CandidateItem[]> = {
+      news: rssCandidates.filter((c) => c.category === 'news'),
+      transfer: rssCandidates.filter((c) => c.category === 'transfer'),
+      match: matchCandidates,
+    };
+
+    let chosen: CandidateItem | null = null;
+    for (const cat of preferredOrder) {
+      const fresh = byCategory[cat].find((cand) => !isDuplicateOfRecent(cand, recentCaptions));
+      if (fresh) {
+        chosen = fresh;
+        break;
+      }
+    }
+
+    if (!chosen) {
+      res.status(200).json({
+        ok: true,
+        skipped: true,
+        reason: 'No fresh unseen football item found compared to last 10 IG posts.',
+        lastCategory,
+      });
+      return;
+    }
+
+    const deterministicCaption = buildPolishCaption({
+      type: chosen.category,
+      title: chosen.title,
+      subtitle: chosen.subtitle,
+      club: chosen.club,
+      sourceName: chosen.sourceName,
+    });
+
+    const caption = await maybePolishCaptionWithGemini(deterministicCaption, {
+      type: chosen.category,
+      title: chosen.title,
+      club: chosen.club,
+    });
+
+    const imageUrl = buildOgImageUrl({
+      title: chosen.title,
+      subtitle: chosen.subtitle,
+      badge: chosen.badge,
+      club: chosen.club,
+      img: chosen.img,
+      type: chosen.category,
+      handle: '@velogoal3k',
+    });
+
+    const publishResult = await publishToInstagram({ imageUrl, caption });
+
+    if (!publishResult.ok) {
+      res.status(publishResult.status || 502).json({
+        ...publishResult,
+        attemptedCategory: chosen.category,
+        attemptedTitle: chosen.title,
+        lastCategory,
+      });
+      return;
+    }
+
     res.status(200).json({
       ok: true,
-      skipped: true,
-      reason: 'No fresh unseen football item found compared to last 10 IG posts.',
-      lastCategory,
+      igMediaId: publishResult.igMediaId,
+      creationId: publishResult.creationId,
+      imageUrl: publishResult.imageUrl,
+      category: chosen.category,
+      previousCategory: lastCategory,
+      title: chosen.title,
     });
-    return;
-  }
-
-  const deterministicCaption = buildPolishCaption({
-    type: chosen.category,
-    title: chosen.title,
-    subtitle: chosen.subtitle,
-    club: chosen.club,
-    sourceName: chosen.sourceName,
-  });
-
-  const caption = await maybePolishCaptionWithGemini(deterministicCaption, {
-    type: chosen.category,
-    title: chosen.title,
-    club: chosen.club,
-  });
-
-  const imageUrl = buildOgImageUrl({
-    title: chosen.title,
-    subtitle: chosen.subtitle,
-    badge: chosen.badge,
-    club: chosen.club,
-    img: chosen.img,
-    type: chosen.category,
-    handle: '@velogoal3k',
-  });
-
-  const publishResult = await publishToInstagram({ imageUrl, caption });
-
-  if (!publishResult.ok) {
-    res.status(publishResult.status || 502).json({
-      ...publishResult,
-      attemptedCategory: chosen.category,
-      attemptedTitle: chosen.title,
-      lastCategory,
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Nieoczekiwany błąd serwera w /api/cron/publish-ig';
+    res.status(500).json({
+      ok: false,
+      error: message,
     });
-    return;
   }
-
-  res.status(200).json({
-    ok: true,
-    igMediaId: publishResult.igMediaId,
-    creationId: publishResult.creationId,
-    imageUrl: publishResult.imageUrl,
-    category: chosen.category,
-    previousCategory: lastCategory,
-    title: chosen.title,
-  });
 }

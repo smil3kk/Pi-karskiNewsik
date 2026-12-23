@@ -482,12 +482,30 @@ function DailyPostCard({
           caption,
         }),
       });
-      const data = (await res.json()) as {
+      const rawText = await res.text();
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      let data: {
         ok?: boolean;
         igMediaId?: string;
         error?: string;
         metaError?: unknown;
-      };
+      } = {};
+
+      if (rawText) {
+        if (contentType.includes('application/json')) {
+          try {
+            data = JSON.parse(rawText) as typeof data;
+          } catch {
+            data = { error: rawText.slice(0, 220) };
+          }
+        } else {
+          try {
+            data = JSON.parse(rawText) as typeof data;
+          } catch {
+            data = { error: rawText.replace(/\s+/g, ' ').trim().slice(0, 220) };
+          }
+        }
+      }
 
       if (!res.ok || !data.ok) {
         const metaDetail =
