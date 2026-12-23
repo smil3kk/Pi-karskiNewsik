@@ -305,6 +305,11 @@ export async function exportStudioPosterPng(
       84,
       height - 76
     );
+    const socialHandle = format === '9:16' ? '@velogoal' : '@velogoal3k';
+    ctx.fillStyle = '#E4E4E7';
+    ctx.font = '700 24px "Plus Jakarta Sans", -apple-system, sans-serif';
+    const handleWidth = ctx.measureText(socialHandle).width;
+    ctx.fillText(socialHandle, width - 84 - handleWidth, height - 76);
 
     const dataUrl = canvas.toDataURL('image/png');
     const link = document.createElement('a');

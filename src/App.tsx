@@ -159,6 +159,7 @@ import { ValueCalculatorPopover } from './components/modals/ValueCalculatorPopov
 import { VideoTheaterModal } from './components/modals/VideoTheaterModal';
 import { SocialStudioModal } from './components/SocialStudioModal';
 import { AdminStudioModal } from './components/AdminStudioModal';
+import { SocialLinksBar } from './components/SocialLinksBar';
 import { LiveSyncBar } from './components/LiveDataState';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
@@ -1779,14 +1780,17 @@ export default function App() {
             </span>
           </div>
 
-          <button
-            type="button"
-            data-testid="footer-scroll-top"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/[0.04] hover:bg-black/[0.07] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-black/[0.06] hover:border-black/[0.14] dark:border-white/[0.06] dark:hover:border-white/[0.16] text-[11.5px] font-semibold text-[#515154] hover:text-[#1D1D1F] dark:text-[#A1A1AA] dark:hover:text-white transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap"
-          >
-            <span>{lang === 'pl' ? 'Wróć na górę ↑' : 'Back to top ↑'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <SocialLinksBar lang={lang} variant="footer" />
+            <button
+              type="button"
+              data-testid="footer-scroll-top"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/[0.04] hover:bg-black/[0.07] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-black/[0.06] hover:border-black/[0.14] dark:border-white/[0.06] dark:hover:border-white/[0.16] text-[11.5px] font-semibold text-[#515154] hover:text-[#1D1D1F] dark:text-[#A1A1AA] dark:hover:text-white transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap"
+            >
+              <span>{lang === 'pl' ? 'Wróć na górę ↑' : 'Back to top ↑'}</span>
+            </button>
+          </div>
         </div>
       </footer>
 
@@ -1835,6 +1839,7 @@ export default function App() {
         lang={lang}
         articles={articles}
         transfers={transfers}
+        matches={mensMatchPicks}
         onClose={() => {
           setIsAdminStudioOpen(false);
           if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {

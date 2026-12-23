@@ -23,6 +23,7 @@ import type { Language, NewsArticle, StudioItem } from '../../types/portal';
 import type { GroundedSource } from '../../utils/liveDataParser';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
 import { TRANSLATIONS } from '../../data/translations';
+import { SocialLinksBar } from '../SocialLinksBar';
 import {
   fetchDeepArticleExpansion,
   readDeepArticleCache,
@@ -926,6 +927,11 @@ export function ArticleReaderModal({
                         <Sparkles className="w-4 h-4" aria-hidden="true" />
                         <span>{t.articleModal.openInStudio}</span>
                       </button>
+                    </div>
+
+                    {/* Compact Follow VeloGoal Social Strip */}
+                    <div className="pt-1">
+                      <SocialLinksBar lang={lang} variant="strip" nightMode={nightMode} />
                     </div>
                   </div>
                 </div>

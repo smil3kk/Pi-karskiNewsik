@@ -1,0 +1,9 @@
+{
+  "outputDirectory": "dist",
+  "crons": [
+    {
+      "path": "/api/cron/publish-ig",
+      "schedule": "0 15 * * *"
+    }
+  ]
+}

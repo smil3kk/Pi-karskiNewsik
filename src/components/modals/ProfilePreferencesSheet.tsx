@@ -21,6 +21,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { SocialLinksBar } from '../SocialLinksBar';
 import type {
   Club,
   ClubDirectoryGroupId,
@@ -1278,6 +1279,11 @@ export function ProfilePreferencesSheet({
                   </section>
                 </div>
               )}
+            </div>
+
+            {/* Compact Follow VeloGoal Strip */}
+            <div className="shrink-0 px-5 py-3 border-t border-black/[0.06] dark:border-white/[0.08]">
+              <SocialLinksBar lang={lang} variant="strip" />
             </div>
           </motion.aside>
         </div>
