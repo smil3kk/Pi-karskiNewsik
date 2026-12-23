@@ -396,75 +396,227 @@ interface NodeApiResponse {
   status: (code: number) => NodeApiResponse;
   setHeader: (name: string, value: string) => void;
   send: (body: Buffer | string) => void;
+  json?: (payload: unknown) => void;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function wrapTextLines(text: string, maxChars: number, maxLines: number): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const candidate = `${current} ${words[i]}`;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+      if (lines.length >= maxLines - 1) break;
+    }
+  }
+  lines.push(current);
+  return lines.slice(0, maxLines);
+}
+
+function buildFallbackCardSvg(params: {
+  title: string;
+  subtitle: string;
+  badge: string;
+  club: string;
+  type: CardType;
+  handle: string;
+}): string {
+  const palette = getAccentPalette(params.type);
+  const titleLines = wrapTextLines(params.title, 26, 5);
+  const subtitleLines = wrapTextLines(params.subtitle, 44, 3);
+  const isMatchCard = params.type === 'match' || params.type === 'pick';
+
+  const titleSvg = titleLines
+    .map(
+      (line, idx) =>
+        `<text x="80" y="${730 + idx * 78}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="62" font-weight="700">${escapeXml(line)}</text>`
+    )
+    .join('\n');
+
+  const subtitleStartY = 730 + titleLines.length * 78 + 44;
+  const subtitleSvg = subtitleLines
+    .map(
+      (line, idx) =>
+        `<text x="80" y="${subtitleStartY + idx * 44}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="400">${escapeXml(line)}</text>`
+    )
+    .join('\n');
+
+  const disclaimerSvg = isMatchCard
+    ? `<text x="80" y="1160" fill="rgba(255,255,255,0.58)" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600">18+ | Analiza ma charakter wyłącznie statystyczny</text>`
+    : '';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#0A1020"/>
+      <stop offset="50%" stop-color="#070A13"/>
+      <stop offset="100%" stop-color="#040509"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="22%" cy="16%" r="58%">
+      <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#bg)"/>
+  <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#glow)"/>
+  <rect x="32" y="32" width="${WIDTH - 64}" height="${HEIGHT - 64}" rx="36" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2.5"/>
+  <rect x="80" y="84" width="14" height="50" rx="7" fill="${palette.accent}"/>
+  <text x="114" y="120" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="700">VELOGOAL</text>
+  <text x="114" y="148" fill="rgba(255,255,255,0.58)" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="600">FOOTBALL INTELLIGENCE DESK</text>
+  <rect x="720" y="82" width="280" height="52" rx="26" fill="${palette.accent}" fill-opacity="0.22" stroke="${palette.accent}" stroke-opacity="0.7" stroke-width="2"/>
+  <text x="860" y="116" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700">${escapeXml(params.badge.toUpperCase())}</text>
+  <text x="80" y="646" fill="${palette.accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="700">${escapeXml(params.club.toUpperCase())}</text>
+  ${titleSvg}
+  <rect x="80" y="${subtitleStartY - 38}" width="140" height="8" rx="4" fill="${palette.accent}"/>
+  ${subtitleSvg}
+  ${disclaimerSvg}
+  <rect x="80" y="1194" width="${WIDTH - 160}" height="84" rx="24" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <text x="112" y="1244" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="600">velogoal.vercel.app</text>
+  <text x="968" y="1246" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700">${escapeXml(params.handle)}</text>
+</svg>`;
 }
 
 export default async function handler(
   req: NodeApiRequest,
   res: NodeApiResponse
 ): Promise<void> {
-  const hostHeader = req.headers.host;
-  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader || 'velogoal.vercel.app';
-  const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
-  const rawType = (searchParams.get('type') || 'news').toLowerCase();
-  const type: CardType =
-    rawType === 'transfer' || rawType === 'match' || rawType === 'pick'
-      ? rawType
-      : 'news';
-  const palette = getAccentPalette(type);
-
-  const title = clampText(
-    searchParams.get('title') || 'VeloGoal — Najważniejsze wiadomości piłkarskie',
-    130
-  );
-  const subtitle = clampText(searchParams.get('subtitle') || '', 210);
-  const badge = clampText(searchParams.get('badge') || palette.defaultBadge, 28);
-  const club = clampText(searchParams.get('club') || 'VELOGOAL', 36);
-  const handle = clampText(searchParams.get('handle') || '@velogoal3k', 24);
-  const rawImg = searchParams.get('img') || '';
-
-  const imageDataUri = rawImg ? await fetchSafeImageDataUri(rawImg) : null;
-
   const cacheControl =
     'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400';
 
-  let imageResponse: ImageResponse;
   try {
-    imageResponse = new ImageResponse(
-      buildCardElement({
-        title,
-        subtitle,
-        badge,
-        club,
-        type,
-        handle,
-        imageDataUri,
-      }),
-      {
-        width: WIDTH,
-        height: HEIGHT,
-      }
-    );
-  } catch {
-    // Graceful fallback without remote photo so Meta Graph API never rejects the image URL
-    imageResponse = new ImageResponse(
-      buildCardElement({
-        title,
-        subtitle,
-        badge,
-        club,
-        type,
-        handle,
-        imageDataUri: null,
-      }),
-      {
-        width: WIDTH,
-        height: HEIGHT,
-      }
-    );
-  }
+    const hostHeader = req.headers.host;
+    const host = Array.isArray(hostHeader)
+      ? hostHeader[0]
+      : hostHeader || 'velogoal.vercel.app';
+    const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
+    const rawType = (searchParams.get('type') || 'news').toLowerCase();
+    const type: CardType =
+      rawType === 'transfer' || rawType === 'match' || rawType === 'pick'
+        ? rawType
+        : 'news';
+    const palette = getAccentPalette(type);
 
-  const pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
-  res.setHeader('Content-Type', 'image/png');
-  res.setHeader('Cache-Control', cacheControl);
-  res.status(200).send(pngBuffer);
+    const title = clampText(
+      searchParams.get('title') || 'VeloGoal — Najważniejsze wiadomości piłkarskie',
+      130
+    );
+    const subtitle = clampText(searchParams.get('subtitle') || '', 210);
+    const badge = clampText(searchParams.get('badge') || palette.defaultBadge, 28);
+    const club = clampText(searchParams.get('club') || 'VELOGOAL', 36);
+    const handle = clampText(searchParams.get('handle') || '@velogoal3k', 24);
+    const rawImg = searchParams.get('img') || '';
+
+    const imageDataUri = rawImg ? await fetchSafeImageDataUri(rawImg) : null;
+
+    let pngBuffer: Buffer | null = null;
+    try {
+      const imageResponse = new ImageResponse(
+        buildCardElement({
+          title,
+          subtitle,
+          badge,
+          club,
+          type,
+          handle,
+          imageDataUri,
+        }),
+        { width: WIDTH, height: HEIGHT }
+      );
+      pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
+    } catch (primaryErr) {
+      console.error('[api/og] ImageResponse with photo failed:', primaryErr);
+      try {
+        const fallbackResponse = new ImageResponse(
+          buildCardElement({
+            title,
+            subtitle,
+            badge,
+            club,
+            type,
+            handle,
+            imageDataUri: null,
+          }),
+          { width: WIDTH, height: HEIGHT }
+        );
+        pngBuffer = Buffer.from(await fallbackResponse.arrayBuffer());
+      } catch (secondaryErr) {
+        console.error('[api/og] ImageResponse fallback failed:', secondaryErr);
+      }
+    }
+
+    // Prefer JPEG for Meta Instagram Graph API compatibility
+    let sharpModule: (typeof import('sharp'))['default'] | null = null;
+    try {
+      sharpModule = (await import('sharp')).default;
+    } catch (sharpErr) {
+      console.error('[api/og] sharp unavailable:', sharpErr);
+    }
+
+    if (pngBuffer && sharpModule) {
+      const jpegBuffer = await sharpModule(pngBuffer)
+        .flatten({ background: '#06080F' })
+        .jpeg({ quality: 92, progressive: true })
+        .toBuffer();
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', cacheControl);
+      res.status(200).send(jpegBuffer);
+      return;
+    }
+
+    if (pngBuffer) {
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', cacheControl);
+      res.status(200).send(pngBuffer);
+      return;
+    }
+
+    // Final pure-sharp SVG -> JPEG fallback if @vercel/og fails in serverless runtime
+    if (sharpModule) {
+      const svg = buildFallbackCardSvg({
+        title,
+        subtitle,
+        badge,
+        club,
+        type,
+        handle,
+      });
+      const jpegBuffer = await sharpModule(Buffer.from(svg))
+        .resize(WIDTH, HEIGHT)
+        .flatten({ background: '#06080F' })
+        .jpeg({ quality: 92, progressive: true })
+        .toBuffer();
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', cacheControl);
+      res.status(200).send(jpegBuffer);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json');
+    res.status(500).send(
+      JSON.stringify({
+        ok: false,
+        error: 'Nie udało się wygenerować grafiki OG (@vercel/og i sharp niedostępne).',
+      })
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Nieoczekiwany błąd w /api/og';
+    console.error('[api/og] fatal error:', err);
+    res.setHeader('Content-Type', 'application/json');
+    res.status(500).send(JSON.stringify({ ok: false, error: message }));
+  }
 }

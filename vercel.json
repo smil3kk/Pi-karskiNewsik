@@ -1,5 +1,10 @@
 {
   "outputDirectory": "dist",
+  "functions": {
+    "api/og.tsx": {
+      "includeFiles": "node_modules/@vercel/og/dist/**"
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/publish-ig",

@@ -100,6 +100,11 @@ export async function publishToInstagram(input: {
 
   if (!createRes.ok || typeof createJson.id !== 'string') {
     const metaErrObj = createJson.error as Record<string, unknown> | undefined;
+    console.error('[instagram] /media failed', {
+      status: createRes.status,
+      imageUrl: input.imageUrl,
+      metaError: createJson,
+    });
     return {
       ok: false,
       status: createRes.status || 502,

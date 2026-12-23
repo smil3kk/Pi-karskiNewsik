@@ -487,6 +487,7 @@ function DailyPostCard({
       let data: {
         ok?: boolean;
         igMediaId?: string;
+        imageUrl?: string;
         error?: string;
         metaError?: unknown;
       } = {};
@@ -512,9 +513,10 @@ function DailyPostCard({
           data.metaError && typeof data.metaError === 'object'
             ? ` (${JSON.stringify(data.metaError).slice(0, 180)})`
             : '';
+        const imageDetail = data.imageUrl ? ` | image_url: ${data.imageUrl}` : '';
         setPublishStatus({
           state: 'error',
-          message: `${data.error || `HTTP ${res.status}`}${metaDetail}`,
+          message: `${data.error || `HTTP ${res.status}`}${metaDetail}${imageDetail}`,
         });
         return;
       }
