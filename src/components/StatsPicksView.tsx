@@ -31,6 +31,8 @@ import type {
 } from '../types/portal';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
+import { getClubAccent } from '../utils/clubColors';
+import { evaluateBetOutcome, parseNumericScore } from '../utils/betSettlement';
 import { resolveClubDisplay } from '../utils/clubResolver';
 import { matchMatchesFavoriteClubs } from '../utils/spotlightSearch';
 import type { SlipLeg } from '../utils/analyticalTools';
@@ -158,9 +160,12 @@ function BroadcastCenterPill({
       <div className="flex flex-col items-center justify-center gap-1.5 shrink-0 min-w-[82px] sm:min-w-[104px]">
         <span
           data-testid="match-countdown-live"
-          className="live-minute-ring inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/50 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF375F] whitespace-nowrap"
+          className="live-minute-ring inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/50 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF375F] whitespace-nowrap"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
+          <span className="relative flex h-2 w-2 shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+          </span>
           <span>{cleanClock || liveLabel}</span>
         </span>
         <span
@@ -174,13 +179,39 @@ function BroadcastCenterPill({
   }
 
   if (pick.matchState === 'post') {
+    const homeNum = parseNumericScore(pick.homeScore);
+    const awayNum = parseNumericScore(pick.awayScore);
+    const homeWon = homeNum !== null && awayNum !== null && homeNum > awayNum;
+    const awayWon = homeNum !== null && awayNum !== null && awayNum > homeNum;
     return (
       <div className="flex flex-col items-center justify-center gap-1 shrink-0 min-w-[82px] sm:min-w-[104px]">
         <span
           data-testid="scoreboard-number"
-          className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] font-mono-num tabular-nums font-extrabold text-lg sm:text-[22px] tracking-tight text-[#1D1D1F] dark:text-white leading-none"
+          className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] font-mono-num tabular-nums font-extrabold text-lg sm:text-[22px] tracking-tight text-[#1D1D1F] dark:text-white leading-none"
         >
-          {pick.homeScore ?? '0'} : {pick.awayScore ?? '0'}
+          <span
+            className={
+              homeWon
+                ? 'text-[#1D1D1F] dark:text-white font-extrabold'
+                : awayWon
+                  ? 'opacity-55 font-bold'
+                  : ''
+            }
+          >
+            {pick.homeScore ?? '0'}
+          </span>
+          <span className="opacity-45 font-semibold">:</span>
+          <span
+            className={
+              awayWon
+                ? 'text-[#1D1D1F] dark:text-white font-extrabold'
+                : homeWon
+                  ? 'opacity-55 font-bold'
+                  : ''
+            }
+          >
+            {pick.awayScore ?? '0'}
+          </span>
         </span>
         <span
           data-testid="match-countdown-finished"
@@ -256,7 +287,7 @@ export const StatsPicksView = memo(function StatsPicksView({
   const [selectedLeague, setSelectedLeague] = useState<LeagueId>('all');
   const [activeSheetMatchId, setActiveSheetMatchId] = useState<string | null>(null);
   const [activeSheetInitialTab, setActiveSheetInitialTab] =
-    useState<MatchSheetTab>('lineups');
+    useState<MatchSheetTab | undefined>(undefined);
   const [loadingDeepId, setLoadingDeepId] = useState<string | null>(null);
   const [deepAnalyticsMap, setDeepAnalyticsMap] = useState<
     Record<string, MatchMathAnalytics>
@@ -472,7 +503,7 @@ export const StatsPicksView = memo(function StatsPicksView({
   );
 
   const handleOpenMatchSheet = useCallback(
-    (pick: MatchPick, initialTab: MatchSheetTab = 'lineups') => {
+    (pick: MatchPick, initialTab?: MatchSheetTab) => {
       if (onOpenMatchSheet) {
         onOpenMatchSheet(pick, initialTab);
         return;
@@ -1073,6 +1104,47 @@ export const StatsPicksView = memo(function StatsPicksView({
                           );
                           const math = analyticsByMatchId[pick.id];
                           const isLive = pick.matchState === 'in';
+                          const isFinished = pick.matchState === 'post';
+                          const homeScoreNum = isFinished
+                            ? parseNumericScore(pick.homeScore)
+                            : null;
+                          const awayScoreNum = isFinished
+                            ? parseNumericScore(pick.awayScore)
+                            : null;
+                          const homeWon =
+                            homeScoreNum !== null &&
+                            awayScoreNum !== null &&
+                            homeScoreNum > awayScoreNum;
+                          const awayWon =
+                            homeScoreNum !== null &&
+                            awayScoreNum !== null &&
+                            awayScoreNum > homeScoreNum;
+                          const homeEdgeHex = getClubAccent(
+                            home.id,
+                            home.name,
+                            home.primaryColor
+                          );
+                          const awayEdgeHex = getClubAccent(
+                            away.id,
+                            away.name,
+                            away.primaryColor
+                          );
+                          const primaryPickLabel =
+                            math.bestValue?.label[lang] ||
+                            pick.recommendedPick[lang];
+                          const primaryPickEvalLabel =
+                            math.bestValue?.label.pl ||
+                            pick.recommendedPick.pl ||
+                            primaryPickLabel;
+                          const settledOutcome = isFinished
+                            ? evaluateBetOutcome(
+                                primaryPickEvalLabel,
+                                pick.homeScore,
+                                pick.awayScore,
+                                home.name,
+                                away.name
+                              )
+                            : 'unknown';
                           const countdownState = formatLiveCountdown(
                             pick.kickoffIso,
                             pick.matchState,
@@ -1087,24 +1159,30 @@ export const StatsPicksView = memo(function StatsPicksView({
                               data-testid="match-card"
                               data-match-id={pick.id}
                               data-match-state={pick.matchState ?? 'pre'}
-                              className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-[transform,border-color] duration-150 active:scale-[0.97] ${
+                              className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.985] ${
                                 isLive
                                   ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
                                   : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
                               }`}
                             >
-                              {/* Ultra-subtle 2px Vertical Team-Color Edge Accents */}
+                              {/* Ultra-subtle 2px Vertical Team-Color Edge Accents (softly illuminated on hover) */}
                               <span
                                 aria-hidden="true"
                                 data-testid="home-edge-accent"
-                                className="pointer-events-none absolute left-0 inset-y-4 w-[2px] rounded-r-full opacity-85"
-                                style={{ backgroundColor: home.primaryColor }}
+                                className="pointer-events-none absolute left-0 inset-y-3.5 w-[2px] rounded-r-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+                                style={{
+                                  backgroundColor: homeEdgeHex,
+                                  boxShadow: `0 0 10px ${homeEdgeHex}66`,
+                                }}
                               />
                               <span
                                 aria-hidden="true"
                                 data-testid="away-edge-accent"
-                                className="pointer-events-none absolute right-0 inset-y-4 w-[2px] rounded-l-full opacity-85"
-                                style={{ backgroundColor: away.primaryColor }}
+                                className="pointer-events-none absolute right-0 inset-y-3.5 w-[2px] rounded-l-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+                                style={{
+                                  backgroundColor: awayEdgeHex,
+                                  boxShadow: `0 0 10px ${awayEdgeHex}66`,
+                                }}
                               />
 
                               {/* Soft Coral Top Hairline Accent for LIVE Matches */}
@@ -1128,12 +1206,45 @@ export const StatsPicksView = memo(function StatsPicksView({
                                       <span>{countdownState.label}</span>
                                     </span>
                                   )}
+                                  {isFinished && settledOutcome !== 'unknown' && (
+                                    <button
+                                      type="button"
+                                      data-testid={
+                                        settledOutcome === 'won'
+                                          ? 'match-bet-outcome-won'
+                                          : 'match-bet-outcome-lost'
+                                      }
+                                      onClick={() => handleOpenMatchSheet(pick, 'picks')}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold transition-colors cursor-pointer min-w-0 max-w-[230px] sm:max-w-[320px] ${
+                                        settledOutcome === 'won'
+                                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/22'
+                                          : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-400 hover:bg-rose-500/22'
+                                      }`}
+                                    >
+                                      <span className="shrink-0">
+                                        {settledOutcome === 'won'
+                                          ? lang === 'pl'
+                                            ? '✓ Trafiony'
+                                            : '✓ Won'
+                                          : lang === 'pl'
+                                            ? '✕ Pudło'
+                                            : '✕ Lost'}
+                                      </span>
+                                      <span className="opacity-50 shrink-0" aria-hidden="true">
+                                        ·
+                                      </span>
+                                      <span className="truncate font-semibold opacity-90">
+                                        {primaryPickLabel}
+                                      </span>
+                                    </button>
+                                  )}
                                   {pick.venue && (
                                     <span
                                       data-testid="match-venue"
                                       className="hidden sm:inline-flex items-center gap-1 truncate max-w-[260px]"
                                     >
-                                      {countdownState.mode === 'upcoming' && (
+                                      {(countdownState.mode === 'upcoming' ||
+                                        (isFinished && settledOutcome !== 'unknown')) && (
                                         <span
                                           className="text-black/20 dark:text-white/20"
                                           aria-hidden="true"
@@ -1148,7 +1259,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                                       <span className="truncate">{pick.venue}</span>
                                     </span>
                                   )}
-                                  {math.isHotMatch && (
+                                  {math.isHotMatch && !isFinished && (
                                     <span
                                       data-testid="hot-match-badge"
                                       title={math.hotMatchReason?.[lang]}
@@ -1234,12 +1345,22 @@ export const StatsPicksView = memo(function StatsPicksView({
                                 type="button"
                                 data-testid="open-match-sheet-trigger"
                                 aria-label={`${t.stats.openMatchDetailsAria}: ${home.name} vs ${away.name}`}
-                                onClick={() => handleOpenMatchSheet(pick, 'lineups')}
+                                onClick={() => handleOpenMatchSheet(pick)}
                                 className="w-full py-3.5 sm:py-4 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF] rounded-xl"
                               >
                                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-5">
-                                  <div className="flex items-center justify-end gap-2 sm:gap-3 min-w-0">
-                                    <h3 className="font-display font-bold text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] truncate text-right group-hover:text-[#0A84FF] transition-colors">
+                                  <div
+                                    className={`flex items-center justify-end gap-2 sm:gap-3 min-w-0 transition-opacity ${
+                                      awayWon ? 'opacity-65' : ''
+                                    }`}
+                                  >
+                                    <h3
+                                      className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-right group-hover:text-[#0A84FF] transition-colors ${
+                                        homeWon
+                                          ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                                          : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+                                      }`}
+                                    >
                                       {home.name}
                                     </h3>
                                     <ClubCrest
@@ -1257,13 +1378,23 @@ export const StatsPicksView = memo(function StatsPicksView({
                                     finalLabel={t.stats.finalScoreBadge}
                                   />
 
-                                  <div className="flex items-center justify-start gap-2 sm:gap-3 min-w-0">
+                                  <div
+                                    className={`flex items-center justify-start gap-2 sm:gap-3 min-w-0 transition-opacity ${
+                                      homeWon ? 'opacity-65' : ''
+                                    }`}
+                                  >
                                     <ClubCrest
                                       club={away}
                                       logoUrl={pick.awayLogoUrl}
                                       size="md"
                                     />
-                                    <h3 className="font-display font-bold text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] truncate text-left group-hover:text-[#0A84FF] transition-colors">
+                                    <h3
+                                      className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-left group-hover:text-[#0A84FF] transition-colors ${
+                                        awayWon
+                                          ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                                          : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+                                      }`}
+                                    >
                                       {away.name}
                                     </h3>
                                   </div>
@@ -1281,12 +1412,12 @@ export const StatsPicksView = memo(function StatsPicksView({
                                 <div className="flex justify-center min-w-0">
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenMatchSheet(pick, 'lineups')}
+                                    onClick={() => handleOpenMatchSheet(pick)}
                                     className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] dark:hover:text-[#0A84FF] transition-colors cursor-pointer truncate"
                                   >
                                     <span className="truncate">
-                                      {t.matchSheet.tabLineups} · {t.matchSheet.tabStats} ·{' '}
-                                      {t.matchSheet.tabPicks}
+                                      {t.matchSheet.tabTimeline} · {t.matchSheet.tabLineups} ·{' '}
+                                      {t.matchSheet.tabStats} · {t.matchSheet.tabPicks}
                                     </span>
                                     <ChevronRight
                                       className="w-3 h-3 shrink-0"
@@ -1351,7 +1482,7 @@ export const StatsPicksView = memo(function StatsPicksView({
           followedClubIds={followedClubIds}
           initialLeagueId={selectedLeague !== 'all' ? selectedLeague : 'premier-league'}
           onToggleFollowClub={onToggleFollowClub}
-          onOpenMatch={(p) => handleOpenMatchSheet(p, 'lineups')}
+          onOpenMatch={(p) => handleOpenMatchSheet(p)}
         />
       )}
 

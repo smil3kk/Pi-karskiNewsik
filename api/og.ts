@@ -1,10 +1,27 @@
+import { buildCleanSlidePoints, truncateWords } from './_lib/translatePl.js';
+
 const WIDTH = 1080;
 const HEIGHT = 1350;
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type CardType = 'news' | 'transfer' | 'match' | 'pick';
 type SlideNum = 1 | 2 | 3;
+type RenderMode = 'standard' | 'roundup';
+type RoundupSlide = 'cover' | 'news' | 'cta';
+
+function getTodayPolishDate(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Warsaw',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  return `${d}.${m}.${y}`;
+}
 
 interface NodeApiRequest {
   url?: string;
@@ -41,20 +58,20 @@ function el(
   };
 }
 
-function clampText(value: string, maxLen: number): string {
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  if (cleaned.length <= maxLen) return cleaned;
-  return `${cleaned.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
-}
-
 function normalizeHandle(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '@velogoal3k';
-  // Enforce clean TikTok rule: never emit @velogoal (always plain "velogoal")
-  if (trimmed.toLowerCase() === '@velogoal' || trimmed.toLowerCase() === 'velogoal') {
-    return 'velogoal';
+  // Enforce clean TikTok rule: never emit @velogoal/@velogoal6 (always plain "velogoal6")
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === '@velogoal' ||
+    lower === 'velogoal' ||
+    lower === '@velogoal6' ||
+    lower === 'velogoal6'
+  ) {
+    return 'velogoal6';
   }
-  return clampText(trimmed, 24);
+  return truncateWords(trimmed, 24);
 }
 
 function getAccentPalette(type: CardType): {
@@ -81,7 +98,7 @@ function getAccentPalette(type: CardType): {
       glow: 'rgba(48, 209, 88, 0.28)',
       badgeBg: 'rgba(48, 209, 88, 0.20)',
       badgeBorder: 'rgba(48, 209, 88, 0.60)',
-      defaultBadge: 'MECZ DNIA · VALUE PICK',
+      defaultBadge: 'MECZ DNIA · ANALIZA',
       defaultQuestion: 'Jaki wynik obstawiasz w tym spotkaniu? Pisz w komentarzu!',
     };
   }
@@ -90,7 +107,7 @@ function getAccentPalette(type: CardType): {
     glow: 'rgba(10, 132, 255, 0.32)',
     badgeBg: 'rgba(10, 132, 255, 0.22)',
     badgeBorder: 'rgba(10, 132, 255, 0.62)',
-    defaultBadge: 'PILNE · TOP NEWS',
+    defaultBadge: 'PILNE · WIADOMOŚĆ',
     defaultQuestion: 'Co o tym sądzisz? Napisz swoją opinię w komentarzu!',
   };
 }
@@ -155,7 +172,12 @@ async function fetchRealPhotoDataUri(
 }
 
 interface SlideRenderParams {
+  mode: RenderMode;
   slide: SlideNum;
+  roundupSlide: RoundupSlide;
+  slideNum: number;
+  slideTotal: number;
+  dateLabel: string;
   title: string;
   subtitle: string;
   points: string[];
@@ -168,7 +190,7 @@ interface SlideRenderParams {
 }
 
 function buildTopBar(
-  slide: SlideNum,
+  counterLabel: string,
   badge: string,
   palette: ReturnType<typeof getAccentPalette>
 ): VNode {
@@ -214,7 +236,7 @@ function buildTopBar(
               color: 'rgba(255,255,255,0.68)',
               marginTop: 2,
             },
-            'FOOTBALL INTELLIGENCE DESK'
+            'SERWIS PIŁKARSKI'
           ),
         ]),
       ]),
@@ -250,7 +272,7 @@ function buildTopBar(
             fontWeight: 800,
             color: '#FFFFFF',
           },
-          `${slide}/3`
+          counterLabel
         ),
       ]),
     ]
@@ -317,7 +339,7 @@ function buildSlide1VNode(params: SlideRenderParams): VNode {
         border: '2px solid rgba(255,255,255,0.14)',
         display: 'flex',
       }),
-      buildTopBar(1, params.badge, palette),
+      buildTopBar('1/3', params.badge, palette),
       // Main Cover Headline & Subtitle
       el(
         'div',
@@ -461,14 +483,20 @@ function buildSlide1VNode(params: SlideRenderParams): VNode {
 
 function buildSlide2VNode(params: SlideRenderParams): VNode {
   const palette = getAccentPalette(params.type);
-  const facts = params.points.slice(0, 3);
+  const facts = buildCleanSlidePoints(
+    [
+      ...params.points,
+      params.subtitle,
+      params.club ? `Klub / Liga: ${params.club}` : '',
+      'Pełne statystyki i raport na żywo na velogoal.vercel.app',
+    ],
+    105
+  );
   while (facts.length < 3) {
     facts.push(
-      facts.length === 0
-        ? params.subtitle || params.title
-        : facts.length === 1
-          ? `Klub / Liga: ${params.club}`
-          : 'Pełne statystyki i raport na żywo na velogoal.vercel.app'
+      facts.length === 1
+        ? `Temat dnia: ${truncateWords(params.club || 'Piłka europejska', 40)}`
+        : 'Pełne statystyki i raport na żywo na velogoal.vercel.app'
     );
   }
 
@@ -523,7 +551,7 @@ function buildSlide2VNode(params: SlideRenderParams): VNode {
         border: '2px solid rgba(255,255,255,0.12)',
         display: 'flex',
       }),
-      buildTopBar(2, params.club || params.badge, palette),
+      buildTopBar('2/3', params.club || params.badge, palette),
       // Facts Title + 3 Clean Glass Cards
       el(
         'div',
@@ -600,7 +628,7 @@ function buildSlide2VNode(params: SlideRenderParams): VNode {
                     lineHeight: 1.36,
                     color: '#F8FAFC',
                   },
-                  clampText(fact, 130)
+                  truncateWords(fact, 105)
                 ),
               ]
             )
@@ -653,7 +681,7 @@ function buildSlide2VNode(params: SlideRenderParams): VNode {
 
 function buildSlide3VNode(params: SlideRenderParams): VNode {
   const palette = getAccentPalette(params.type);
-  const question = clampText(params.question || palette.defaultQuestion, 140);
+  const question = truncateWords(params.question || palette.defaultQuestion, 135);
   const isMatchCard = params.type === 'match' || params.type === 'pick';
 
   return el(
@@ -682,7 +710,7 @@ function buildSlide3VNode(params: SlideRenderParams): VNode {
         border: '2px solid rgba(255,255,255,0.12)',
         display: 'flex',
       }),
-      buildTopBar(3, 'DYSKUSJA', palette),
+      buildTopBar('3/3', 'DYSKUSJA', palette),
       // Center Question
       el(
         'div',
@@ -791,7 +819,533 @@ function buildSlide3VNode(params: SlideRenderParams): VNode {
   );
 }
 
+function buildRoundupCoverVNode(params: SlideRenderParams): VNode {
+  const palette = getAccentPalette('news');
+  const teaser =
+    params.title &&
+    params.title !== 'VeloGoal — Najważniejsze wiadomości piłkarskie'
+      ? truncateWords(params.title, 86)
+      : '';
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: '#06080F',
+      backgroundImage:
+        'radial-gradient(circle at 22% 16%, rgba(10, 132, 255, 0.34) 0%, rgba(6,8,15,0) 58%), linear-gradient(160deg, #0D162C 0%, #070B15 52%, #040509 100%)',
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      params.imageDataUri
+        ? el(
+            'img',
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: WIDTH,
+              height: HEIGHT,
+              objectFit: 'cover',
+            },
+            undefined,
+            { src: params.imageDataUri, width: WIDTH, height: HEIGHT }
+          )
+        : null,
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WIDTH,
+        height: HEIGHT,
+        display: 'flex',
+        backgroundImage: params.imageDataUri
+          ? 'linear-gradient(180deg, rgba(4,6,12,0.68) 0%, rgba(4,6,12,0.22) 28%, rgba(4,6,12,0.56) 52%, rgba(4,6,12,0.93) 76%, rgba(3,5,10,0.99) 100%)'
+          : 'linear-gradient(180deg, rgba(5,7,13,0.45) 0%, rgba(5,7,13,0.78) 65%, rgba(4,6,11,0.98) 100%)',
+      }),
+      el('div', {
+        position: 'absolute',
+        top: 30,
+        left: 30,
+        right: 30,
+        bottom: 30,
+        borderRadius: 34,
+        border: '2px solid rgba(255,255,255,0.14)',
+        display: 'flex',
+      }),
+      buildTopBar(`1/${params.slideTotal}`, params.dateLabel, palette),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+          padding: '0 76px',
+          marginTop: 'auto',
+          marginBottom: 42,
+        },
+        [
+          el(
+            'div',
+            { display: 'flex', flexDirection: 'row', marginBottom: 26 },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  padding: '12px 26px',
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(10, 132, 255, 0.24)',
+                  border: '2px solid rgba(10, 132, 255, 0.70)',
+                  fontSize: 24,
+                  fontWeight: 800,
+                  letterSpacing: 1.2,
+                  color: '#FFFFFF',
+                },
+                '3 NAJWAŻNIEJSZE TEMATY DNIA'
+              ),
+            ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 72,
+              fontWeight: 800,
+              lineHeight: 1.08,
+              letterSpacing: -1.4,
+              color: '#FFFFFF',
+              marginBottom: 24,
+            },
+            'PIŁKARSKIE PODSUMOWANIE DNIA'
+          ),
+          el('div', {
+            width: 156,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: palette.accent,
+            marginBottom: 26,
+            display: 'flex',
+          }),
+          teaser
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 30,
+                  fontWeight: 600,
+                  lineHeight: 1.36,
+                  color: '#E2E8F0',
+                },
+                `W numerze: ${teaser}`
+              )
+            : el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 30,
+                  fontWeight: 600,
+                  lineHeight: 1.36,
+                  color: '#E2E8F0',
+                },
+                `Najgłośniejsze wiadomości i transfery · ${params.dateLabel}`
+              ),
+        ]
+      ),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '0 76px 66px 76px',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '20px 28px',
+              borderRadius: 24,
+              backgroundColor: 'rgba(10,14,24,0.82)',
+              border: '1.5px solid rgba(255,255,255,0.16)',
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 27,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                },
+                params.handle
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  alignItems: 'center',
+                  padding: '10px 22px',
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(255,255,255,0.12)',
+                  border: '1px solid rgba(255,255,255,0.20)',
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: '#FFFFFF',
+                },
+                'Przesuń →'
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildRoundupNewsVNode(params: SlideRenderParams): VNode {
+  const isTransferBadge = /transfer/i.test(params.badge);
+  const palette = getAccentPalette(isTransferBadge ? 'transfer' : 'news');
+  const headline = truncateWords(params.title, 108);
+  const summary = truncateWords(params.subtitle, 135);
+  const titleFontSize =
+    headline.length > 88 ? 50 : headline.length > 60 ? 58 : 66;
+  const counter = `${params.slideNum}/${params.slideTotal}`;
+  const topBadge = truncateWords(params.badge || `TEMAT #${Math.max(1, params.slideNum - 1)}`, 26);
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: '#06080F',
+      backgroundImage: `radial-gradient(circle at 22% 14%, ${palette.glow} 0%, rgba(6,8,15,0) 56%), linear-gradient(160deg, #0B1224 0%, #070A13 50%, #040509 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      params.imageDataUri
+        ? el(
+            'img',
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: WIDTH,
+              height: HEIGHT,
+              objectFit: 'cover',
+            },
+            undefined,
+            { src: params.imageDataUri, width: WIDTH, height: HEIGHT }
+          )
+        : null,
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WIDTH,
+        height: HEIGHT,
+        display: 'flex',
+        backgroundImage: params.imageDataUri
+          ? 'linear-gradient(180deg, rgba(4,6,12,0.62) 0%, rgba(4,6,12,0.16) 28%, rgba(4,6,12,0.50) 52%, rgba(4,6,12,0.92) 75%, rgba(3,5,10,0.99) 100%)'
+          : 'linear-gradient(180deg, rgba(5,7,13,0.45) 0%, rgba(5,7,13,0.75) 65%, rgba(4,6,11,0.98) 100%)',
+      }),
+      el('div', {
+        position: 'absolute',
+        top: 30,
+        left: 30,
+        right: 30,
+        bottom: 30,
+        borderRadius: 34,
+        border: '2px solid rgba(255,255,255,0.14)',
+        display: 'flex',
+      }),
+      buildTopBar(counter, topBadge, palette),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+          padding: '0 76px',
+          marginTop: 'auto',
+          marginBottom: 40,
+        },
+        [
+          params.club
+            ? el(
+                'div',
+                { display: 'flex', flexDirection: 'row', marginBottom: 22 },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      padding: '10px 22px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(10,14,24,0.78)',
+                      border: `1.5px solid ${palette.badgeBorder}`,
+                      fontSize: 23,
+                      fontWeight: 800,
+                      letterSpacing: 1.4,
+                      color: palette.accent,
+                    },
+                    truncateWords(params.club, 34).toUpperCase()
+                  ),
+                ]
+              )
+            : null,
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: titleFontSize,
+              fontWeight: 800,
+              lineHeight: 1.12,
+              letterSpacing: -1.1,
+              color: '#FFFFFF',
+              marginBottom: 24,
+            },
+            headline
+          ),
+          el('div', {
+            width: 140,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: palette.accent,
+            marginBottom: 24,
+            display: 'flex',
+          }),
+          summary
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 29,
+                  fontWeight: 500,
+                  lineHeight: 1.38,
+                  color: '#E2E8F0',
+                },
+                summary
+              )
+            : null,
+        ]
+      ),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '0 76px 66px 76px',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '20px 28px',
+              borderRadius: 24,
+              backgroundColor: 'rgba(10,14,24,0.80)',
+              border: '1.5px solid rgba(255,255,255,0.16)',
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 27,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                },
+                params.handle
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  alignItems: 'center',
+                  padding: '10px 22px',
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(255,255,255,0.12)',
+                  border: '1px solid rgba(255,255,255,0.20)',
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: '#FFFFFF',
+                },
+                'Przesuń →'
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildRoundupCtaVNode(params: SlideRenderParams): VNode {
+  const palette = getAccentPalette('news');
+  const counter = `${params.slideTotal}/${params.slideTotal}`;
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: '#05070D',
+      backgroundImage:
+        'radial-gradient(circle at 50% 22%, rgba(10, 132, 255, 0.34) 0%, rgba(5,7,13,0) 60%), radial-gradient(circle at 82% 84%, rgba(48, 209, 88, 0.16) 0%, rgba(5,7,13,0) 52%), linear-gradient(165deg, #0D162C 0%, #070B15 50%, #04050A 100%)',
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      el('div', {
+        position: 'absolute',
+        top: 30,
+        left: 30,
+        right: 30,
+        bottom: 30,
+        borderRadius: 34,
+        border: '2px solid rgba(255,255,255,0.14)',
+        display: 'flex',
+      }),
+      buildTopBar(counter, 'DYSKUSJA', palette),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '0 76px',
+          marginTop: 52,
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 26,
+              fontWeight: 800,
+              letterSpacing: 2.2,
+              color: palette.accent,
+              marginBottom: 22,
+            },
+            `PODSUMOWANIE DNIA · ${params.dateLabel}`
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 66,
+              fontWeight: 800,
+              lineHeight: 1.14,
+              letterSpacing: -1.1,
+              color: '#FFFFFF',
+              marginBottom: 32,
+            },
+            'Który temat najmocniejszy? Daj znać w komentarzu!'
+          ),
+          el('div', {
+            width: 150,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: palette.accent,
+            display: 'flex',
+          }),
+        ]
+      ),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '0 76px 66px 76px',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              padding: '42px 44px',
+              borderRadius: 32,
+              backgroundColor: 'rgba(10, 132, 255, 0.18)',
+              border: '2.5px solid rgba(10, 132, 255, 0.58)',
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 44,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                  marginBottom: 18,
+                },
+                `Obserwuj ${params.handle}`
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 30,
+                  fontWeight: 700,
+                  color: '#F1F5F9',
+                  marginBottom: 12,
+                },
+                'TikTok: velogoal6'
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 27,
+                  fontWeight: 600,
+                  color: '#CBD5E1',
+                },
+                'Więcej na żywo: velogoal.vercel.app'
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
 function buildCardVNode(params: SlideRenderParams): VNode {
+  if (params.mode === 'roundup') {
+    if (params.roundupSlide === 'cover') return buildRoundupCoverVNode(params);
+    if (params.roundupSlide === 'cta') return buildRoundupCtaVNode(params);
+    return buildRoundupNewsVNode(params);
+  }
   if (params.slide === 2) return buildSlide2VNode(params);
   if (params.slide === 3) return buildSlide3VNode(params);
   return buildSlide1VNode(params);
@@ -827,14 +1381,28 @@ function wrapTextLines(text: string, maxChars: number, maxLines: number): string
 
 function buildFallbackCardSvg(params: SlideRenderParams): string {
   const palette = getAccentPalette(params.type);
-  const headline =
-    params.slide === 2
+  const isRoundup = params.mode === 'roundup';
+  const counterLabel = isRoundup
+    ? `${params.roundupSlide === 'cover' ? 1 : params.roundupSlide === 'cta' ? params.slideTotal : params.slideNum}/${params.slideTotal}`
+    : `${params.slide}/3`;
+  const headline = isRoundup
+    ? params.roundupSlide === 'cover'
+      ? 'PIŁKARSKIE PODSUMOWANIE DNIA'
+      : params.roundupSlide === 'cta'
+        ? 'Który temat najmocniejszy? Daj znać w komentarzu!'
+        : params.title
+    : params.slide === 2
       ? 'Najważniejsze fakty'
       : params.slide === 3
         ? params.question || palette.defaultQuestion
         : params.title;
-  const body =
-    params.slide === 2
+  const body = isRoundup
+    ? params.roundupSlide === 'cover'
+      ? `${params.dateLabel} · 3 najważniejsze tematy dnia`
+      : params.roundupSlide === 'cta'
+        ? `Obserwuj ${params.handle} · TikTok: velogoal6 · velogoal.vercel.app`
+        : params.subtitle
+    : params.slide === 2
       ? params.points.join(' · ')
       : params.slide === 3
         ? `Obserwuj ${params.handle} · Więcej na żywo: velogoal.vercel.app`
@@ -875,7 +1443,7 @@ function buildFallbackCardSvg(params: SlideRenderParams): string {
   <rect x="32" y="32" width="${WIDTH - 64}" height="${HEIGHT - 64}" rx="36" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2.5"/>
   <rect x="80" y="84" width="14" height="50" rx="7" fill="${palette.accent}"/>
   <text x="114" y="120" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="700">VELOGOAL</text>
-  <text x="968" y="120" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700">${params.slide}/3</text>
+  <text x="968" y="120" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700">${escapeXml(counterLabel)}</text>
   <text x="80" y="540" fill="${palette.accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="700">${escapeXml(params.club.toUpperCase())}</text>
   ${titleSvg}
   <rect x="80" y="${bodyStartY - 38}" width="140" height="8" rx="4" fill="${palette.accent}"/>
@@ -900,8 +1468,36 @@ export default async function handler(
       : hostHeader || 'velogoal.vercel.app';
     const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
 
-    const rawSlide = searchParams.get('slide') || '1';
+    const mode: RenderMode =
+      (searchParams.get('mode') || '').toLowerCase() === 'roundup'
+        ? 'roundup'
+        : 'standard';
+
+    const rawSlide = (searchParams.get('slide') || '1').toLowerCase();
     const slide: SlideNum = rawSlide === '2' ? 2 : rawSlide === '3' ? 3 : 1;
+    const roundupSlide: RoundupSlide =
+      rawSlide === 'cover' || rawSlide === '1'
+        ? 'cover'
+        : rawSlide === 'cta' || rawSlide === '5'
+          ? 'cta'
+          : 'news';
+
+    const parsedTotal = Number.parseInt(searchParams.get('total') || '5', 10);
+    const slideTotal = Number.isFinite(parsedTotal) && parsedTotal >= 2 && parsedTotal <= 10 ? parsedTotal : 5;
+    const parsedNum = Number.parseInt(searchParams.get('num') || '', 10);
+    const slideNum =
+      roundupSlide === 'cover'
+        ? 1
+        : roundupSlide === 'cta'
+          ? slideTotal
+          : Number.isFinite(parsedNum) && parsedNum >= 2 && parsedNum <= slideTotal - 1
+            ? parsedNum
+            : 2;
+
+    const dateLabel = truncateWords(
+      searchParams.get('date') || getTodayPolishDate(),
+      16
+    );
 
     const rawType = (searchParams.get('type') || 'news').toLowerCase();
     const type: CardType =
@@ -910,24 +1506,20 @@ export default async function handler(
         : 'news';
     const palette = getAccentPalette(type);
 
-    const title = clampText(
+    const title = truncateWords(
       searchParams.get('title') || 'VeloGoal — Najważniejsze wiadomości piłkarskie',
-      115
+      110
     );
-    const subtitle = clampText(searchParams.get('subtitle') || '', 170);
-    const badge = clampText(searchParams.get('badge') || palette.defaultBadge, 28);
-    const club = clampText(searchParams.get('club') || 'VELOGOAL', 36);
+    const subtitle = truncateWords(searchParams.get('subtitle') || '', 155);
+    const badge = truncateWords(searchParams.get('badge') || palette.defaultBadge, 26);
+    const club = truncateWords(searchParams.get('club') || 'VELOGOAL', 34);
     const handle = normalizeHandle(searchParams.get('handle') || '@velogoal3k');
-    const question = clampText(
+    const question = truncateWords(
       searchParams.get('question') || palette.defaultQuestion,
-      140
+      135
     );
     const rawPoints = searchParams.get('points') || '';
-    const points = rawPoints
-      .split('|')
-      .map((p) => clampText(p, 130))
-      .filter(Boolean)
-      .slice(0, 3);
+    const points = buildCleanSlidePoints(rawPoints.split('|'), 105);
     const rawImg = searchParams.get('img') || '';
 
     let sharpModule: (typeof import('sharp'))['default'] | null = null;
@@ -937,18 +1529,23 @@ export default async function handler(
       console.error('[api/og] sharp unavailable:', sharpErr);
     }
 
-    // Fetch real photo for Slide 1 (full-bleed cover) and Slide 2 (darkened tinted background)
-    const imageDataUri =
-      rawImg && slide !== 3
-        ? await fetchRealPhotoDataUri(
-            rawImg,
-            sharpModule,
-            slide === 2 ? 'darkened' : 'cover'
-          )
-        : null;
+    // Fetch real photo for cover/news slides (skip CTA slide)
+    const shouldFetchPhoto =
+      Boolean(rawImg) &&
+      (mode === 'roundup' ? roundupSlide !== 'cta' : slide !== 3);
+    const photoVariant: 'cover' | 'darkened' =
+      mode === 'standard' && slide === 2 ? 'darkened' : 'cover';
+    const imageDataUri = shouldFetchPhoto
+      ? await fetchRealPhotoDataUri(rawImg, sharpModule, photoVariant)
+      : null;
 
     const renderParams: SlideRenderParams = {
+      mode,
       slide,
+      roundupSlide,
+      slideNum,
+      slideTotal,
+      dateLabel,
       title,
       subtitle,
       points,

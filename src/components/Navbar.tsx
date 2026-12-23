@@ -76,22 +76,34 @@ export function Navbar({
   onOpenMatch,
 }: NavbarProps) {
   const t = TRANSLATIONS[lang];
-  const logoClicksRef = useRef<number[]>([]);
+  const logoTapRef = useRef<{ count: number; firstTapAt: number }>({
+    count: 0,
+    firstTapAt: 0,
+  });
 
   const handleLogoClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     const now = Date.now();
-    const recent = logoClicksRef.current.filter((ts) => now - ts < 3000);
-    recent.push(now);
-    logoClicksRef.current = recent;
-    if (recent.length >= 2) {
+    if (
+      logoTapRef.current.count === 0 ||
+      now - logoTapRef.current.firstTapAt > 3000
+    ) {
+      logoTapRef.current = { count: 1, firstTapAt: now };
+    } else {
+      logoTapRef.current.count += 1;
+    }
+
+    if (logoTapRef.current.count >= 2) {
       e.preventDefault();
     }
-    if (recent.length >= 5) {
-      logoClicksRef.current = [];
+
+    if (logoTapRef.current.count >= 5) {
+      e.preventDefault();
+      logoTapRef.current = { count: 0, firstTapAt: 0 };
       onOpenAdminStudio?.();
       return;
     }
-    if (recent.length === 1) {
+
+    if (logoTapRef.current.count === 1 && activeTab !== 'home') {
       onSelectTab('home');
     }
   };
@@ -131,8 +143,13 @@ export function Navbar({
           <button
             type="button"
             onClick={handleLogoClick}
-            style={{ touchAction: 'manipulation' }}
-            className="flex items-center cursor-pointer rounded-xl focus-visible:outline-[#0A84FF] shrink-0"
+            style={{
+              touchAction: 'manipulation',
+              WebkitTapHighlightColor: 'transparent',
+              WebkitUserSelect: 'none',
+              userSelect: 'none',
+            }}
+            className="flex items-center cursor-pointer select-none rounded-xl focus-visible:outline-[#0A84FF] shrink-0"
             aria-label={`${getBrandName(lang)} Home`}
           >
             <span className="md:hidden">

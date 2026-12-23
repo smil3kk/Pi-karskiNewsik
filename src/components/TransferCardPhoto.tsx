@@ -132,7 +132,7 @@ export const TransferCardPhoto = memo(function TransferCardPhoto({
                 setWikiFailed(true);
               }
             }}
-            className={`w-full h-full object-cover object-[50%_18%] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`w-full h-full object-cover object-[50%_18%] transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               hoverZoom ? 'group-hover:scale-[1.03]' : ''
             } ${photoLoaded ? 'opacity-100' : 'opacity-0'}`}
           />

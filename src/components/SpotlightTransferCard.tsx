@@ -160,7 +160,7 @@ export function SpotlightTransferCard({
       data-testid="spotlight-transfer-card"
       onMouseMove={handleClubSpotlightMouseMove}
       style={{ '--club-accent': clubAccent } as CSSProperties}
-      className="rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col card-interactive"
+      className="group rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col card-interactive"
     >
       {/* 16:9 Real Player / Article Photo Header with smooth bottom fade */}
       <div
@@ -203,7 +203,7 @@ export function SpotlightTransferCard({
                   setWikiFailed(true);
                 }
               }}
-              className={`w-full h-full object-cover object-[50%_18%] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] ${
+              className={`w-full h-full object-cover object-[50%_18%] transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03] ${
                 photoLoaded ? 'opacity-100' : 'opacity-0'
               }`}
             />

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   BarChart3,
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import type {
   Language,
   MarketValuePick,
   MatchKeyEvent,
+  MatchLineupPlayer,
   MatchLiveStatRow,
   MatchMathAnalytics,
   MatchPick,
@@ -39,6 +41,7 @@ import {
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
 import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { TRANSLATIONS } from '../../data/translations';
+import { evaluateBetOutcome, parseNumericScore } from '../../utils/betSettlement';
 import { resolveClubAccentHex } from '../../utils/clubColors';
 import { resolveClubDisplay } from '../../utils/clubResolver';
 import { formatLiveCountdown } from '../../utils/matchSchedule';
@@ -51,6 +54,11 @@ import {
 import { ClubCrest } from '../ClubCrest';
 import { LeagueLogo } from '../LeagueLogo';
 import { MatchLineupsTab } from '../MatchLineupsTab';
+import { MatchTimelineTab } from '../MatchTimelineTab';
+import {
+  PlayerProfileModal,
+  type PlayerProfileSelection,
+} from '../PlayerProfileModal';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
 
@@ -203,7 +211,59 @@ function extractSafeHighlightIframeSrc(embedHtml: string): string | null {
   return /^https:\/\/[a-z0-9.-]+\//i.test(src) ? src : null;
 }
 
-export type MatchSheetTab = 'lineups' | 'stats' | 'picks';
+export type MatchSheetTab = 'timeline' | 'lineups' | 'stats' | 'picks';
+
+function resolveDefaultSheetTab(
+  pick: MatchPick | null,
+  explicit?: MatchSheetTab
+): MatchSheetTab {
+  if (explicit) return explicit;
+  if (pick && (pick.matchState === 'in' || pick.matchState === 'post')) {
+    return 'timeline';
+  }
+  return 'lineups';
+}
+
+function normalizePlayerLookupName(input?: string): string {
+  return String(input ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/g, 'l')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function playerMatchesLookup(
+  candidate: MatchLineupPlayer,
+  targetName: string,
+  targetAthleteId?: string
+): boolean {
+  if (
+    targetAthleteId &&
+    candidate.athleteId &&
+    String(candidate.athleteId) === String(targetAthleteId)
+  ) {
+    return true;
+  }
+  const target = normalizePlayerLookupName(targetName);
+  if (!target || target.length < 3) return false;
+  const full = normalizePlayerLookupName(candidate.name);
+  const short = normalizePlayerLookupName(candidate.shortName);
+  if (full && (full === target || full.includes(target) || target.includes(full))) {
+    return true;
+  }
+  if (short && short.length >= 3) {
+    const targetParts = target.split(' ');
+    const shortParts = short.split(' ');
+    const lastShort = shortParts[shortParts.length - 1];
+    if (lastShort.length >= 3 && targetParts.includes(lastShort)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 interface MatchAnalyticsModalProps {
   pick: MatchPick | null;
@@ -272,6 +332,8 @@ function DualComparisonBar({
   suffix = '',
   maxScale,
   lowerIsBetter = false,
+  homeColor = '#0A84FF',
+  awayColor = '#FFB340',
 }: {
   label: string;
   homeVal: number;
@@ -279,6 +341,8 @@ function DualComparisonBar({
   suffix?: string;
   maxScale?: number;
   lowerIsBetter?: boolean;
+  homeColor?: string;
+  awayColor?: string;
 }) {
   const ceiling = maxScale ?? Math.max(homeVal, awayVal, 0.1);
   const homeWidth = Math.max(6, Math.min(100, Math.round((homeVal / ceiling) * 100)));
@@ -290,47 +354,47 @@ function DualComparisonBar({
     <div data-testid="h2h-comparison-row" className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span
-          className={`font-mono-num tabular-nums font-bold ${
-            homeLeads ? 'text-[#0A84FF]' : 'text-[#515154] dark:text-[#A1A1AA]'
-          }`}
+          className="font-mono-num tabular-nums font-extrabold"
+          style={{ color: homeLeads ? homeColor : undefined }}
         >
-          {homeVal}
-          {suffix}
+          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
+            {homeVal}
+            {suffix}
+          </span>
         </span>
         <span className="text-[11px] font-semibold text-[#515154] dark:text-[#A1A1AA] text-center">
           {label}
         </span>
         <span
-          className={`font-mono-num tabular-nums font-bold ${
-            awayLeads
-              ? 'text-[#9A5B00] dark:text-[#FFB340]'
-              : 'text-[#515154] dark:text-[#A1A1AA]'
-          }`}
+          className="font-mono-num tabular-nums font-extrabold"
+          style={{ color: awayLeads ? awayColor : undefined }}
         >
-          {awayVal}
-          {suffix}
+          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
+            {awayVal}
+            {suffix}
+          </span>
         </span>
       </div>
 
       <div className="grid grid-cols-2 gap-1.5 items-center">
-        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
+        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
           <div
-            className={`h-full rounded-full ${
-              homeLeads
-                ? 'bg-gradient-to-l from-[#0A84FF] to-[#5AC8FA]'
-                : 'bg-[#0A84FF]/55'
-            }`}
-            style={{ width: `${homeWidth}%` }}
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${homeWidth}%`,
+              backgroundColor: homeColor,
+              opacity: homeLeads || homeVal === awayVal ? 0.95 : 0.48,
+            }}
           />
         </div>
-        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
+        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
           <div
-            className={`h-full rounded-full ${
-              awayLeads
-                ? 'bg-gradient-to-r from-[#FF9F0A] to-[#FFD60A]'
-                : 'bg-[#FFB340]/55'
-            }`}
-            style={{ width: `${awayWidth}%` }}
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${awayWidth}%`,
+              backgroundColor: awayColor,
+              opacity: awayLeads || homeVal === awayVal ? 0.95 : 0.48,
+            }}
           />
         </div>
       </div>
@@ -375,10 +439,10 @@ function LiveMatchStatBar({
     <div data-testid={`live-stat-row-${row.key}`} className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span
-          className="font-mono-num tabular-nums font-bold"
+          className="font-mono-num tabular-nums font-extrabold"
           style={{ color: homeLeads ? homeColor : undefined }}
         >
-          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA]'}>
+          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
             {row.homeDisplay}
             {row.suffix ?? ''}
           </span>
@@ -387,10 +451,10 @@ function LiveMatchStatBar({
           {row.label[lang]}
         </span>
         <span
-          className="font-mono-num tabular-nums font-bold"
+          className="font-mono-num tabular-nums font-extrabold"
           style={{ color: awayLeads ? awayColor : undefined }}
         >
-          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA]'}>
+          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
             {row.awayDisplay}
             {row.suffix ?? ''}
           </span>
@@ -398,23 +462,23 @@ function LiveMatchStatBar({
       </div>
 
       <div className="grid grid-cols-2 gap-1.5 items-center">
-        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
+        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
           <div
             className="h-full rounded-full transition-[width] duration-300"
             style={{
               width: `${homeWidth}%`,
               backgroundColor: homeColor,
-              opacity: homeLeads || row.homeValue === row.awayValue ? 0.95 : 0.52,
+              opacity: homeLeads || row.homeValue === row.awayValue ? 0.95 : 0.48,
             }}
           />
         </div>
-        <div className="h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
+        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
           <div
             className="h-full rounded-full transition-[width] duration-300"
             style={{
               width: `${awayWidth}%`,
               backgroundColor: awayColor,
-              opacity: awayLeads || row.homeValue === row.awayValue ? 0.95 : 0.52,
+              opacity: awayLeads || row.homeValue === row.awayValue ? 0.95 : 0.48,
             }}
           />
         </div>
@@ -561,7 +625,7 @@ export function MatchAnalyticsModal({
   isLoadingDeep,
   lang,
   nowMs,
-  initialTab = 'lineups',
+  initialTab,
   onClose,
   onRefreshDeep,
   onOpenStudio,
@@ -570,7 +634,12 @@ export function MatchAnalyticsModal({
   customGoalSiteUrl = '',
   onNotify,
 }: MatchAnalyticsModalProps) {
-  const [activeTab, setActiveTab] = useState<MatchSheetTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<MatchSheetTab>(() =>
+    resolveDefaultSheetTab(pick, initialTab)
+  );
+  const [selectedPlayer, setSelectedPlayer] = useState<PlayerProfileSelection | null>(null);
+  const hasSelectedPlayerRef = useRef(false);
+  hasSelectedPlayerRef.current = Boolean(selectedPlayer);
   const [homeAccordionOpen, setHomeAccordionOpen] = useState(true);
   const [awayAccordionOpen, setAwayAccordionOpen] = useState(true);
   const [liveSummary, setLiveSummary] = useState<LiveEspnSummarySnapshot | null>(null);
@@ -580,13 +649,14 @@ export function MatchAnalyticsModal({
 
   useEffect(() => {
     if (pick?.id) {
-      setActiveTab(initialTab);
+      setActiveTab(resolveDefaultSheetTab(pick, initialTab));
+      setSelectedPlayer(null);
       setHomeAccordionOpen(true);
       setAwayAccordionOpen(true);
       setLiveSummary(null);
       setLiveSummaryDone(false);
     }
-  }, [pick?.id, initialTab]);
+  }, [pick?.id, pick?.matchState, initialTab]);
 
   // Direct ESPN summary fetch for LIVE (in) and FINISHED (post) matches — zero localStorage cache, 30s auto-refresh while open for live games
   useEffect(() => {
@@ -714,7 +784,7 @@ export function MatchAnalyticsModal({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !hasSelectedPlayerRef.current) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -797,6 +867,165 @@ export function MatchAnalyticsModal({
             detail: g.detail,
           }));
 
+  const handleOpenPlayerProfile = (args: {
+    playerName: string;
+    athleteId?: string;
+    teamSide: 'home' | 'away';
+    fallbackPlayer?: MatchLineupPlayer;
+  }) => {
+    const { playerName, athleteId, teamSide, fallbackPlayer } = args;
+    const liveSideRoster = liveSummary?.rosterPlayers?.[teamSide] ?? [];
+    const lineupSide = analytics.lineups?.[teamSide];
+    const lineupSideRoster = lineupSide
+      ? [...lineupSide.starters, ...lineupSide.bench]
+      : [];
+
+    const effectiveLookupId = athleteId ?? fallbackPlayer?.athleteId;
+    const liveMatch = liveSideRoster.find((p) =>
+      playerMatchesLookup(p, playerName, effectiveLookupId)
+    );
+    const lineupMatch = lineupSideRoster.find((p) =>
+      playerMatchesLookup(p, playerName, effectiveLookupId)
+    );
+
+    const resolvedName =
+      liveMatch?.name || lineupMatch?.name || fallbackPlayer?.name || playerName;
+    const resolvedShortName =
+      liveMatch?.shortName || lineupMatch?.shortName || fallbackPlayer?.shortName;
+    const resolvedAthleteId =
+      liveMatch?.athleteId || lineupMatch?.athleteId || effectiveLookupId;
+    const resolvedHeadshot =
+      liveMatch?.headshotUrl ||
+      lineupMatch?.headshotUrl ||
+      fallbackPlayer?.headshotUrl;
+    const resolvedMatchStats =
+      liveMatch?.matchStats ??
+      lineupMatch?.matchStats ??
+      fallbackPlayer?.matchStats;
+
+    // Cross-check real match events on the same team side for goals, assists, cards, and subs
+    let eventGoals = 0;
+    let eventAssists = 0;
+    let eventYellow = false;
+    let eventRed = false;
+    let subInMinute: string | undefined;
+    let subOutMinute: string | undefined;
+
+    const syntheticCandidate: MatchLineupPlayer = {
+      id: resolvedAthleteId || resolvedName,
+      athleteId: resolvedAthleteId,
+      name: resolvedName,
+      shortName: resolvedShortName || resolvedName,
+      jersey: liveMatch?.jersey || lineupMatch?.jersey || fallbackPlayer?.jersey || '',
+      position:
+        liveMatch?.position || lineupMatch?.position || fallbackPlayer?.position || 'MID',
+      starter: Boolean(
+        liveMatch?.starter ?? lineupMatch?.starter ?? fallbackPlayer?.starter ?? true
+      ),
+    };
+
+    for (const ev of resolvedKeyEvents) {
+      if (ev.teamSide !== teamSide) continue;
+      if (
+        ev.type === 'goal' &&
+        !ev.isOwnGoal &&
+        playerMatchesLookup(syntheticCandidate, ev.playerName, ev.playerId)
+      ) {
+        eventGoals += 1;
+      }
+      if (
+        ev.type === 'goal' &&
+        ev.assistPlayerName &&
+        playerMatchesLookup(
+          syntheticCandidate,
+          ev.assistPlayerName,
+          ev.assistPlayerId
+        )
+      ) {
+        eventAssists += 1;
+      }
+      if (
+        ev.type === 'yellow-card' &&
+        playerMatchesLookup(syntheticCandidate, ev.playerName, ev.playerId)
+      ) {
+        eventYellow = true;
+      }
+      if (
+        ev.type === 'red-card' &&
+        playerMatchesLookup(syntheticCandidate, ev.playerName, ev.playerId)
+      ) {
+        eventRed = true;
+      }
+      if (ev.type === 'substitution') {
+        if (
+          !subInMinute &&
+          playerMatchesLookup(syntheticCandidate, ev.playerName, ev.playerId)
+        ) {
+          subInMinute = ev.minute;
+        }
+        if (
+          !subOutMinute &&
+          ev.secondaryPlayerName &&
+          playerMatchesLookup(
+            syntheticCandidate,
+            ev.secondaryPlayerName,
+            ev.secondaryPlayerId
+          )
+        ) {
+          subOutMinute = ev.minute;
+        }
+      }
+    }
+
+    const statsGoals = resolvedMatchStats?.goals ?? 0;
+    const statsAssists = resolvedMatchStats?.assists ?? 0;
+
+    setSelectedPlayer({
+      athleteId: resolvedAthleteId,
+      name: resolvedName,
+      shortName: resolvedShortName,
+      teamSide,
+      club: teamSide === 'home' ? home : away,
+      clubLogoUrl: teamSide === 'home' ? pick.homeLogoUrl : pick.awayLogoUrl,
+      jersey:
+        liveMatch?.jersey || lineupMatch?.jersey || fallbackPlayer?.jersey || undefined,
+      position:
+        liveMatch?.position ||
+        lineupMatch?.position ||
+        fallbackPlayer?.position ||
+        undefined,
+      headshotUrl: resolvedHeadshot,
+      isCaptain: Boolean(
+        liveMatch?.isCaptain || lineupMatch?.isCaptain || fallbackPlayer?.isCaptain
+      ),
+      matchStats: resolvedMatchStats,
+      goals: Math.max(
+        liveMatch?.goals ?? 0,
+        lineupMatch?.goals ?? 0,
+        fallbackPlayer?.goals ?? 0,
+        statsGoals,
+        eventGoals
+      ),
+      assists: Math.max(statsAssists, eventAssists),
+      yellowCard: Boolean(
+        liveMatch?.yellowCard ||
+          lineupMatch?.yellowCard ||
+          fallbackPlayer?.yellowCard ||
+          (resolvedMatchStats?.yellowCards ?? 0) > 0 ||
+          eventYellow
+      ),
+      redCard: Boolean(
+        liveMatch?.redCard ||
+          lineupMatch?.redCard ||
+          fallbackPlayer?.redCard ||
+          (resolvedMatchStats?.redCards ?? 0) > 0 ||
+          eventRed
+      ),
+      subInMinute,
+      subOutMinute,
+    });
+  };
+
   const homeBarColor = resolveClubAccentHex(
     pick.homeClubId,
     home.name,
@@ -852,20 +1081,69 @@ export function MatchAnalyticsModal({
     '255, 179, 64'
   );
 
+  const sheetHomeScoreNum = isFinishedMatch
+    ? parseNumericScore(effectiveHomeScore)
+    : null;
+  const sheetAwayScoreNum = isFinishedMatch
+    ? parseNumericScore(effectiveAwayScore)
+    : null;
+  const sheetHomeWon =
+    sheetHomeScoreNum !== null &&
+    sheetAwayScoreNum !== null &&
+    sheetHomeScoreNum > sheetAwayScoreNum;
+  const sheetAwayWon =
+    sheetHomeScoreNum !== null &&
+    sheetAwayScoreNum !== null &&
+    sheetAwayScoreNum > sheetHomeScoreNum;
+
   const renderTeamPickRow = (m: MarketValuePick) => {
     const marketLeg = makeLeg(`mkt-${m.id}`, m.label, m.odds, m.hitRatePct);
     const inSlip = isLegInSlip(slipLegs, marketLeg.id);
     const isMarketOdds = isRealMarketOddsForPick(m, analytics);
+    const outcome = isFinishedMatch
+      ? evaluateBetOutcome(
+          m.label.pl || m.label.en,
+          effectiveHomeScore,
+          effectiveAwayScore,
+          home.name,
+          away.name
+        )
+      : 'unknown';
 
     return (
       <div
         key={m.id}
         data-testid="sheet-team-pick-row"
-        className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
+        data-pick-outcome={outcome}
+        className={`px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+          outcome === 'won'
+            ? 'bg-emerald-500/[0.06] dark:bg-emerald-500/[0.07]'
+            : outcome === 'lost'
+              ? 'bg-rose-500/[0.05] dark:bg-rose-500/[0.06]'
+              : ''
+        }`}
       >
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-            {m.label[lang]}
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+              {m.label[lang]}
+            </span>
+            {outcome === 'won' && (
+              <span
+                data-testid="sheet-pick-outcome-won"
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0"
+              >
+                ✓ {lang === 'pl' ? 'Trafiony' : 'Won'}
+              </span>
+            )}
+            {outcome === 'lost' && (
+              <span
+                data-testid="sheet-pick-outcome-lost"
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-400 whitespace-nowrap shrink-0"
+              >
+                ✕ {lang === 'pl' ? 'Pudło' : 'Lost'}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6E73] dark:text-[#8E8E93] font-mono-num tabular-nums">
             <span
@@ -889,7 +1167,15 @@ export function MatchAnalyticsModal({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="px-2.5 py-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09] font-mono-num tabular-nums text-xs sm:text-sm font-extrabold text-[#1D1D1F] dark:text-white">
+          <span
+            className={`px-2.5 py-1 rounded-xl border font-mono-num tabular-nums text-xs sm:text-sm font-extrabold ${
+              outcome === 'won'
+                ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                : outcome === 'lost'
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                  : 'bg-black/[0.05] dark:bg-white/[0.07] border-black/[0.06] dark:border-white/[0.09] text-[#1D1D1F] dark:text-white'
+            }`}
+          >
             {m.odds.toFixed(2)}
           </span>
           {onToggleSlipLeg && (
@@ -944,13 +1230,13 @@ export function MatchAnalyticsModal({
         </div>
 
         {/* Sticky Clean Broadcast Match Sheet Header with Dual Stationary Home/Away Ambient Club Glows */}
-        <div className="relative overflow-hidden px-4 sm:px-7 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.06] space-y-4 shrink-0">
+        <div className="relative overflow-hidden px-4 sm:px-7 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] space-y-4 shrink-0">
           <div
             aria-hidden="true"
             data-testid="match-sheet-ambient-glow"
             className="pointer-events-none absolute inset-0"
             style={{
-              backgroundImage: `radial-gradient(ellipse 56% 120% at 16% 42%, rgba(${homeGlowRgb}, 0.14) 0%, transparent 70%), radial-gradient(ellipse 56% 120% at 84% 42%, rgba(${awayGlowRgb}, 0.14) 0%, transparent 70%)`,
+              backgroundImage: `radial-gradient(ellipse 56% 120% at 16% 42%, rgba(${homeGlowRgb}, 0.12) 0%, transparent 70%), radial-gradient(ellipse 56% 120% at 84% 42%, rgba(${awayGlowRgb}, 0.12) 0%, transparent 70%)`,
             }}
           />
           {/* Meta row + Actions */}
@@ -1058,12 +1344,20 @@ export function MatchAnalyticsModal({
           {/* Teams Scoreboard */}
           <div className="relative z-10 space-y-2 sm:space-y-0">
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
-              <div className="flex flex-col items-start gap-1.5 min-w-0">
+              <div
+                className={`flex flex-col items-start gap-1.5 min-w-0 transition-opacity ${
+                  sheetAwayWon ? 'opacity-65' : ''
+                }`}
+              >
                 <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 w-full">
                   <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="md" />
                   <h2
                     id="match-sheet-title"
-                    className="font-display font-bold text-[14.5px] sm:text-xl text-[#1D1D1F] dark:text-white truncate"
+                    className={`font-display text-[14.5px] sm:text-xl truncate ${
+                      sheetHomeWon
+                        ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                        : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+                    }`}
                   >
                     {home.name}
                   </h2>
@@ -1076,15 +1370,27 @@ export function MatchAnalyticsModal({
               <div className="flex flex-col items-center justify-center px-1 sm:px-3 text-center shrink-0">
                 {isLiveOrFinished ? (
                   <>
-                    <span className="font-mono-num tabular-nums text-xl sm:text-[28px] leading-none font-extrabold tracking-tight text-[#1D1D1F] dark:text-white whitespace-nowrap">
-                      {effectiveHomeScore ?? '0'} : {effectiveAwayScore ?? '0'}
+                    <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums text-xl sm:text-[28px] leading-none font-extrabold tracking-tight text-[#1D1D1F] dark:text-white whitespace-nowrap">
+                      <span className={sheetAwayWon ? 'opacity-55 font-bold' : ''}>
+                        {effectiveHomeScore ?? '0'}
+                      </span>
+                      <span className="opacity-45 font-semibold">:</span>
+                      <span className={sheetHomeWon ? 'opacity-55 font-bold' : ''}>
+                        {effectiveAwayScore ?? '0'}
+                      </span>
                     </span>
                     <span
-                      className={`text-[10px] font-bold mt-0.5 whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-bold mt-1 whitespace-nowrap font-mono-num tabular-nums ${
                         effectiveMatchState === 'in' ? 'text-[#FF375F]' : 'text-[#86868B]'
                       }`}
                     >
-                      {countdown.label}
+                      {effectiveMatchState === 'in' && (
+                        <span className="relative flex h-2 w-2 shrink-0">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+                        </span>
+                      )}
+                      <span>{countdown.label}</span>
                     </span>
                   </>
                 ) : (
@@ -1103,9 +1409,19 @@ export function MatchAnalyticsModal({
                 )}
               </div>
 
-              <div className="flex flex-col items-end gap-1.5 min-w-0">
+              <div
+                className={`flex flex-col items-end gap-1.5 min-w-0 transition-opacity ${
+                  sheetHomeWon ? 'opacity-65' : ''
+                }`}
+              >
                 <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 w-full">
-                  <span className="font-display font-bold text-[14.5px] sm:text-xl text-[#1D1D1F] dark:text-white truncate text-right">
+                  <span
+                    className={`font-display text-[14.5px] sm:text-xl truncate text-right ${
+                      sheetAwayWon
+                        ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                        : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+                    }`}
+                  >
                     {away.name}
                   </span>
                   <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
@@ -1128,15 +1444,16 @@ export function MatchAnalyticsModal({
             </div>
           </div>
 
-          {/* 3 Clean Apple Segmented Inner Tabs: Składy | Statystyki | Typy */}
+          {/* 4 Clean Apple Segmented Inner Tabs: Przebieg | Składy | Statystyki | Typy */}
           <div
             role="tablist"
             aria-label="Match sheet sections"
             data-testid="match-sheet-tabs"
-            className="relative z-10 grid grid-cols-3 gap-1 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
+            className="relative z-10 grid grid-cols-4 gap-1 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
           >
             {(
               [
+                { id: 'timeline', label: ms.tabTimeline, icon: Activity },
                 { id: 'lineups', label: ms.tabLineups, icon: Users },
                 { id: 'stats', label: ms.tabStats, icon: BarChart3 },
                 { id: 'picks', label: ms.tabPicks, icon: Target },
@@ -1151,14 +1468,14 @@ export function MatchAnalyticsModal({
                   aria-selected={active}
                   data-testid={`sheet-tab-${id}`}
                   onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap min-w-0 ${
                     active
                       ? 'bg-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.35)]'
                       : 'text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{label}</span>
+                  <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -1269,103 +1586,25 @@ export function MatchAnalyticsModal({
               );
             })()}
 
-          {/* Przebieg meczu: ALL ESPN keyEvents (⚽ goals + ▶ Gol bridge, 🟨 yellow cards, 🟥 red cards, 🔄 substitutions) */}
-          {isLiveOrFinished && resolvedKeyEvents.length > 0 && (
-            <div
-              data-testid="match-sheet-timeline"
-              className="rounded-2xl bg-white/95 dark:bg-[#10131C]/92 border border-black/[0.07] dark:border-white/[0.09] p-3.5 sm:p-4 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl' ? 'Przebieg meczu' : 'Match Timeline'}
-                </h4>
-                <span className="font-mono-num tabular-nums text-[11px] text-[#86868B]">
-                  {resolvedKeyEvents.length}
-                </span>
-              </div>
-              <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                {resolvedKeyEvents.map((ev) => {
-                  const icon =
-                    ev.type === 'goal'
-                      ? '⚽'
-                      : ev.type === 'yellow-card'
-                        ? '🟨'
-                        : ev.type === 'red-card'
-                          ? '🟥'
-                          : '🔄';
-                  const perGoalHref =
-                    ev.type === 'goal'
-                      ? buildGoalSiteMatchUrl(
-                          customGoalSiteUrl,
-                          home.name,
-                          away.name,
-                          ev.playerName
-                        )
-                      : null;
-
-                  return (
-                    <div
-                      key={ev.id}
-                      data-testid="match-timeline-row"
-                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="font-mono-num tabular-nums font-bold text-[#0A84FF] min-w-[36px] shrink-0">
-                          {ev.minute}
-                        </span>
-                        <span className="text-xs shrink-0" aria-hidden="true">
-                          {icon}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate block">
-                            {ev.type === 'substitution' && ev.secondaryPlayerName
-                              ? `${ev.playerName} ⇄ ${ev.secondaryPlayerName}`
-                              : ev.playerName}
-                            {ev.isPenalty ? (lang === 'pl' ? ' (k.)' : ' (P)') : ''}
-                            {ev.isOwnGoal ? (lang === 'pl' ? ' (sam.)' : ' (OG)') : ''}
-                          </span>
-                          <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate block">
-                            {ev.teamName}
-                          </span>
-                        </div>
-                      </div>
-                      {perGoalHref && (
-                        <a
-                          href={perGoalHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid="goal-event-bridge-link"
-                          onClick={() => {
-                            const phrase = buildGoalSiteSearchPhrase({
-                              homeTeamName: home.name,
-                              awayTeamName: away.name,
-                              scorerName: ev.playerName,
-                            });
-                            void copyGoalSearchPhraseSafely(phrase);
-                            onNotify?.(
-                              getGoalBridgeToastMessage(lang, customGoalSiteUrl),
-                              'sapphire'
-                            );
-                          }}
-                          aria-label={
-                            lang === 'pl'
-                              ? `Obejrzyj gol ${ev.playerName} w nowej karcie`
-                              : `Watch ${ev.playerName} goal in a new tab`
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] hover:bg-[#30D158]/18 border border-black/[0.06] dark:border-white/[0.09] hover:border-[#30D158]/40 text-[11px] font-semibold text-[#147A31] dark:text-[#30D158] transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Play className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
-                          <span>{lang === 'pl' ? 'Gol' : 'Goal'}</span>
-                        </a>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+          {/* TAB 1: PRZEBIEG (Dedicated Split Left-vs-Right Club-Glow Timeline) */}
+          {activeTab === 'timeline' && (
+            <MatchTimelineTab
+              lang={lang}
+              events={resolvedKeyEvents}
+              home={home}
+              away={away}
+              homeLogoUrl={pick.homeLogoUrl}
+              awayLogoUrl={pick.awayLogoUrl}
+              matchState={effectiveMatchState}
+              customGoalSiteUrl={customGoalSiteUrl}
+              onNotify={onNotify}
+              onSelectPlayer={({ playerName, athleteId, teamSide }) =>
+                handleOpenPlayerProfile({ playerName, athleteId, teamSide })
+              }
+            />
           )}
 
-          {/* TAB 1: SKŁADY (Pitch + Injuries + Collapsible Bench) */}
+          {/* TAB 2: SKŁADY (Pitch + Structured List + Compact Bench + Injuries — all players clickable) */}
           {activeTab === 'lineups' && (
             <MatchLineupsTab
               lang={lang}
@@ -1373,6 +1612,15 @@ export function MatchAnalyticsModal({
               home={home}
               away={away}
               lineups={analytics.lineups}
+              keyEvents={resolvedKeyEvents}
+              onSelectPlayer={(player, side) =>
+                handleOpenPlayerProfile({
+                  playerName: player.name,
+                  athleteId: player.athleteId,
+                  teamSide: side,
+                  fallbackPlayer: player,
+                })
+              }
             />
           )}
 
@@ -1489,11 +1737,17 @@ export function MatchAnalyticsModal({
               {/* Dual-Sided Horizontal Comparison Bars */}
               <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] p-4 sm:p-5 space-y-4">
                 <div className="flex items-center justify-between text-xs font-bold gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[#0A84FF] truncate">
+                  <span
+                    className="inline-flex items-center gap-1.5 truncate"
+                    style={{ color: homeBarColor }}
+                  >
                     <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="xs" />
                     <span className="truncate">{home.name}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-[#9A5B00] dark:text-[#FFB340] truncate">
+                  <span
+                    className="inline-flex items-center gap-1.5 truncate"
+                    style={{ color: awayBarColor }}
+                  >
                     <span className="truncate">{away.name}</span>
                     <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="xs" />
                   </span>
@@ -1504,17 +1758,23 @@ export function MatchAnalyticsModal({
                   awayVal={awayPointsSummary.points}
                   suffix={` ${ms.formPtsUnit}`}
                   maxScale={15}
+                  homeColor={homeBarColor}
+                  awayColor={awayBarColor}
                 />
                 <DualComparisonBar
                   label={ms.metricGoalsFor}
                   homeVal={analytics.comparison.homeAvgGoalsFor}
                   awayVal={analytics.comparison.awayAvgGoalsFor}
+                  homeColor={homeBarColor}
+                  awayColor={awayBarColor}
                 />
                 <DualComparisonBar
                   label={ms.metricGoalsAgainst}
                   homeVal={analytics.comparison.homeAvgGoalsAgainst}
                   awayVal={analytics.comparison.awayAvgGoalsAgainst}
                   lowerIsBetter
+                  homeColor={homeBarColor}
+                  awayColor={awayBarColor}
                 />
                 <DualComparisonBar
                   label={ms.metricOver25}
@@ -1522,6 +1782,8 @@ export function MatchAnalyticsModal({
                   awayVal={analytics.comparison.awayOver25Pct}
                   suffix="%"
                   maxScale={100}
+                  homeColor={homeBarColor}
+                  awayColor={awayBarColor}
                 />
                 <DualComparisonBar
                   label={ms.metricBtts}
@@ -1529,6 +1791,8 @@ export function MatchAnalyticsModal({
                   awayVal={analytics.comparison.awayBttsPct}
                   suffix="%"
                   maxScale={100}
+                  homeColor={homeBarColor}
+                  awayColor={awayBarColor}
                 />
               </div>
 
@@ -1924,6 +2188,14 @@ export function MatchAnalyticsModal({
           </p>
         </div>
       </div>
+
+      {/* Stacked Player Profile Modal (Match Stats vs Real ESPN Season Averages) */}
+      <PlayerProfileModal
+        player={selectedPlayer}
+        matchState={effectiveMatchState}
+        lang={lang}
+        onClose={() => setSelectedPlayer(null)}
+      />
     </div>
   );
 }

@@ -240,7 +240,7 @@ export default function App() {
   const [profileSheetTab, setProfileSheetTab] = useState<ProfileSheetTab>('clubs');
   const [activeSheetMatchId, setActiveSheetMatchId] = useState<string | null>(null);
   const [activeSheetInitialTab, setActiveSheetInitialTab] =
-    useState<MatchSheetTab>('lineups');
+    useState<MatchSheetTab | undefined>(undefined);
   const [loadingDeepMatchId, setLoadingDeepMatchId] = useState<string | null>(null);
   const [deepAnalyticsMap, setDeepAnalyticsMap] = useState<
     Record<string, MatchMathAnalytics>
@@ -290,14 +290,16 @@ export default function App() {
     };
   }, []);
 
-  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A, /?admin=1, AND /#admin hash
+  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A, ?admin=1, AND #admin hash
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const checkHash = () => {
-      const h = window.location.hash.toLowerCase();
+    const checkAdminUrl = () => {
+      const h = window.location.hash.trim().toLowerCase();
       const params = new URLSearchParams(window.location.search);
+      const adminParam = params.get('admin')?.trim().toLowerCase();
       if (
-        params.get('admin') === '1' ||
+        adminParam === '1' ||
+        adminParam === 'true' ||
         h === '#admin' ||
         h.startsWith('#admin?') ||
         h.startsWith('#admin/')
@@ -305,7 +307,7 @@ export default function App() {
         setIsAdminStudioOpen(true);
       }
     };
-    checkHash();
+    checkAdminUrl();
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -314,14 +316,14 @@ export default function App() {
       }
     };
 
-    window.addEventListener('hashchange', checkHash);
-    window.addEventListener('popstate', checkHash);
-    window.addEventListener('pageshow', checkHash);
+    window.addEventListener('hashchange', checkAdminUrl);
+    window.addEventListener('popstate', checkAdminUrl);
+    window.addEventListener('pageshow', checkAdminUrl);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('hashchange', checkHash);
-      window.removeEventListener('popstate', checkHash);
-      window.removeEventListener('pageshow', checkHash);
+      window.removeEventListener('hashchange', checkAdminUrl);
+      window.removeEventListener('popstate', checkAdminUrl);
+      window.removeEventListener('pageshow', checkAdminUrl);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
@@ -1525,7 +1527,7 @@ export default function App() {
   );
 
   const handleOpenMatchSheet = useCallback(
-    (pick: MatchPick, initialTab: MatchSheetTab = 'lineups') => {
+    (pick: MatchPick, initialTab?: MatchSheetTab) => {
       setActiveSheetInitialTab(initialTab);
       setActiveSheetMatchId(pick.id);
       void loadDeepForMatch(pick, false);

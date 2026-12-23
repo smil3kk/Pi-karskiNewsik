@@ -7,6 +7,7 @@ import type {
   MatchGoalEvent,
   MatchKeyEvent,
   MatchKeyEventType,
+  MatchLineupPlayer,
   MatchLineupsData,
   MatchLiveStatRow,
   MatchMathAnalytics,
@@ -19,6 +20,7 @@ import type {
 import { parseEspnVideosArray } from './videoHighlights';
 import {
   buildMatchLineups,
+  extractMatchRosterPlayersFromSummary,
   readLineupsCache,
   writeLineupsCache,
   type LineupExtractionSources,
@@ -1594,7 +1596,8 @@ export function extractLiveMatchStatsFromEspn(
 
 /**
  * Extracts ALL key match events (goals ⚽, yellow cards 🟨, red cards 🟥, substitutions 🔄)
- * from ESPN `summary.keyEvents` in chronological order.
+ * from ESPN `summary.keyEvents` in chronological order with strict `team.id` side isolation,
+ * athlete IDs, goal assists, and running score at each goal.
  */
 export function extractMatchKeyEventsFromEspn(
   summaryPayload: Record<string, unknown> | null | undefined,
@@ -1608,7 +1611,43 @@ export function extractMatchKeyEventsFromEspn(
   const rawEvents = Array.isArray(summaryPayload?.keyEvents)
     ? (summaryPayload.keyEvents as Array<Record<string, unknown>>)
     : [];
+
+  // Resolve definitive ESPN home/away team IDs from header.competitions[0].competitors
+  const headerObj = summaryPayload?.header as
+    | { competitions?: Array<{ competitors?: Array<Record<string, unknown>> }> }
+    | undefined;
+  const headerCompetitors = Array.isArray(headerObj?.competitions?.[0]?.competitors)
+    ? (headerObj!.competitions![0].competitors as Array<Record<string, unknown>>)
+    : [];
+
+  let resolvedHomeId = String(meta.homeTeamId || '').trim();
+  let resolvedAwayId = String(meta.awayTeamId || '').trim();
+  let resolvedHomeName = meta.homeTeamName;
+  let resolvedAwayName = meta.awayTeamName;
+
+  for (const comp of headerCompetitors) {
+    const team = (comp.team ?? {}) as Record<string, unknown>;
+    const compId = String(team.id ?? comp.id ?? '').trim();
+    const compName = String(team.displayName ?? team.name ?? '').trim();
+    if (comp.homeAway === 'home') {
+      if (compId) resolvedHomeId = compId;
+      if (compName && !resolvedHomeName) resolvedHomeName = compName;
+    } else if (comp.homeAway === 'away') {
+      if (compId) resolvedAwayId = compId;
+      if (compName && !resolvedAwayName) resolvedAwayName = compName;
+    }
+  }
+
+  const effectiveMeta = {
+    homeTeamId: resolvedHomeId,
+    awayTeamId: resolvedAwayId,
+    homeTeamName: resolvedHomeName,
+    awayTeamName: resolvedAwayName,
+  };
+
   const events: MatchKeyEvent[] = [];
+  let runningHome = 0;
+  let runningAway = 0;
 
   for (let i = 0; i < rawEvents.length; i += 1) {
     const ev = rawEvents[i];
@@ -1617,7 +1656,10 @@ export function extractMatchKeyEventsFromEspn(
     const rawText = String(ev.text ?? '').trim();
 
     let eventType: MatchKeyEventType | null = null;
-    if (Boolean(ev.scoringPlay) || (/\bgoal\b/i.test(typeText) && !/disallowed|no\s+goal/i.test(typeText))) {
+    if (
+      Boolean(ev.scoringPlay) ||
+      (/\bgoal\b/i.test(typeText) && !/disallowed|no\s+goal/i.test(typeText))
+    ) {
       eventType = 'goal';
     } else if (
       Boolean(ev.redCard) ||
@@ -1635,14 +1677,27 @@ export function extractMatchKeyEventsFromEspn(
     const clockText =
       String((ev.clock as { displayValue?: string })?.displayValue ?? '').trim() || '•';
     const teamObj = (ev.team ?? {}) as Record<string, unknown>;
-    const side = matchEspnTeamSide(teamObj, undefined, meta) ?? 'home';
-    const teamName = side === 'home' ? meta.homeTeamName : meta.awayTeamName;
+    const side = matchEspnTeamSide(teamObj, undefined, effectiveMeta) ?? 'home';
+    const teamName = side === 'home' ? effectiveMeta.homeTeamName : effectiveMeta.awayTeamName;
 
     const participants = Array.isArray(ev.participants)
-      ? (ev.participants as Array<{ athlete?: { displayName?: string } }>)
+      ? (ev.participants as Array<{
+          athlete?: { id?: string | number; displayName?: string };
+        }>)
       : [];
     const primary = participants[0]?.athlete?.displayName?.trim() || '';
+    const rawPrimaryId =
+      participants[0]?.athlete?.id !== undefined
+        ? String(participants[0].athlete.id).trim()
+        : '';
+    const primaryId = /^\d+$/.test(rawPrimaryId) ? rawPrimaryId : undefined;
+
     const secondary = participants[1]?.athlete?.displayName?.trim() || '';
+    const rawSecondaryId =
+      participants[1]?.athlete?.id !== undefined
+        ? String(participants[1].athlete.id).trim()
+        : '';
+    const secondaryId = /^\d+$/.test(rawSecondaryId) ? rawSecondaryId : undefined;
 
     let playerName = primary;
     if (!playerName && eventType === 'goal') {
@@ -1660,12 +1715,62 @@ export function extractMatchKeyEventsFromEspn(
       eventType === 'goal' &&
       (/own\s+goal/i.test(typeText) || /own\s+goal/i.test(rawText));
 
+    let assistPlayerName: string | undefined;
+    let assistPlayerId: string | undefined;
+    let runningHomeScore: number | undefined;
+    let runningAwayScore: number | undefined;
+
+    if (eventType === 'goal') {
+      if (secondary && secondary !== playerName && !isOwnGoal && !isPenalty) {
+        assistPlayerName = secondary;
+        assistPlayerId = secondaryId;
+      } else if (!isOwnGoal && !isPenalty) {
+        const assistMatch = rawText.match(
+          /Assisted by\s+([A-Z][\p{L}\s.'-]{2,36}?)(?:\s+(?:with|following|from)\b|\.|,|\(|$)/u
+        );
+        if (assistMatch?.[1]) {
+          assistPlayerName = assistMatch[1].trim();
+        }
+      }
+
+      // Parse explicit running score from ESPN's "Goal! TeamA 2, TeamB 1." text when present,
+      // otherwise track cleanly chronologically by scoring side.
+      const scoreTextMatch = rawText.match(
+        /^(?:Own\s+)?Goal!\s+([^,]+?)\s+(\d+),\s+([^.]+?)\s+(\d+)\./i
+      );
+      if (scoreTextMatch) {
+        const t1Name = normalizeTeamMatchName(scoreTextMatch[1]);
+        const s1 = Number.parseInt(scoreTextMatch[2], 10);
+        const s2 = Number.parseInt(scoreTextMatch[4], 10);
+        const homeNorm = normalizeTeamMatchName(effectiveMeta.homeTeamName);
+        const awayNorm = normalizeTeamMatchName(effectiveMeta.awayTeamName);
+        const firstIsAway =
+          Boolean(awayNorm && t1Name && (t1Name.includes(awayNorm) || awayNorm.includes(t1Name))) &&
+          !(homeNorm && t1Name && (t1Name.includes(homeNorm) || homeNorm.includes(t1Name)));
+        if (Number.isFinite(s1) && Number.isFinite(s2)) {
+          runningHome = firstIsAway ? s2 : s1;
+          runningAway = firstIsAway ? s1 : s2;
+        }
+      } else {
+        if (side === 'home') runningHome += 1;
+        else runningAway += 1;
+      }
+      runningHomeScore = runningHome;
+      runningAwayScore = runningAway;
+    }
+
     events.push({
       id: String(ev.id ?? `ke-${eventType}-${i}-${clockText}`),
       type: eventType,
       minute: clockText,
       playerName,
-      secondaryPlayerName: secondary || undefined,
+      playerId: primaryId,
+      secondaryPlayerName: eventType === 'substitution' ? secondary || undefined : undefined,
+      secondaryPlayerId: eventType === 'substitution' ? secondaryId : undefined,
+      assistPlayerName,
+      assistPlayerId,
+      runningHomeScore,
+      runningAwayScore,
       teamSide: side,
       teamName,
       isPenalty,
@@ -1681,6 +1786,10 @@ export interface LiveEspnSummarySnapshot {
   liveStats: MatchLiveStatRow[];
   keyEvents: MatchKeyEvent[];
   goalEvents: MatchGoalEvent[];
+  rosterPlayers?: {
+    home: MatchLineupPlayer[];
+    away: MatchLineupPlayer[];
+  };
   homeScore?: string;
   awayScore?: string;
   liveClock?: string;
@@ -1726,8 +1835,10 @@ export async function fetchLiveEspnMatchSummary(
         | {
             competitions?: Array<{
               competitors?: Array<{
+                id?: string | number;
                 homeAway?: string;
                 score?: string | number;
+                team?: { id?: string | number; displayName?: string };
               }>;
               status?: {
                 displayClock?: string;
@@ -1740,6 +1851,14 @@ export async function fetchLiveEspnMatchSummary(
 
     const hComp = headerComp?.competitors?.find((c) => c.homeAway === 'home');
     const aComp = headerComp?.competitors?.find((c) => c.homeAway === 'away');
+    const resolvedMeta = {
+      homeTeamId: String(hComp?.team?.id ?? hComp?.id ?? meta.homeTeamId ?? '').trim(),
+      awayTeamId: String(aComp?.team?.id ?? aComp?.id ?? meta.awayTeamId ?? '').trim(),
+      homeTeamName: hComp?.team?.displayName || meta.homeTeamName,
+      awayTeamName: aComp?.team?.displayName || meta.awayTeamName,
+    };
+    const rosterPlayers = extractMatchRosterPlayersFromSummary(summary, resolvedMeta);
+
     const rawState = headerComp?.status?.type?.state;
     const matchState: 'pre' | 'in' | 'post' | undefined =
       rawState === 'in' || rawState === 'post' || rawState === 'pre'
@@ -1754,6 +1873,7 @@ export async function fetchLiveEspnMatchSummary(
       liveStats,
       keyEvents,
       goalEvents,
+      rosterPlayers,
       homeScore: hComp?.score !== undefined ? String(hComp.score) : undefined,
       awayScore: aComp?.score !== undefined ? String(aComp.score) : undefined,
       liveClock,

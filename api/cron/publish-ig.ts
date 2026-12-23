@@ -1,26 +1,28 @@
 import {
-  buildCarouselOgImageUrls,
-  buildPolishCaption,
+  buildRoundupCaption,
+  buildRoundupOgImageUrls,
   fetchRecentInstagramPosts,
-  maybePolishCaptionWithGemini,
   publishInstagramCarousel,
-  type IgPostCategory,
+  type RoundupStoryInput,
 } from '../_lib/instagram.js';
+import { ensurePolish, truncateWords } from '../_lib/translatePl.js';
 
 export const maxDuration = 60;
 
 interface ApiRequest {
   method?: string;
+  url?: string;
   headers: Record<string, string | string[] | undefined>;
 }
 
 interface ApiResponse {
   status: (code: number) => ApiResponse;
+  setHeader?: (name: string, value: string) => void;
   json: (payload: unknown) => void;
+  end?: () => void;
 }
 
-interface CandidateItem {
-  category: IgPostCategory;
+interface CandidateStory {
   title: string;
   subtitle: string;
   badge: string;
@@ -48,7 +50,10 @@ const ESPN_LEAGUES: Array<{ slug: string; name: string; weight: number }> = [
 ];
 
 const WOMENS_EXCLUSION_RE =
-  /\b(women|women's|womens|wsl|nwsl|uwcl|lionesses|femeni|femenino|feminine|ladies|frauen|kobiet|kobieca|u-?17|u-?18|u-?19|u-?20|u-?21|youth)\b/i;
+  /\b(women|women's|womens|womens super league|wsl|nwsl|uwcl|lionesses|femeni|barca femeni|femenino|feminine|ladies|frauen|kobiet|kobieca|liga f|w-league|matildas|uswnt|sam kerr|putellas|bonmati|lauren james|mary earps|alessia russo|lucy bronze|leah williamson|emma hayes|sarina wiegman|megan rapinoe|girls|u-?17|u-?18|u-?19|u-?20|u-?21|youth)\b/i;
+
+const FLUFF_EXCLUSION_RE =
+  /\b(podcast|quiz|crossword|fantasy tips|betting tips|promo code|free bets|watch live stream)\b/i;
 
 const TRANSFER_RE =
   /\b(transfer|transfers|sign|signing|signed|deal|bid|offer|loan|contract|clause|target|linked|join|joins|fabrizio|romano|here we go|oficjalnie|transfery|kontrakt|wypożycz)\b/i;
@@ -74,12 +79,40 @@ const MAJOR_CLUBS = [
   'Atletico Madrid',
   'Tottenham',
   'Newcastle',
+  'Aston Villa',
+  'Leverkusen',
   'Legia Warszawa',
   'Lech Poznań',
   'Raków Częstochowa',
   'Jagiellonia',
   'Polska',
 ];
+
+function getTodayPolishDate(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Warsaw',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  return `${d}.${m}.${y}`;
+}
+
+function getHeader(
+  headers: Record<string, string | string[] | undefined>,
+  name: string
+): string {
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) {
+      return Array.isArray(v) ? v[0] || '' : v || '';
+    }
+  }
+  return '';
+}
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -110,71 +143,46 @@ function detectClub(text: string): string {
   for (const club of MAJOR_CLUBS) {
     if (lower.includes(club.toLowerCase())) return club;
   }
-  return 'Europa · TOP';
+  return 'Piłka Europejska';
 }
 
-function inferCategoryFromCaption(caption: string): IgPostCategory {
-  const lower = caption.toLowerCase();
-  if (
-    lower.includes('18+') ||
-    lower.includes('#typydnia') ||
-    lower.includes('#meczdnia') ||
-    lower.includes('value pick')
-  ) {
-    return 'match';
-  }
-  if (lower.includes('#transfery') || lower.includes('#mercato') || lower.includes('💣')) {
-    return 'transfer';
-  }
-  return 'news';
-}
-
-function getCategoryOrder(lastCategory: IgPostCategory | null): IgPostCategory[] {
-  if (lastCategory === 'news') return ['transfer', 'match', 'news'];
-  if (lastCategory === 'transfer') return ['match', 'news', 'transfer'];
-  if (lastCategory === 'match') return ['news', 'transfer', 'match'];
-  return ['news', 'transfer', 'match'];
-}
-
-function isDuplicateOfRecent(candidate: CandidateItem, recentCaptions: string[]): boolean {
-  if (recentCaptions.length === 0) return false;
-  const candNorm = normalizeForMatch(candidate.title);
-  const candWords = candNorm.split(' ').filter((w) => w.length >= 4);
-  const clubNorm = normalizeForMatch(candidate.club);
-
-  for (const caption of recentCaptions) {
-    const capNorm = normalizeForMatch(caption);
-    if (!capNorm) continue;
-
-    // Direct substring match on first 36 chars of title
-    if (candNorm.length >= 20 && capNorm.includes(candNorm.slice(0, 36))) {
-      return true;
-    }
-
-    // Token overlap check (>= 50% of meaningful title words present in a recent caption)
-    if (candWords.length >= 3) {
-      let hits = 0;
-      for (const word of candWords) {
-        if (capNorm.includes(word)) hits += 1;
-      }
-      if (hits / candWords.length >= 0.55) return true;
-    }
-
-    // For match cards, avoid posting the same club matchup again
-    if (
-      candidate.category === 'match' &&
-      clubNorm.length >= 5 &&
-      capNorm.includes(clubNorm) &&
-      capNorm.includes('18+')
-    ) {
-      return true;
+function extractBestImageUrl(rawItem: string): string | undefined {
+  const candidates = [
+    rawItem.match(/<media:content[^>]+url=["']([^"']+)["']/i)?.[1],
+    rawItem.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i)?.[1],
+    rawItem.match(/<enclosure[^>]+url=["']([^"']+)["']/i)?.[1],
+    rawItem.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1],
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const cleaned = raw.replace(/&amp;/g, '&').trim();
+    if (/^https?:\/\//i.test(cleaned) && cleaned.length <= 450) {
+      return cleaned;
     }
   }
-  return false;
+  return undefined;
 }
 
-async function fetchRssCandidates(): Promise<CandidateItem[]> {
-  const items: CandidateItem[] = [];
+function storiesOverlap(a: CandidateStory, b: CandidateStory): boolean {
+  const normA = normalizeForMatch(a.title);
+  const normB = normalizeForMatch(b.title);
+  if (!normA || !normB) return false;
+  if (normA.slice(0, 32) === normB.slice(0, 32)) return true;
+
+  const wordsA = new Set(normA.split(' ').filter((w) => w.length >= 4));
+  const wordsB = new Set(normB.split(' ').filter((w) => w.length >= 4));
+  if (wordsA.size === 0 || wordsB.size === 0) return false;
+
+  let overlap = 0;
+  for (const w of wordsA) {
+    if (wordsB.has(w)) overlap += 1;
+  }
+  const ratio = overlap / Math.min(wordsA.size, wordsB.size);
+  return ratio >= 0.4;
+}
+
+async function fetchRssCandidates(): Promise<CandidateStory[]> {
+  const items: CandidateStory[] = [];
 
   await Promise.all(
     RSS_FEEDS.map(async (feed) => {
@@ -189,38 +197,38 @@ async function fetchRssCandidates(): Promise<CandidateItem[]> {
         const xml = await res.text();
         const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
 
-        for (const rawItem of itemMatches.slice(0, 12)) {
+        for (const rawItem of itemMatches.slice(0, 14)) {
           const titleRaw = rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
           const descRaw =
             rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] || '';
-          const mediaUrl =
-            rawItem.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i)?.[1] ||
-            rawItem.match(/<media:content[^>]+url=["']([^"']+)["']/i)?.[1] ||
-            rawItem.match(/<enclosure[^>]+url=["']([^"']+)["']/i)?.[1] ||
-            undefined;
+          const mediaUrl = extractBestImageUrl(rawItem);
 
           const title = decodeXmlEntities(titleRaw);
-          const subtitle = decodeXmlEntities(descRaw).slice(0, 190);
+          const subtitle = decodeXmlEntities(descRaw);
           if (!title || title.length < 18) continue;
-          if (WOMENS_EXCLUSION_RE.test(`${title} ${subtitle}`)) continue;
 
-          const isTransfer = TRANSFER_RE.test(`${title} ${subtitle}`);
-          const club = detectClub(`${title} ${subtitle}`);
-          const clubBoost = club !== 'Europa · TOP' ? 15 : 0;
+          const combined = `${title} ${subtitle}`;
+          if (WOMENS_EXCLUSION_RE.test(combined)) continue;
+          if (FLUFF_EXCLUSION_RE.test(combined)) continue;
+
+          const isTransfer = TRANSFER_RE.test(combined);
+          const club = detectClub(combined);
+          const clubBoost = club !== 'Piłka Europejska' ? 22 : 0;
+          const imgBoost = mediaUrl ? 18 : 0;
+          const transferBoost = isTransfer ? 6 : 0;
 
           items.push({
-            category: isTransfer ? 'transfer' : 'news',
             title,
             subtitle,
-            badge: isTransfer ? 'TRANSFERY' : 'TOP NEWS',
+            badge: isTransfer ? 'TRANSFERY' : 'PILNE · NEWS',
             club,
             img: mediaUrl,
             sourceName: feed.name,
-            score: feed.priority * 10 + clubBoost + (mediaUrl ? 8 : 0),
+            score: feed.priority * 10 + clubBoost + imgBoost + transferBoost,
           });
         }
       } catch {
-        // Ignore single feed failure
+        // Ignore single feed timeout/error
       } finally {
         clearTimeout(timeout);
       }
@@ -230,7 +238,7 @@ async function fetchRssCandidates(): Promise<CandidateItem[]> {
   return items.sort((a, b) => b.score - a.score);
 }
 
-async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
+async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
   const today = new Date();
   const fmt = (d: Date) =>
     `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(
@@ -239,36 +247,30 @@ async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
   const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
   const dateRange = `${fmt(today)}-${fmt(tomorrow)}`;
 
-  const matches: CandidateItem[] = [];
+  const matches: CandidateStory[] = [];
 
   await Promise.all(
     ESPN_LEAGUES.map(async (league) => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4000);
+      const timeout = setTimeout(() => controller.abort(), 3500);
       try {
         const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.slug}/scoreboard?dates=${dateRange}`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const json = (await res.json()) as {
           events?: Array<{
-            name?: string;
             date?: string;
-            status?: { type?: { state?: string; shortDetail?: string } };
             competitions?: Array<{
               competitors?: Array<{
                 homeAway?: string;
                 team?: { displayName?: string; logo?: string };
-                records?: Array<{ summary?: string }>;
               }>;
               odds?: Array<{ details?: string; overUnder?: number }>;
             }>;
           }>;
         };
 
-        for (const ev of (json.events || []).slice(0, 6)) {
-          const state = ev.status?.type?.state || 'pre';
-          if (state === 'post') continue;
-
+        for (const ev of (json.events || []).slice(0, 4)) {
           const comp = ev.competitions?.[0];
           const home = comp?.competitors?.find((c) => c.homeAway === 'home');
           const away = comp?.competitors?.find((c) => c.homeAway === 'away');
@@ -277,8 +279,6 @@ async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
           if (!homeName || !awayName) continue;
           if (WOMENS_EXCLUSION_RE.test(`${homeName} ${awayName}`)) continue;
 
-          const oddsDetail = comp?.odds?.[0]?.details;
-          const overUnder = comp?.odds?.[0]?.overUnder;
           const kickoffStr = ev.date
             ? new Date(ev.date).toLocaleTimeString('pl-PL', {
                 hour: '2-digit',
@@ -287,26 +287,20 @@ async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
               })
             : '';
 
-          const title = `${homeName} vs ${awayName}`;
-          const statParts = [
-            league.name,
-            kickoffStr ? `Start ${kickoffStr} CET` : null,
-            oddsDetail ? `Faworyt: ${oddsDetail}` : null,
-            typeof overUnder === 'number' ? `Linia goli: ${overUnder}` : 'Analiza formy i xG na VeloGoal',
-          ].filter(Boolean);
-
-          const isMarquee =
-            MAJOR_CLUBS.some((c) => homeName.includes(c) || awayName.includes(c)) ? 25 : 0;
-
           matches.push({
-            category: 'match',
-            title,
-            subtitle: statParts.join(' · '),
-            badge: 'MECZ DNIA · VALUE PICK',
+            title: `Hit dnia: ${homeName} zmierzy się z ${awayName}`,
+            subtitle: [
+              league.name,
+              kickoffStr ? `Początek o ${kickoffStr}` : null,
+              'Składy, forma i statystyki na żywo w serwisie VeloGoal.',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            badge: 'MECZ DNIA',
             club: league.name,
             img: home?.team?.logo || away?.team?.logo,
-            sourceName: 'ESPN / VeloGoal Stats',
-            score: league.weight + isMarquee + (oddsDetail ? 12 : 0),
+            sourceName: 'ESPN / VeloGoal',
+            score: league.weight,
           });
         }
       } catch {
@@ -320,108 +314,167 @@ async function fetchEspnMatchCandidates(): Promise<CandidateItem[]> {
   return matches.sort((a, b) => b.score - a.score);
 }
 
+function selectTopThreeDistinctStories(candidates: CandidateStory[]): CandidateStory[] {
+  const chosen: CandidateStory[] = [];
+  const usedClubs = new Set<string>();
+
+  // Pass 1: Prefer distinct clubs + real images
+  for (const cand of candidates) {
+    if (chosen.length >= 3) break;
+    if (!cand.img) continue;
+    if (chosen.some((existing) => storiesOverlap(existing, cand))) continue;
+    const clubKey = normalizeForMatch(cand.club);
+    if (clubKey && clubKey !== 'pilka europejska' && usedClubs.has(clubKey)) continue;
+    chosen.push(cand);
+    if (clubKey && clubKey !== 'pilka europejska') usedClubs.add(clubKey);
+  }
+
+  // Pass 2: Distinct topics (even without image or repeating generic club)
+  for (const cand of candidates) {
+    if (chosen.length >= 3) break;
+    if (chosen.some((existing) => storiesOverlap(existing, cand))) continue;
+    chosen.push(cand);
+  }
+
+  return chosen.slice(0, 3);
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (req.method === 'OPTIONS') {
+    res.setHeader?.('Allow', 'GET, POST, OPTIONS');
+    res.status(204).end?.();
+    return;
+  }
+
   try {
     if (req.method && req.method !== 'GET' && req.method !== 'POST') {
       res.status(405).json({ ok: false, error: 'Method Not Allowed' });
       return;
     }
 
-    const cronSecret = (process.env.CRON_SECRET || '').trim();
-    if (cronSecret) {
-      const auth = req.headers.authorization || req.headers.Authorization;
-      const authValue = Array.isArray(auth) ? auth[0] : auth || '';
-      if (authValue !== `Bearer ${cronSecret}`) {
-        res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
+    const parsedUrl = new URL(
+      req.url || '/api/cron/publish-ig',
+      'https://velogoal.vercel.app'
+    );
+    const isForce = parsedUrl.searchParams.get('force') === '1';
+
+    if (isForce) {
+      const expectedPassword = (process.env.ADMIN_PASSWORD || '1346').trim();
+      const providedPassword = (
+        getHeader(req.headers, 'x-admin-password') ||
+        getHeader(req.headers, 'x-admin-pin')
+      ).trim();
+      if (!providedPassword || providedPassword !== expectedPassword) {
+        res.status(401).json({
+          ok: false,
+          error: 'Nieprawidłowe hasło administratora.',
+        });
+        return;
+      }
+    } else {
+      const cronSecret = (process.env.CRON_SECRET || '').trim();
+      if (cronSecret) {
+        const authValue = getHeader(req.headers, 'authorization');
+        if (authValue !== `Bearer ${cronSecret}`) {
+          res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
+          return;
+        }
+      }
+    }
+
+    const todayPl = getTodayPolishDate();
+
+    // Check last 5 IG captions to avoid posting Podsumowanie Dnia twice on the same Polish date
+    if (!isForce) {
+      const recentPosts = await fetchRecentInstagramPosts(5);
+      const alreadyPublishedToday = recentPosts.some((post) => {
+        const cap = (post.caption || '').toLowerCase();
+        return cap.includes('podsumowanie dnia') && cap.includes(todayPl);
+      });
+      if (alreadyPublishedToday) {
+        res.status(200).json({
+          ok: true,
+          skipped: true,
+          reason: 'Already published today',
+          date: todayPl,
+        });
         return;
       }
     }
 
-    // Zero-DB duplicate & rotation check using last 10 posts from Meta Graph API
-    const recentPosts = await fetchRecentInstagramPosts(10);
-    const recentCaptions = recentPosts.map((p) => p.caption).filter(Boolean);
-    const lastCategory: IgPostCategory | null =
-      recentCaptions.length > 0 ? inferCategoryFromCaption(recentCaptions[0]) : null;
-    const preferredOrder = getCategoryOrder(lastCategory);
-
-    const [rssCandidates, matchCandidates] = await Promise.all([
-      fetchRssCandidates(),
-      fetchEspnMatchCandidates(),
-    ]);
-
-    const byCategory: Record<IgPostCategory, CandidateItem[]> = {
-      news: rssCandidates.filter((c) => c.category === 'news'),
-      transfer: rssCandidates.filter((c) => c.category === 'transfer'),
-      match: matchCandidates,
-    };
-
-    let chosen: CandidateItem | null = null;
-    for (const cat of preferredOrder) {
-      const fresh = byCategory[cat].find((cand) => !isDuplicateOfRecent(cand, recentCaptions));
-      if (fresh) {
-        chosen = fresh;
-        break;
-      }
+    const rssCandidates = await fetchRssCandidates();
+    let pool = rssCandidates;
+    if (selectTopThreeDistinctStories(pool).length < 3) {
+      const matchBackfill = await fetchEspnMatchBackfill();
+      pool = [...rssCandidates, ...matchBackfill];
     }
 
-    if (!chosen) {
-      res.status(200).json({
-        ok: true,
-        skipped: true,
-        reason: 'No fresh unseen football item found compared to last 10 IG posts.',
-        lastCategory,
+    const selected = selectTopThreeDistinctStories(pool);
+    if (selected.length < 3) {
+      res.status(503).json({
+        ok: false,
+        error: 'Nie udało się zebrać 3 różnych wiadomości piłkarskich do Podsumowania Dnia.',
       });
       return;
     }
 
-    const question =
-      chosen.category === 'transfer'
-        ? 'Dobra decyzja czy ryzykowny ruch? Daj znać w komentarzu!'
-        : chosen.category === 'match'
-          ? 'Jaki wynik obstawiasz w tym meczu? Pisz w komentarzu!'
-          : 'Co o tym sądzisz? Napisz swoją opinię w komentarzu!';
+    // Translate every selected headline & summary into clean Polish BEFORE building OG URLs & caption
+    const translatedStories = await Promise.all(
+      selected.map(async (item): Promise<RoundupStoryInput> => {
+        const [plTitleRaw, plSubRaw] = await Promise.all([
+          ensurePolish(item.title),
+          item.subtitle ? ensurePolish(item.subtitle) : Promise.resolve(''),
+        ]);
+        const title = truncateWords(plTitleRaw || item.title, 108);
+        const subtitle = truncateWords(
+          plSubRaw || `Najważniejsze szczegóły i reakcje znajdziesz na VeloGoal.`,
+          135
+        );
+        return {
+          title,
+          subtitle,
+          club: truncateWords(item.club, 34),
+          badge: truncateWords(item.badge, 26),
+          img: item.img,
+          sourceName: item.sourceName,
+        };
+      })
+    );
 
-    const points = [
-      chosen.subtitle || chosen.title,
-      `Klub / Liga: ${chosen.club}`,
-      `Źródło: ${chosen.sourceName} · Pełny raport na żywo na VeloGoal`,
+    const storiesTuple: [RoundupStoryInput, RoundupStoryInput, RoundupStoryInput] = [
+      translatedStories[0],
+      translatedStories[1],
+      translatedStories[2],
     ];
 
-    const deterministicCaption = buildPolishCaption({
-      type: chosen.category,
-      title: chosen.title,
-      subtitle: chosen.subtitle,
-      club: chosen.club,
-      sourceName: chosen.sourceName,
-      question,
-    });
-
-    const caption = await maybePolishCaptionWithGemini(deterministicCaption, {
-      type: chosen.category,
-      title: chosen.title,
-      club: chosen.club,
-    });
-
-    const imageUrls = buildCarouselOgImageUrls({
-      title: chosen.title,
-      subtitle: chosen.subtitle,
-      points,
-      question,
-      badge: chosen.badge,
-      club: chosen.club,
-      img: chosen.img,
-      type: chosen.category,
+    const imageUrls = buildRoundupOgImageUrls({
+      dateLabel: todayPl,
+      stories: storiesTuple,
       handle: '@velogoal3k',
     });
 
-    const publishResult = await publishInstagramCarousel({ imageUrls, caption });
+    const caption = buildRoundupCaption({
+      dateLabel: todayPl,
+      stories: storiesTuple,
+    });
+
+    const publishResult = await publishInstagramCarousel({
+      imageUrls,
+      caption,
+      allowSingleFallback: false,
+    });
 
     if (!publishResult.ok) {
       res.status(publishResult.status || 502).json({
-        ...publishResult,
-        attemptedCategory: chosen.category,
-        attemptedTitle: chosen.title,
-        lastCategory,
+        ok: false,
+        mode: publishResult.mode || 'carousel',
+        status: publishResult.status || 502,
+        error: publishResult.error || 'Nie udało się opublikować 5-slajdowej karuzeli na Instagramie.',
+        metaError: publishResult.metaError,
+        imageUrl: publishResult.imageUrl,
+        imageUrls: publishResult.imageUrls || imageUrls,
+        date: todayPl,
+        titles: storiesTuple.map((s) => s.title),
       });
       return;
     }
@@ -431,11 +484,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       mode: publishResult.mode || 'carousel',
       igMediaId: publishResult.igMediaId,
       creationId: publishResult.creationId,
-      imageUrl: publishResult.imageUrl,
-      imageUrls: publishResult.imageUrls,
-      category: chosen.category,
-      previousCategory: lastCategory,
-      title: chosen.title,
+      date: todayPl,
+      slidesCount: 5,
+      titles: storiesTuple.map((s) => s.title),
+      imageUrls: publishResult.imageUrls || imageUrls,
     });
   } catch (err) {
     const message =

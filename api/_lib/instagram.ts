@@ -1,3 +1,5 @@
+import { truncateWords } from './translatePl.js';
+
 const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
 const DEFAULT_APP_URL = 'https://velogoal.vercel.app';
 
@@ -78,11 +80,77 @@ export function buildOgImageUrl(params: OgParams): string {
   return `${base}/api/og?${qs.toString()}`;
 }
 
+export interface RoundupStoryInput {
+  title: string;
+  subtitle: string;
+  club: string;
+  badge: string;
+  img?: string;
+  sourceName?: string;
+}
+
 export function buildCarouselOgImageUrls(params: Omit<OgParams, 'slide'>): [string, string, string] {
   return [
     buildOgImageUrl({ ...params, slide: 1 }),
     buildOgImageUrl({ ...params, slide: 2 }),
     buildOgImageUrl({ ...params, slide: 3 }),
+  ];
+}
+
+export function buildRoundupOgImageUrls(input: {
+  dateLabel: string;
+  stories: [RoundupStoryInput, RoundupStoryInput, RoundupStoryInput];
+  handle?: string;
+}): [string, string, string, string, string] {
+  const base = getAppBaseUrl();
+  const handle = (input.handle || '@velogoal3k').trim();
+  const [story1, story2, story3] = input.stories;
+
+  const sanitizeImg = (raw?: string): string => {
+    const trimmed = (raw || '').trim();
+    return trimmed && /^https?:\/\//i.test(trimmed) && trimmed.length <= 450 ? trimmed : '';
+  };
+
+  // Slide 1: Cover ("PIŁKARSKIE PODSUMOWANIE DNIA")
+  const coverQs = new URLSearchParams();
+  coverQs.set('mode', 'roundup');
+  coverQs.set('slide', 'cover');
+  coverQs.set('date', input.dateLabel.trim());
+  coverQs.set('title', truncateWords(story1.title, 95));
+  coverQs.set('handle', handle);
+  const coverImg = sanitizeImg(story1.img) || sanitizeImg(story2.img) || sanitizeImg(story3.img);
+  if (coverImg) coverQs.set('img', coverImg);
+
+  // Slides 2..4: Individual Polish news slides (2/5, 3/5, 4/5)
+  const buildStoryUrl = (story: RoundupStoryInput, slideNum: 2 | 3 | 4): string => {
+    const qs = new URLSearchParams();
+    qs.set('mode', 'roundup');
+    qs.set('slide', 'news');
+    qs.set('num', String(slideNum));
+    qs.set('total', '5');
+    qs.set('title', truncateWords(story.title, 108));
+    if (story.subtitle.trim()) qs.set('subtitle', truncateWords(story.subtitle, 135));
+    if (story.club.trim()) qs.set('club', truncateWords(story.club, 34));
+    if (story.badge.trim()) qs.set('badge', truncateWords(story.badge, 26));
+    qs.set('handle', handle);
+    const imgUrl = sanitizeImg(story.img);
+    if (imgUrl) qs.set('img', imgUrl);
+    return `${base}/api/og?${qs.toString()}`;
+  };
+
+  // Slide 5: CTA ("5/5")
+  const ctaQs = new URLSearchParams();
+  ctaQs.set('mode', 'roundup');
+  ctaQs.set('slide', 'cta');
+  ctaQs.set('date', input.dateLabel.trim());
+  ctaQs.set('handle', handle);
+
+  return [
+    `${base}/api/og?${coverQs.toString()}`,
+    buildStoryUrl(story1, 2),
+    buildStoryUrl(story2, 3),
+    buildStoryUrl(story3, 4),
+    `${base}/api/og?${ctaQs.toString()}`,
   ];
 }
 
@@ -165,11 +233,12 @@ async function verifyImageUrlPreflight(imageUrl: string): Promise<{
 async function pollContainerUntilFinished(
   containerId: string,
   accessToken: string,
-  maxAttempts = 6
+  maxAttempts = 8,
+  intervalMs = 1600
 ): Promise<{ ok: boolean; statusCode: string; metaError?: unknown }> {
   let lastStatus = 'IN_PROGRESS';
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    await sleep(2000);
+    await sleep(intervalMs);
     const pollUrl = `${GRAPH_BASE}/${encodeURIComponent(
       containerId
     )}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`;
@@ -313,6 +382,7 @@ export async function publishToInstagram(input: {
 export async function publishInstagramCarousel(input: {
   imageUrls: string[];
   caption: string;
+  allowSingleFallback?: boolean;
 }): Promise<IgPublishResult> {
   const cfg = getIgConfig();
   if (!cfg) {
@@ -329,18 +399,21 @@ export async function publishInstagramCarousel(input: {
     return { ok: false, status: 400, error: 'Brak adresów obrazów do publikacji.' };
   }
 
-  // Preflight Slide 1 first (required for both carousel and single fallback)
-  const slide1Check = await verifyImageUrlPreflight(urls[0]);
-  if (!slide1Check.ok) {
+  // Preflight all slides in parallel so Meta receives verified JPEG/PNG images rapidly
+  const preflightChecks = await Promise.all(
+    urls.map((u) => verifyImageUrlPreflight(u))
+  );
+  if (!preflightChecks[0]?.ok) {
     console.error('[instagram] slide 1 preflight failed', {
       imageUrl: urls[0],
-      slide1Check,
+      preflight: preflightChecks[0],
     });
     return {
       ok: false,
+      mode: 'carousel',
       status: 502,
       imageUrl: urls[0],
-      error: slide1Check.error || 'Slajd 1 nie zwraca poprawnego obrazu JPEG/PNG.',
+      error: preflightChecks[0]?.error || 'Slajd 1 nie zwraca poprawnego obrazu JPEG/PNG.',
     };
   }
 
@@ -352,50 +425,67 @@ export async function publishInstagramCarousel(input: {
     });
   }
 
+  let lastMetaError: unknown;
+  let lastHttpStatus = 502;
+
   try {
-    // Verify slides 2..N in parallel
-    const restChecks = await Promise.all(
-      urls.slice(1).map((u) => verifyImageUrlPreflight(u))
-    );
-    if (restChecks.some((c) => !c.ok)) {
+    const failedOtherIdx = preflightChecks.findIndex((c, idx) => idx > 0 && !c.ok);
+    if (failedOtherIdx !== -1) {
+      const failedCheck = preflightChecks[failedOtherIdx];
       throw new Error(
-        restChecks.find((c) => !c.ok)?.error || 'Jeden ze slajdów karuzeli nie zwrócił obrazu.'
+        failedCheck.error || `Slajd ${failedOtherIdx + 1} karuzeli nie zwrócił obrazu.`
       );
     }
 
-    // Step 1: Create child media containers (is_carousel_item=true)
-    const childIds: string[] = [];
-    for (const slideUrl of urls) {
-      const childBody = new URLSearchParams({
-        image_url: slideUrl,
-        is_carousel_item: 'true',
-        access_token: cfg.accessToken,
-      });
-      const childRes = await fetch(`${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: childBody.toString(),
-      });
-      const childJson = await safeJson(childRes);
-      if (!childRes.ok || typeof childJson.id !== 'string') {
-        const metaErrObj = childJson.error as Record<string, unknown> | undefined;
-        throw new Error(
-          (typeof metaErrObj?.message === 'string' && metaErrObj.message) ||
-            `Carousel child /media failed (HTTP ${childRes.status})`
-        );
-      }
-      childIds.push(childJson.id);
+    // Step 1: Create ALL child media containers (is_carousel_item=true) IN PARALLEL
+    const childResults = await Promise.all(
+      urls.map(async (slideUrl, idx) => {
+        const childBody = new URLSearchParams({
+          image_url: slideUrl,
+          is_carousel_item: 'true',
+          access_token: cfg.accessToken,
+        });
+        const childRes = await fetch(`${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: childBody.toString(),
+        });
+        const childJson = await safeJson(childRes);
+        if (!childRes.ok || typeof childJson.id !== 'string') {
+          const metaErrObj = childJson.error as Record<string, unknown> | undefined;
+          return {
+            ok: false as const,
+            idx,
+            status: childRes.status || 502,
+            metaError: childJson,
+            error:
+              (typeof metaErrObj?.message === 'string' && metaErrObj.message) ||
+              `Carousel child #${idx + 1} /media failed (HTTP ${childRes.status})`,
+          };
+        }
+        return { ok: true as const, idx, id: childJson.id };
+      })
+    );
+
+    const failedChildCreate = childResults.find((r) => !r.ok);
+    if (failedChildCreate && !failedChildCreate.ok) {
+      lastMetaError = failedChildCreate.metaError;
+      lastHttpStatus = failedChildCreate.status;
+      throw new Error(failedChildCreate.error);
     }
 
-    // Step 2: Poll all child containers in parallel until FINISHED (up to 6 attempts, 2s apart)
+    const childIds = childResults.map((r) => (r.ok ? r.id : ''));
+
+    // Step 2: Poll ALL child containers in parallel (up to 8 checks, 1.6s apart)
     const childPolls = await Promise.all(
-      childIds.map((id) => pollContainerUntilFinished(id, cfg.accessToken, 6))
+      childIds.map((id) => pollContainerUntilFinished(id, cfg.accessToken, 8, 1600))
     );
-    const failedChild = childPolls.find(
+    const failedChildPoll = childPolls.find(
       (p) => !p.ok && (p.statusCode === 'ERROR' || p.statusCode === 'EXPIRED')
     );
-    if (failedChild) {
-      throw new Error(`Carousel child status: ${failedChild.statusCode}`);
+    if (failedChildPoll) {
+      lastMetaError = failedChildPoll.metaError;
+      throw new Error(`Carousel child status: ${failedChildPoll.statusCode}`);
     }
 
     // Step 3: Create parent CAROUSEL container
@@ -413,6 +503,8 @@ export async function publishInstagramCarousel(input: {
     const parentJson = await safeJson(parentRes);
     if (!parentRes.ok || typeof parentJson.id !== 'string') {
       const metaErrObj = parentJson.error as Record<string, unknown> | undefined;
+      lastMetaError = parentJson;
+      lastHttpStatus = parentRes.status || 502;
       throw new Error(
         (typeof metaErrObj?.message === 'string' && metaErrObj.message) ||
           `Carousel parent /media failed (HTTP ${parentRes.status})`
@@ -422,8 +514,12 @@ export async function publishInstagramCarousel(input: {
     const parentId = parentJson.id;
 
     // Step 4: Poll parent container until FINISHED, then publish
-    const parentPoll = await pollContainerUntilFinished(parentId, cfg.accessToken, 6);
-    if (!parentPoll.ok && (parentPoll.statusCode === 'ERROR' || parentPoll.statusCode === 'EXPIRED')) {
+    const parentPoll = await pollContainerUntilFinished(parentId, cfg.accessToken, 8, 1600);
+    if (
+      !parentPoll.ok &&
+      (parentPoll.statusCode === 'ERROR' || parentPoll.statusCode === 'EXPIRED')
+    ) {
+      lastMetaError = parentPoll.metaError;
       throw new Error(`Carousel parent status: ${parentPoll.statusCode}`);
     }
 
@@ -442,6 +538,8 @@ export async function publishInstagramCarousel(input: {
     const publishJson = await safeJson(publishRes);
     if (!publishRes.ok || typeof publishJson.id !== 'string') {
       const metaErrObj = publishJson.error as Record<string, unknown> | undefined;
+      lastMetaError = publishJson;
+      lastHttpStatus = publishRes.status || 502;
       throw new Error(
         (typeof metaErrObj?.message === 'string' && metaErrObj.message) ||
           `Carousel /media_publish failed (HTTP ${publishRes.status})`
@@ -458,7 +556,22 @@ export async function publishInstagramCarousel(input: {
       imageUrls: urls,
     };
   } catch (carouselErr) {
-    console.error('[instagram] carousel failed, falling back to single Slide 1:', carouselErr);
+    const errMsg =
+      carouselErr instanceof Error ? carouselErr.message : 'Błąd publikacji karuzeli Instagram.';
+    console.error('[instagram] carousel failed:', carouselErr);
+
+    if (input.allowSingleFallback === false) {
+      return {
+        ok: false,
+        mode: 'carousel',
+        status: lastHttpStatus,
+        imageUrl: urls[0],
+        imageUrls: urls,
+        error: errMsg,
+        metaError: lastMetaError,
+      };
+    }
+
     return publishToInstagram({
       imageUrl: urls[0],
       caption: input.caption,
@@ -555,7 +668,7 @@ export function buildPolishCaption(input: {
   }
 
   lines.push('', question.startsWith('👇') ? question : `👇 ${question}`);
-  lines.push('', '👉 Więcej na velogoal.vercel.app | TikTok: velogoal');
+  lines.push('', '👉 Więcej na velogoal.vercel.app | TikTok: velogoal6');
 
   if (normalizedType === 'match') {
     lines.push('18+ | Analiza ma charakter wyłącznie statystyczny');
@@ -563,6 +676,43 @@ export function buildPolishCaption(input: {
 
   lines.push('', hashtags);
   return lines.join('\n');
+}
+
+export function buildRoundupCaption(input: {
+  dateLabel: string;
+  stories: [RoundupStoryInput, RoundupStoryInput, RoundupStoryInput];
+}): string {
+  const [s1, s2, s3] = input.stories;
+  const tagSet = new Set<string>([
+    '#velogoal',
+    '#pilkanozna',
+    '#football',
+    '#podsumowaniednia',
+    '#newsypilkarskie',
+    '#futbol',
+  ]);
+  for (const story of input.stories) {
+    const clubTag = toHashtag(story.club);
+    if (clubTag && clubTag !== '#pilkaeuropejska' && clubTag !== '#europatop') {
+      tagSet.add(clubTag);
+    }
+  }
+  tagSet.add('#sport');
+  const hashtags = Array.from(tagSet).slice(0, 8).join(' ');
+
+  return [
+    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${input.dateLabel})`,
+    '',
+    `1️⃣ ${truncateWords(s1.title, 120)}`,
+    `2️⃣ ${truncateWords(s2.title, 120)}`,
+    `3️⃣ ${truncateWords(s3.title, 120)}`,
+    '',
+    '👇 Który temat najmocniejszy? Daj znać w komentarzu!',
+    '',
+    '👉 Więcej na velogoal.vercel.app | TikTok: velogoal6',
+    '',
+    hashtags,
+  ].join('\n');
 }
 
 export async function maybePolishCaptionWithGemini(
@@ -579,7 +729,7 @@ export async function maybePolishCaptionWithGemini(
       'Wygładź poniższy krótki post na Instagrama o męskiej piłce nożnej po polsku (maks. 650 znaków).',
       'ZASADY KRYTYCZNE:',
       '1. Zachowaj dokładnie fakty i sens, bez zmyślania.',
-      '2. Zostaw w tekście dokładnie linię: "👉 Więcej na velogoal.vercel.app | TikTok: velogoal" (NIGDY nie dodawaj znaku @ przed velogoal ani linku tiktok.com).',
+      '2. Zostaw w tekście dokładnie linię: "👉 Więcej na velogoal.vercel.app | TikTok: velogoal6" (NIGDY nie dodawaj znaku @ przed velogoal6 ani linku tiktok.com).',
       meta.type === 'match'
         ? '3. Zostaw dokładnie linię: "18+ | Analiza ma charakter wyłącznie statystyczny".'
         : '3. Zakończ 6-8 trafnymi hashtagami (w tym #velogoal #pilkanozna #football).',
@@ -610,7 +760,7 @@ export async function maybePolishCaptionWithGemini(
     const polished = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!polished || polished.length < 40) return deterministicCaption;
     if (!polished.includes('velogoal.vercel.app')) return deterministicCaption;
-    if (polished.toLowerCase().includes('@velogoal') && !polished.toLowerCase().includes('@velogoal3k')) {
+    if (/@velogoal(?!3k)/i.test(polished)) {
       return deterministicCaption;
     }
     if (polished.toLowerCase().includes('tiktok.com')) return deterministicCaption;

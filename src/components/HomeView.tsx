@@ -28,9 +28,11 @@ import { CLUBS_BY_ID, LEAGUES, LEAGUES_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
 import { filterNewsArticles } from '../utils/portalLogic';
 import {
+  getClubAccent,
   handleClubSpotlightMouseMove,
   resolveClubAccentHex,
 } from '../utils/clubColors';
+import { evaluateBetOutcome } from '../utils/betSettlement';
 import { resolveClubDisplay } from '../utils/clubResolver';
 import type { TopValuePickSelection } from '../utils/liveAwareness';
 import { triggerHaptic } from '../utils/haptics';
@@ -345,6 +347,27 @@ export const HomeView = memo(function HomeView({
       )
     : null;
   const featuredBestValue = topValuePick?.analytics.bestValue ?? null;
+  const featuredPickLabelPl =
+    featuredBestValue?.label.pl ??
+    topValuePick?.shortMarket ??
+    featuredMatch?.recommendedPick.pl ??
+    '';
+  const featuredBetOutcome =
+    featuredMatch && featuredMatch.matchState === 'post'
+      ? evaluateBetOutcome(
+          featuredPickLabelPl,
+          featuredMatch.homeScore,
+          featuredMatch.awayScore,
+          featuredHome?.name ?? featuredMatch.homeTeamName,
+          featuredAway?.name ?? featuredMatch.awayTeamName
+        )
+      : 'unknown';
+
+  const heroAccentHex = getClubAccent(
+    heroPrimaryClub?.id ?? heroStory.clubIds[0],
+    `${heroPrimaryClub?.name ?? ''} ${heroTitle} ${heroStory.title.en ?? ''}`,
+    heroPrimaryClub?.primaryColor
+  );
 
   const hasRightBentoColumn =
     secondaryStories.length > 0 || Boolean(featuredMatch);
@@ -423,19 +446,24 @@ export const HomeView = memo(function HomeView({
       <section
         data-testid="home-bento-hero"
         aria-label={t.home.storyOfDay}
-        className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch"
+        className="relative grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch"
       >
+        {/* Subtle stationary GPU-friendly ambient club glow behind Hero (14% opacity) */}
+        <div
+          aria-hidden="true"
+          data-testid="hero-club-ambient-glow"
+          className="pointer-events-none absolute -inset-x-6 -top-8 -bottom-6 -z-10 rounded-[40px]"
+          style={{
+            background: `radial-gradient(ellipse 68% 64% at 32% 42%, ${heroAccentHex}24 0%, ${heroAccentHex}0A 44%, transparent 74%)`,
+          }}
+        />
         {/* Left (2/3 width): Massive Featured Hero News Card */}
         <article
           data-testid="bento-hero-card"
           onMouseMove={handleClubSpotlightMouseMove}
           style={
             {
-              '--club-accent': resolveClubAccentHex(
-                heroPrimaryClub?.id ?? heroStory.clubIds[0],
-                `${heroPrimaryClub?.name ?? ''} ${heroTitle} ${heroStory.title.en ?? ''}`,
-                heroPrimaryClub?.primaryColor
-              ),
+              '--club-accent': heroAccentHex,
             } as CSSProperties
           }
           className={`${
@@ -452,7 +480,7 @@ export const HomeView = memo(function HomeView({
             surfaceTone="dark"
             priority
             fill
-            imgClassName="transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+            imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
           />
 
           {/* Subtle top edge vignette for top-left glass pill legibility */}
@@ -669,7 +697,7 @@ export const HomeView = memo(function HomeView({
                       leagueLabel={sLeague?.name[lang]}
                       club={sClub}
                       fill
-                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
+                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                     />
                   </div>
 
@@ -777,7 +805,10 @@ export const HomeView = memo(function HomeView({
 
                   {featuredMatch.matchState === 'in' ? (
                     <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF6482] shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
+                      <span className="relative flex h-2 w-2 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+                      </span>
                       <span>{featuredMatch.liveClock || 'LIVE'}</span>
                     </span>
                   ) : (
@@ -835,10 +866,27 @@ export const HomeView = memo(function HomeView({
                         ? `${topValuePick.shortMarket} (${topValuePick.ratioText})`
                         : featuredMatch.recommendedPick[lang]}
                     </span>
-                    {featuredBestValue && featuredBestValue.edgePct > 0 && (
-                      <span className="font-mono-num tabular-nums text-[11px] font-bold text-[#1C8D3E] dark:text-[#30D158] shrink-0">
-                        +{Math.round(featuredBestValue.edgePct)}%
+                    {featuredBetOutcome === 'won' ? (
+                      <span
+                        data-testid="hit-of-day-bet-won"
+                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
+                      >
+                        ✓ {lang === 'pl' ? 'Trafiony' : 'Won'}
                       </span>
+                    ) : featuredBetOutcome === 'lost' ? (
+                      <span
+                        data-testid="hit-of-day-bet-lost"
+                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-400 shrink-0 whitespace-nowrap"
+                      >
+                        ✕ {lang === 'pl' ? 'Pudło' : 'Lost'}
+                      </span>
+                    ) : (
+                      featuredBestValue &&
+                      featuredBestValue.edgePct > 0 && (
+                        <span className="font-mono-num tabular-nums text-[11px] font-bold text-[#1C8D3E] dark:text-[#30D158] shrink-0">
+                          +{Math.round(featuredBestValue.edgePct)}%
+                        </span>
+                      )
                     )}
                   </div>
 
@@ -1120,7 +1168,7 @@ export const HomeView = memo(function HomeView({
                         club={primaryClub}
                         tacticalLabel={primaryClub?.name ?? league?.name[lang]}
                         className="w-full h-full"
-                        imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+                        imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                       />
                     </div>
 
@@ -1374,7 +1422,7 @@ export const HomeView = memo(function HomeView({
                       leagueLabel={league?.name[lang]}
                       club={primaryClub}
                       fill
-                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
+                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                     />
                   </div>
 

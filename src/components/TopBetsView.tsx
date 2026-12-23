@@ -23,6 +23,7 @@ import type {
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
 import { resolveClubDisplay } from '../utils/clubResolver';
+import { evaluateBetOutcome } from '../utils/betSettlement';
 import { isLegInSlip, type SlipLeg } from '../utils/analyticalTools';
 import { formatBroadcastKickoffPill } from '../utils/matchSchedule';
 import {
@@ -372,6 +373,16 @@ export const TopBetsView = memo(function TopBetsView({
             const slipLeg = makeSlipLeg(bet);
             const inSlip = isLegInSlip(slipLegs, slipLeg.id);
             const isLive = bet.pick.matchState === 'in';
+            const isFinished = bet.pick.matchState === 'post';
+            const outcome = isFinished
+              ? evaluateBetOutcome(
+                  bet.label.pl || bet.label.en,
+                  bet.pick.homeScore,
+                  bet.pick.awayScore,
+                  home.name,
+                  away.name
+                )
+              : 'unknown';
 
             return (
               <article
@@ -379,7 +390,14 @@ export const TopBetsView = memo(function TopBetsView({
                 data-testid="top-bet-card"
                 data-bet-category={bet.category}
                 data-bet-odds={bet.odds.toFixed(2)}
-                className="h-full min-w-0 overflow-hidden rounded-[22px] glass-card glass-spotlight p-4 sm:p-5 flex flex-col transition-[transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-black/[0.14] dark:hover:border-white/[0.16] active:scale-[0.97]"
+                data-bet-outcome={outcome}
+                className={`h-full min-w-0 overflow-hidden rounded-[22px] glass-card glass-spotlight p-4 sm:p-5 flex flex-col transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.985] ${
+                  outcome === 'won'
+                    ? 'border-emerald-500/35 dark:border-emerald-500/30 bg-emerald-500/[0.035] dark:bg-emerald-500/[0.045]'
+                    : outcome === 'lost'
+                      ? 'border-rose-500/35 dark:border-rose-500/30 bg-rose-500/[0.03] dark:bg-rose-500/[0.04]'
+                      : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
+                }`}
               >
                 {/* Top Matchup Row (Quiet Metadata + Click to open Match Sheet -> Typy) */}
                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -415,11 +433,22 @@ export const TopBetsView = memo(function TopBetsView({
                   <button
                     type="button"
                     onClick={() => onOpenMatchPicks(bet.pick)}
-                    className="inline-flex items-center gap-1 font-mono-num tabular-nums text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 font-mono-num tabular-nums text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {isLive ? (
-                      <span className="text-[#D70039] dark:text-[#FF375F] font-bold">
-                        {bet.pick.liveClock || t.stats.liveScoreBadge}
+                      <span className="inline-flex items-center gap-1.5 text-[#D70039] dark:text-[#FF375F] font-bold">
+                        <span className="relative flex h-2 w-2 shrink-0">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+                        </span>
+                        <span>{bet.pick.liveClock || t.stats.liveScoreBadge}</span>
+                      </span>
+                    ) : isFinished ? (
+                      <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
+                        {bet.pick.homeScore ?? '0'}:{bet.pick.awayScore ?? '0'}{' '}
+                        <span className="text-[#86868B] dark:text-[#8E8E93] font-semibold">
+                          FT
+                        </span>
                       </span>
                     ) : (
                       <span>
@@ -434,9 +463,27 @@ export const TopBetsView = memo(function TopBetsView({
                 {/* Main Bet Body: Label + Stat Proof on Left, Big Tabular Odd + 1-Click + Kupon on Right */}
                 <div className="mt-auto pt-3.5 flex items-center justify-between gap-3 min-w-0">
                   <div className="min-w-0 flex-1 space-y-1">
-                    <h3 className="font-display font-bold text-[15px] sm:text-base leading-snug tracking-[-0.015em] text-[#1D1D1F] dark:text-white truncate">
-                      {bet.label[lang]}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <h3 className="font-display font-bold text-[15px] sm:text-base leading-snug tracking-[-0.015em] text-[#1D1D1F] dark:text-white truncate">
+                        {bet.label[lang]}
+                      </h3>
+                      {outcome === 'won' && (
+                        <span
+                          data-testid="top-bet-outcome-won"
+                          className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0"
+                        >
+                          ✓ {lang === 'pl' ? 'Trafiony' : 'Won'}
+                        </span>
+                      )}
+                      {outcome === 'lost' && (
+                        <span
+                          data-testid="top-bet-outcome-lost"
+                          className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10.5px] font-bold text-rose-700 dark:text-rose-400 whitespace-nowrap shrink-0"
+                        >
+                          ✕ {lang === 'pl' ? 'Pudło' : 'Lost'}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6E6E73] dark:text-[#94A3B8] min-w-0">
                       <span
                         data-testid="top-bet-proof"

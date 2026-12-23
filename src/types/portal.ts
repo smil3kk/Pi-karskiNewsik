@@ -306,20 +306,41 @@ export interface PlayerPropPick {
   edgePct: number;
 }
 
+export interface PlayerMatchStats {
+  goals?: number;
+  assists?: number;
+  shots?: number;
+  shotsOnTarget?: number;
+  tackles?: number;
+  interceptions?: number;
+  foulsCommitted?: number;
+  passes?: number;
+  passAccuracyPct?: number;
+  saves?: number;
+  offsides?: number;
+  minutesPlayed?: number;
+  yellowCards?: number;
+  redCards?: number;
+}
+
 export interface MatchLineupPlayer {
   id: string;
+  athleteId?: string;
+  headshotUrl?: string;
   name: string;
   shortName: string;
   jersey: string;
   position: string;
   formationPlace?: number;
   starter: boolean;
+  isCaptain?: boolean;
   subbedIn?: boolean;
   subbedOut?: boolean;
   goals?: number;
   assists?: number;
   yellowCard?: boolean;
   redCard?: boolean;
+  matchStats?: PlayerMatchStats;
 }
 
 export interface MatchInjuryItem {
@@ -336,6 +357,7 @@ export interface MatchTeamLineup {
   teamName: string;
   teamLogoUrl?: string;
   formation: string;
+  coach?: string;
   isOfficial: boolean;
   starters: MatchLineupPlayer[];
   bench: MatchLineupPlayer[];
@@ -588,7 +610,13 @@ export interface MatchKeyEvent {
   type: MatchKeyEventType;
   minute: string;
   playerName: string;
+  playerId?: string;
   secondaryPlayerName?: string;
+  secondaryPlayerId?: string;
+  assistPlayerName?: string;
+  assistPlayerId?: string;
+  runningHomeScore?: number;
+  runningAwayScore?: number;
   teamSide: 'home' | 'away';
   teamName: string;
   isPenalty?: boolean;

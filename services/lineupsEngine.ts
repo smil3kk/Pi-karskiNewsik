@@ -3,6 +3,7 @@ import type {
   MatchLineupPlayer,
   MatchLineupsData,
   MatchTeamLineup,
+  PlayerMatchStats,
 } from '../src/types/portal';
 
 /**
@@ -512,11 +513,113 @@ interface ParsedRosterPlayer extends MatchLineupPlayer {
   positionName?: string;
 }
 
+function extractCoachName(matchedRoster: Record<string, unknown>): string | undefined {
+  const candidates = [
+    matchedRoster.coach,
+    (matchedRoster.team as Record<string, unknown> | undefined)?.coach,
+    matchedRoster.manager,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'string' && cand.trim().length >= 3) {
+      return cand.trim();
+    }
+    if (cand && typeof cand === 'object') {
+      const obj = cand as {
+        displayName?: string;
+        fullName?: string;
+        name?: string;
+        firstName?: string;
+        lastName?: string;
+      };
+      const full =
+        obj.displayName ||
+        obj.fullName ||
+        obj.name ||
+        [obj.firstName, obj.lastName].filter(Boolean).join(' ');
+      if (full && full.trim().length >= 3) {
+        return full.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function readOptionalPlayerStat(
+  stats: Array<{ name?: string; abbreviation?: string; value?: number; displayValue?: string }> | undefined,
+  aliases: string[]
+): number | undefined {
+  if (!Array.isArray(stats) || stats.length === 0) return undefined;
+  const lowered = new Set(aliases.map((a) => a.toLowerCase()));
+  for (const s of stats) {
+    const n = (s.name ?? '').toLowerCase();
+    const abbr = (s.abbreviation ?? '').toLowerCase();
+    if (!lowered.has(n) && !lowered.has(abbr)) continue;
+    if (typeof s.value === 'number' && Number.isFinite(s.value)) {
+      return s.value;
+    }
+    if (typeof s.displayValue === 'string') {
+      const cleaned = s.displayValue.trim().replace(/%$/, '');
+      const parsed = Number.parseFloat(cleaned);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return undefined;
+}
+
+function parseEntryMatchStats(
+  stats: Array<{ name?: string; abbreviation?: string; value?: number; displayValue?: string }> | undefined
+): PlayerMatchStats | undefined {
+  if (!Array.isArray(stats) || stats.length === 0) return undefined;
+
+  const goals = readOptionalPlayerStat(stats, ['totalGoals', 'goals']);
+  const assists = readOptionalPlayerStat(stats, ['goalAssists', 'assists']);
+  const shots = readOptionalPlayerStat(stats, ['totalShots', 'shots']);
+  const shotsOnTarget = readOptionalPlayerStat(stats, ['shotsOnTarget', 'shotsOnGoal']);
+  const tackles = readOptionalPlayerStat(stats, ['tackles', 'totalTackles']);
+  const interceptions = readOptionalPlayerStat(stats, ['interceptions']);
+  const foulsCommitted = readOptionalPlayerStat(stats, ['foulsCommitted', 'fouls']);
+  const passes = readOptionalPlayerStat(stats, ['totalPasses', 'passes']);
+  const accuratePasses = readOptionalPlayerStat(stats, ['accuratePasses']);
+  let passAccuracyPct = readOptionalPlayerStat(stats, ['passCompletionPct', 'passPct', 'passAccuracy']);
+  if (
+    passAccuracyPct === undefined &&
+    passes !== undefined &&
+    passes > 0 &&
+    accuratePasses !== undefined
+  ) {
+    passAccuracyPct = Math.round((accuratePasses / passes) * 100);
+  }
+  const saves = readOptionalPlayerStat(stats, ['saves']);
+  const offsides = readOptionalPlayerStat(stats, ['offsides']);
+  const minutesPlayed = readOptionalPlayerStat(stats, ['minutesPlayed', 'minutes']);
+  const yellowCards = readOptionalPlayerStat(stats, ['yellowCards']);
+  const redCards = readOptionalPlayerStat(stats, ['redCards']);
+
+  const result: PlayerMatchStats = {};
+  if (goals !== undefined) result.goals = goals;
+  if (assists !== undefined) result.assists = assists;
+  if (shots !== undefined) result.shots = shots;
+  if (shotsOnTarget !== undefined) result.shotsOnTarget = shotsOnTarget;
+  if (tackles !== undefined) result.tackles = tackles;
+  if (interceptions !== undefined) result.interceptions = interceptions;
+  if (foulsCommitted !== undefined) result.foulsCommitted = foulsCommitted;
+  if (passes !== undefined) result.passes = passes;
+  if (passAccuracyPct !== undefined) result.passAccuracyPct = passAccuracyPct;
+  if (saves !== undefined) result.saves = saves;
+  if (offsides !== undefined) result.offsides = offsides;
+  if (minutesPlayed !== undefined) result.minutesPlayed = minutesPlayed;
+  if (yellowCards !== undefined) result.yellowCards = yellowCards;
+  if (redCards !== undefined) result.redCards = redCards;
+
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
 function parseMatchRosterEntries(
   matchedRoster: Record<string, unknown>,
   side: 'home' | 'away'
 ): {
   formation: string;
+  coach?: string;
   starters: ParsedRosterPlayer[];
   bench: ParsedRosterPlayer[];
 } {
@@ -528,6 +631,7 @@ function parseMatchRosterEntries(
     typeof matchedRoster.formation === 'string' && matchedRoster.formation.trim()
       ? matchedRoster.formation.trim()
       : '4-3-3';
+  const coach = extractCoachName(matchedRoster);
 
   const starters: ParsedRosterPlayer[] = [];
   const bench: ParsedRosterPlayer[] = [];
@@ -541,6 +645,8 @@ function parseMatchRosterEntries(
       shortName?: string;
       fullName?: string;
       lastName?: string;
+      captain?: boolean;
+      headshot?: { href?: string };
     };
 
     const fullName = (athlete.displayName || athlete.fullName || athlete.shortName || '').trim();
@@ -549,7 +655,9 @@ function parseMatchRosterEntries(
     const shortName = extractPlayerSurname(athlete);
     if (!shortName || isFakePositionPlaceholderName(shortName)) continue;
 
-    const id = String(athlete.id ?? `${side}-${normalizePlayerNameKey(fullName)}-${i}`);
+    const rawAthleteId = athlete.id !== undefined ? String(athlete.id).trim() : '';
+    const numericAthleteId = /^\d+$/.test(rawAthleteId) ? rawAthleteId : undefined;
+    const id = rawAthleteId || `${side}-${normalizePlayerNameKey(fullName)}-${i}`;
     if (seenIds.has(id)) continue;
     seenIds.add(id);
 
@@ -562,11 +670,20 @@ function parseMatchRosterEntries(
     const posName = (positionObj.name || positionObj.displayName || '').trim();
     const role = classifyPlayerRole(posAbbr, posName);
 
-    const stats = entry.stats as Array<{ name?: string; value?: number }> | undefined;
+    const stats = entry.stats as
+      | Array<{ name?: string; abbreviation?: string; value?: number; displayValue?: string }>
+      | undefined;
     const placeRaw = Number.parseInt(String(entry.formationPlace ?? ''), 10);
+    const matchStats = parseEntryMatchStats(stats);
 
     const player: ParsedRosterPlayer = {
       id,
+      athleteId: numericAthleteId,
+      headshotUrl:
+        athlete.headshot?.href ||
+        (numericAthleteId
+          ? `https://a.espncdn.com/i/headshots/soccer/players/full/${numericAthleteId}.png`
+          : undefined),
       name: fullName,
       shortName,
       jersey: String(entry.jersey ?? '').trim() || '—',
@@ -574,12 +691,14 @@ function parseMatchRosterEntries(
       positionName: posName || undefined,
       formationPlace: Number.isFinite(placeRaw) && placeRaw > 0 ? placeRaw : undefined,
       starter: Boolean(entry.starter),
+      isCaptain: Boolean(entry.captain || athlete.captain) || undefined,
       subbedIn: Boolean(entry.subbedIn),
       subbedOut: Boolean(entry.subbedOut),
       goals: readPlayerStat(stats, 'totalGoals'),
       assists: readPlayerStat(stats, 'goalAssists'),
       yellowCard: readPlayerStat(stats, 'yellowCards') > 0,
       redCard: readPlayerStat(stats, 'redCards') > 0,
+      matchStats,
     };
 
     if (player.starter) {
@@ -589,7 +708,51 @@ function parseMatchRosterEntries(
     }
   }
 
-  return { formation, starters, bench };
+  return { formation, coach, starters, bench };
+}
+
+/**
+ * Extracts live/final roster players (including real ESPN per-match stats, athleteId, and headshots)
+ * strictly isolated by teamId from an ESPN match summary payload.
+ */
+export function extractMatchRosterPlayersFromSummary(
+  summaryPayload: Record<string, unknown> | null | undefined,
+  meta: {
+    homeTeamId: string;
+    awayTeamId: string;
+    homeTeamName: string;
+    awayTeamName: string;
+  }
+): { home: MatchLineupPlayer[]; away: MatchLineupPlayer[] } {
+  const rosters = Array.isArray(summaryPayload?.rosters)
+    ? (summaryPayload.rosters as Array<Record<string, unknown>>)
+    : [];
+  if (rosters.length === 0) return { home: [], away: [] };
+
+  const homeRoster = findTeamRosterStrict(
+    rosters,
+    meta.homeTeamId,
+    meta.homeTeamName,
+    'home'
+  );
+  const awayRoster = findTeamRosterStrict(
+    rosters,
+    meta.awayTeamId,
+    meta.awayTeamName,
+    'away'
+  );
+
+  const parsedHome = homeRoster ? parseMatchRosterEntries(homeRoster, 'home') : null;
+  const parsedAway = awayRoster ? parseMatchRosterEntries(awayRoster, 'away') : null;
+
+  return {
+    home: parsedHome
+      ? [...parsedHome.starters, ...parsedHome.bench].map(stripInternalFields)
+      : [],
+    away: parsedAway
+      ? [...parsedAway.starters, ...parsedAway.bench].map(stripInternalFields)
+      : [],
+  };
 }
 
 /**
@@ -625,6 +788,7 @@ export function parseEspnTeamSquadRoster(
       shortName?: string;
       lastName?: string;
       jersey?: string | number;
+      headshot?: { href?: string };
       position?: { abbreviation?: string; name?: string; displayName?: string };
       status?: { type?: string };
     };
@@ -635,7 +799,9 @@ export function parseEspnTeamSquadRoster(
     const shortName = extractPlayerSurname(ath);
     if (!shortName || isFakePositionPlaceholderName(shortName)) continue;
 
-    const id = String(ath.id ?? `${side}-squad-${normalizePlayerNameKey(fullName)}-${i}`);
+    const rawAthleteId = ath.id !== undefined ? String(ath.id).trim() : '';
+    const numericAthleteId = /^\d+$/.test(rawAthleteId) ? rawAthleteId : undefined;
+    const id = rawAthleteId || `${side}-squad-${normalizePlayerNameKey(fullName)}-${i}`;
     if (seenIds.has(id)) continue;
     seenIds.add(id);
 
@@ -645,6 +811,12 @@ export function parseEspnTeamSquadRoster(
 
     players.push({
       id,
+      athleteId: numericAthleteId,
+      headshotUrl:
+        ath.headshot?.href ||
+        (numericAthleteId
+          ? `https://a.espncdn.com/i/headshots/soccer/players/full/${numericAthleteId}.png`
+          : undefined),
       name: fullName,
       shortName,
       jersey: String(ath.jersey ?? '').trim() || '—',
@@ -1345,6 +1517,7 @@ export function buildMatchLineups(
           teamName,
           teamLogoUrl,
           formation: parsed.formation,
+          coach: parsed.coach,
           isOfficial: true,
           starters: enforced.starters.map(stripInternalFields),
           bench: enforced.bench.map(stripInternalFields),
@@ -1387,6 +1560,7 @@ export function buildMatchLineups(
           teamName,
           teamLogoUrl,
           formation: parsedPrev.formation,
+          coach: parsedPrev.coach,
           isOfficial: false,
           starters: enforced.starters.map(stripInternalFields).map(resetMatchEvents),
           bench: enforced.bench.map(stripInternalFields).map(resetMatchEvents),

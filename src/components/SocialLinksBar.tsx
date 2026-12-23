@@ -2,8 +2,8 @@ import type { Language } from '../types/portal';
 
 export const VELOGOAL_IG_URL = 'https://instagram.com/velogoal3k';
 export const VELOGOAL_IG_HANDLE = '@velogoal3k';
-export const VELOGOAL_TIKTOK_URL = 'https://tiktok.com/@velogoal';
-export const VELOGOAL_TIKTOK_HANDLE = '@velogoal';
+export const VELOGOAL_TIKTOK_URL = 'https://www.tiktok.com/@velogoal6';
+export const VELOGOAL_TIKTOK_HANDLE = '@velogoal6';
 
 function InstagramGlyph({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (

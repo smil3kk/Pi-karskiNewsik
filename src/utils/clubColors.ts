@@ -115,6 +115,11 @@ export function resolveClubAccentHex(
 }
 
 /**
+ * Convenience alias for `resolveClubAccentHex` returning a vibrant club accent hex color.
+ */
+export const getClubAccent = resolveClubAccentHex;
+
+/**
  * Zero-rerender GPU cursor-tracking handler updating `--mx` and `--my` (plus `--spot-x`/`--spot-y`)
  * directly on the card DOM element.
  */

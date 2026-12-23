@@ -4,6 +4,11 @@ import {
   publishInstagramCarousel,
   type IgPostCategory,
 } from './_lib/instagram.js';
+import {
+  buildCleanSlidePoints,
+  ensurePolish,
+  truncateWords,
+} from './_lib/translatePl.js';
 
 export const maxDuration = 60;
 
@@ -68,18 +73,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const body = parseBody(req.body);
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!title) {
+    const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!rawTitle) {
       res.status(400).json({ ok: false, error: 'Brak wymaganego pola "title".' });
       return;
     }
 
-    const subtitle = typeof body.subtitle === 'string' ? body.subtitle.trim() : '';
-    const badge = typeof body.badge === 'string' ? body.badge.trim() : '';
-    const club = typeof body.club === 'string' ? body.club.trim() : '';
+    const rawSubtitle = typeof body.subtitle === 'string' ? body.subtitle.trim() : '';
+    const rawBadge = typeof body.badge === 'string' ? body.badge.trim() : '';
+    const rawClub = typeof body.club === 'string' ? body.club.trim() : '';
     const img = typeof body.img === 'string' ? body.img.trim() : '';
-    const question = typeof body.question === 'string' ? body.question.trim() : '';
-    const points = Array.isArray(body.points)
+    const rawQuestion = typeof body.question === 'string' ? body.question.trim() : '';
+    const rawPoints = Array.isArray(body.points)
       ? body.points
           .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
           .map((p) => p.trim())
@@ -97,8 +102,34 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         : '@velogoal3k';
 
     const customCaption = typeof body.caption === 'string' ? body.caption.trim() : '';
+
+    // Ensure 100% Polish copy on both slides and Instagram caption (free auto-translation)
+    const [plTitle, plSubtitle, plQuestion, plPoints, plCustomCaption] =
+      await Promise.all([
+        ensurePolish(rawTitle),
+        rawSubtitle ? ensurePolish(rawSubtitle) : Promise.resolve(''),
+        rawQuestion ? ensurePolish(rawQuestion) : Promise.resolve(''),
+        Promise.all(rawPoints.map((pt) => ensurePolish(pt))),
+        customCaption ? ensurePolish(customCaption) : Promise.resolve(''),
+      ]);
+
+    const title = truncateWords(plTitle || rawTitle, 110);
+    const subtitle = truncateWords(plSubtitle, 155);
+    const badge = truncateWords(rawBadge, 26);
+    const club = truncateWords(rawClub, 34);
+    const question = truncateWords(plQuestion, 135);
+    const points = buildCleanSlidePoints(
+      [
+        ...plPoints,
+        subtitle,
+        club ? `Klub / Liga: ${club}` : '',
+        'Pełne statystyki i raport na żywo na velogoal.vercel.app',
+      ],
+      105
+    );
+
     const caption =
-      customCaption ||
+      plCustomCaption ||
       buildPolishCaption({
         type,
         title,

@@ -277,6 +277,7 @@ export interface Translations {
     close: string;
     refresh: string;
     loadingDeep: string;
+    tabTimeline: string;
     tabLineups: string;
     tabStats: string;
     tabPicks: string;
@@ -884,6 +885,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       close: 'Zamknij kartę meczu',
       refresh: 'Odśwież statystyki ESPN',
       loadingDeep: 'Pobieram składy, serie drużynowe, H2H i statystyki zawodników z ESPN…',
+      tabTimeline: 'Przebieg',
       tabLineups: 'Składy',
       tabStats: 'Statystyki',
       tabPicks: 'Typy',
@@ -1489,6 +1491,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       close: 'Close match sheet',
       refresh: 'Refresh ESPN stats',
       loadingDeep: 'Loading lineups, team streaks, H2H & player props from ESPN…',
+      tabTimeline: 'Timeline',
       tabLineups: 'Lineups',
       tabStats: 'Stats',
       tabPicks: 'Picks',

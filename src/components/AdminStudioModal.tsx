@@ -27,17 +27,21 @@ import type {
 import { CLUBS_BY_ID } from '../data/catalog';
 import { resolveClubAccentHex } from '../utils/clubColors';
 import {
+  articleNeedsTranslation,
   getArticleDisplaySummary,
   getArticleDisplayTitle,
   getTransferDisplaySummary,
   getTransferDisplayTitle,
+  transferNeedsTranslation,
+  translateArticleFree,
+  translateTransferFree,
 } from '../../services/translator';
 
 const ADMIN_SESSION_STORAGE_KEY = 'velogoal_admin_session_v3';
 const LEGACY_ADMIN_KEYS = ['velogoal_admin_pin_v1', 'velogoal_admin_session_v2'];
 
 const IG_HANDLE = '@velogoal3k';
-const TIKTOK_HANDLE_PLAIN = 'velogoal';
+const TIKTOK_HANDLE_PLAIN = 'velogoal6';
 
 type ExportMode = 'instagram' | 'tiktok';
 type DailyCategory = 'news' | 'transfer' | 'match';
@@ -116,6 +120,59 @@ function toHashtag(raw: string): string {
   return cleaned.length >= 2 ? `#${cleaned}` : '';
 }
 
+function truncateWords(text: string, maxLen: number): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxLen <= 0) return '';
+  if (cleaned.length <= maxLen) return cleaned;
+  const sliced = cleaned.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace > 0 ? sliced.slice(0, lastSpace) : cleaned.slice(0, Math.max(1, maxLen - 1));
+  const trimmed = cut.replace(/[,.:;\-–—\s]+$/g, '').trim();
+  return `${trimmed || sliced.trimEnd()}…`;
+}
+
+function buildCleanPoints(
+  candidates: Array<string | undefined | null>,
+  fallbackPoints: [string, string, string]
+): [string, string, string] {
+  const seen = new Set<string>();
+  const picked: string[] = [];
+
+  for (const raw of [...candidates, ...fallbackPoints]) {
+    if (!raw) continue;
+    const cleaned = raw.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 6) continue;
+    const shortened = truncateWords(cleaned, 105);
+    const norm = shortened
+      .toLowerCase()
+      .replace(/[^a-z0-9ąćęłńóśźż]+/gi, ' ')
+      .trim();
+    if (!norm || seen.has(norm)) continue;
+
+    let overlaps = false;
+    for (const prev of seen) {
+      if (
+        (norm.length >= 24 && prev.includes(norm.slice(0, 24))) ||
+        (prev.length >= 24 && norm.includes(prev.slice(0, 24)))
+      ) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+
+    seen.add(norm);
+    picked.push(shortened);
+    if (picked.length >= 3) break;
+  }
+
+  return [
+    picked[0] || truncateWords(fallbackPoints[0], 105),
+    picked[1] || truncateWords(fallbackPoints[1], 105),
+    picked[2] || truncateWords(fallbackPoints[2], 105),
+  ];
+}
+
 function buildCaptionForMode(
   item: {
     category: DailyCategory;
@@ -158,7 +215,7 @@ function buildCaptionForMode(
 
   lines.push('', `👇 ${item.question.trim()}`);
 
-  // Clean TikTok text rule: NEVER include @velogoal or any tiktok.com link!
+  // Clean TikTok text rule: NEVER include @velogoal6 or any tiktok.com link!
   if (mode === 'tiktok') {
     lines.push('', `👉 Szukaj nas na TikToku: ${TIKTOK_HANDLE_PLAIN} | Więcej na żywo: velogoal.vercel.app`);
   } else {
@@ -232,18 +289,18 @@ function buildOgSlideUrl(
   const handle = mode === 'tiktok' ? TIKTOK_HANDLE_PLAIN : IG_HANDLE;
   const qs = new URLSearchParams();
   qs.set('slide', String(params.slide));
-  qs.set('title', params.title.trim().slice(0, 115));
-  if (params.subtitle.trim()) qs.set('subtitle', params.subtitle.trim().slice(0, 170));
+  qs.set('title', truncateWords(params.title, 110));
+  if (params.subtitle.trim()) qs.set('subtitle', truncateWords(params.subtitle, 155));
   qs.set(
     'points',
     params.points
-      .map((p) => p.replace(/\|/g, ' ').trim().slice(0, 115))
+      .map((p) => truncateWords(p.replace(/\|/g, ' '), 105))
       .filter(Boolean)
       .join('|')
   );
-  qs.set('question', params.question.trim().slice(0, 140));
-  qs.set('badge', params.badge.trim().slice(0, 28));
-  qs.set('club', params.clubName.trim().slice(0, 36));
+  qs.set('question', truncateWords(params.question, 135));
+  qs.set('badge', truncateWords(params.badge, 26));
+  qs.set('club', truncateWords(params.clubName, 34));
   qs.set('type', params.category);
   qs.set('handle', handle);
   if (params.imageUrl.trim() && /^https?:\/\//i.test(params.imageUrl.trim())) {
@@ -383,7 +440,7 @@ async function renderSlideToCanvas(
   ctx.fillText('VELOGOAL', 108, 106);
   ctx.fillStyle = 'rgba(255,255,255,0.65)';
   ctx.font = '600 16px "Plus Jakarta Sans", -apple-system, sans-serif';
-  ctx.fillText('FOOTBALL INTELLIGENCE DESK', 108, 130);
+  ctx.fillText('SERWIS PIŁKARSKI', 108, 130);
 
   // Top right: badge + slide pill
   drawRoundedRect(ctx, W - 166, 72, 90, 48, 24);
@@ -409,20 +466,22 @@ async function renderSlideToCanvas(
   ctx.fillText(badgeText, W - 180 - badgeW + 22, 103);
 
   if (slide === 1) {
+    const safeTitle = truncateWords(item.title, 110);
+    const safeSubtitle = truncateWords(item.subtitle, 155);
     const contentBottom = H - (item.category === 'match' ? 225 : 185);
     ctx.font = '500 30px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const subLines = wrapCanvasText(ctx, item.subtitle, W - 152, 3);
+    const subLines = wrapCanvasText(ctx, safeSubtitle, W - 152, 3);
     const subH = subLines.length * 42;
 
-    const titleFontSize = item.title.length > 88 ? 52 : item.title.length > 60 ? 60 : 68;
+    const titleFontSize = safeTitle.length > 88 ? 52 : safeTitle.length > 60 ? 60 : 68;
     ctx.font = `800 ${titleFontSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
-    const titleLines = wrapCanvasText(ctx, item.title, W - 152, 5);
+    const titleLines = wrapCanvasText(ctx, safeTitle, W - 152, 5);
     const titleLineH = Math.round(titleFontSize * 1.15);
     const titleH = titleLines.length * titleLineH;
 
     let y = contentBottom - subH - 52 - titleH - 72;
 
-    const clubText = item.clubName.toUpperCase();
+    const clubText = truncateWords(item.clubName, 34).toUpperCase();
     ctx.font = '800 22px "Plus Jakarta Sans", -apple-system, sans-serif';
     const clubW = Math.min(W - 152, ctx.measureText(clubText).width + 44);
     drawRoundedRect(ctx, 76, y, clubW, 46, 23);
@@ -505,7 +564,7 @@ async function renderSlideToCanvas(
 
       ctx.fillStyle = '#F8FAFC';
       ctx.font = '600 31px "Plus Jakarta Sans", -apple-system, sans-serif';
-      const lines = wrapCanvasText(ctx, pt || `Fakt #${idx + 1}`, W - 300, 4);
+      const lines = wrapCanvasText(ctx, truncateWords(pt || `Fakt #${idx + 1}`, 105), W - 300, 4);
       let ty = cardY + 74;
       for (const l of lines) {
         ctx.fillText(l, 198, ty);
@@ -582,6 +641,7 @@ function DailyPostCard({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [activeSlide, setActiveSlide] = useState<SlideNum>(1);
   const [title, setTitle] = useState(item.title);
+  const [titleDirty, setTitleDirty] = useState(false);
   const [imageUrl, setImageUrl] = useState(item.imageUrl);
   const [caption, setCaption] = useState(() => buildCaptionForMode(item, mode));
   const [captionDirty, setCaptionDirty] = useState(false);
@@ -592,12 +652,20 @@ function DailyPostCard({
   // Reset when item changes
   useEffect(() => {
     setTitle(item.title);
+    setTitleDirty(false);
     setImageUrl(item.imageUrl);
     setCaption(buildCaptionForMode(item, mode));
     setCaptionDirty(false);
     setActiveSlide(1);
     setPublishStatus({ state: 'idle' });
   }, [item.id]);
+
+  // Sync updated Polish translation into unedited card fields automatically
+  useEffect(() => {
+    if (!titleDirty) {
+      setTitle(item.title);
+    }
+  }, [item.title, titleDirty]);
 
   // Update auto caption when switching IG <-> TikTok mode unless manually edited
   useEffect(() => {
@@ -937,7 +1005,10 @@ function DailyPostCard({
           <input
             type="text"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setTitleDirty(true);
+            }}
             className="w-full px-3 py-2.5 rounded-xl bg-black/35 border border-white/[0.11] focus:border-[#0A84FF] outline-none text-xs sm:text-sm font-semibold text-white"
           />
         </div>
@@ -1058,10 +1129,22 @@ export function AdminStudioModal({
   const [showManualPicker, setShowManualPicker] = useState(false);
   const [manualItemId, setManualItemId] = useState('');
 
+  const [translatedArticlesMap, setTranslatedArticlesMap] = useState<
+    Record<string, NewsArticle>
+  >({});
+  const [translatedTransfersMap, setTranslatedTransfersMap] = useState<
+    Record<string, TransferRumor>
+  >({});
+  const [roundupStatus, setRoundupStatus] = useState<{
+    state: 'idle' | 'publishing' | 'success' | 'error';
+    message?: string;
+    titles?: string[];
+  }>({ state: 'idle' });
+
   const isUnlocked = Boolean(sessionPassword);
 
-  const newsItems = useMemo<DailyPostItem[]>(() => {
-    const ranked = [...articles].sort((a, b) => {
+  const rankedArticles = useMemo(() => {
+    return [...articles].sort((a, b) => {
       const scoreA =
         (a.isHero ? 50 : 0) +
         (a.isBreaking ? 30 : 0) +
@@ -1074,22 +1157,84 @@ export function AdminStudioModal({
         Math.min(b.minutesAgo || 0, 720) * 0.05;
       return scoreB - scoreA;
     });
+  }, [articles]);
 
-    return ranked.slice(0, 20).map((a) => {
+  const rankedTransfers = useMemo(() => {
+    return [...transfers].sort((a, b) => {
+      const scoreA =
+        (a.isSpotlight ? 40 : 0) +
+        (a.status === 'confirmed' ? 25 : 0) +
+        a.reliability * 3;
+      const scoreB =
+        (b.isSpotlight ? 40 : 0) +
+        (b.status === 'confirmed' ? 25 : 0) +
+        b.reliability * 3;
+      return scoreB - scoreA;
+    });
+  }, [transfers]);
+
+  // Proactively translate top curated news & transfer items to Polish when Admin Studio opens
+  useEffect(() => {
+    if (!isOpen || !isUnlocked) return;
+    let cancelled = false;
+
+    const pendingArticles = rankedArticles
+      .slice(0, 6)
+      .filter((a) => !translatedArticlesMap[a.id] && articleNeedsTranslation(a, 'pl'));
+    const pendingTransfers = rankedTransfers
+      .slice(0, 4)
+      .filter((tr) => !translatedTransfersMap[tr.id] && transferNeedsTranslation(tr, 'pl'));
+
+    if (pendingArticles.length === 0 && pendingTransfers.length === 0) return;
+
+    void (async () => {
+      const [doneArticles, doneTransfers] = await Promise.all([
+        Promise.all(pendingArticles.map((a) => translateArticleFree(a, 'pl'))),
+        Promise.all(pendingTransfers.map((tr) => translateTransferFree(tr, 'pl'))),
+      ]);
+      if (cancelled) return;
+
+      if (doneArticles.length > 0) {
+        setTranslatedArticlesMap((prev) => {
+          const next = { ...prev };
+          for (const a of doneArticles) next[a.id] = a;
+          return next;
+        });
+      }
+      if (doneTransfers.length > 0) {
+        setTranslatedTransfersMap((prev) => {
+          const next = { ...prev };
+          for (const tr of doneTransfers) next[tr.id] = tr;
+          return next;
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isUnlocked, rankedArticles, rankedTransfers, translatedArticlesMap, translatedTransfersMap]);
+
+  const newsItems = useMemo<DailyPostItem[]>(() => {
+    return rankedArticles.slice(0, 20).map((rawArticle) => {
+      const a = translatedArticlesMap[rawArticle.id] ?? rawArticle;
       const club = a.clubIds[0] ? CLUBS_BY_ID[a.clubIds[0]] : undefined;
-      const title = getArticleDisplayTitle(a, 'pl');
-      const subtitle = getArticleDisplaySummary(a, 'pl');
-      const clubName = club?.name || a.sourceName || 'Europa TOP';
+      const title = truncateWords(getArticleDisplayTitle(a, 'pl'), 110);
+      const subtitle = truncateWords(getArticleDisplaySummary(a, 'pl'), 155);
+      const clubName = truncateWords(club?.name || a.sourceName || 'Piłka europejska', 34);
       const rawTakeaways = a.takeaways?.pl?.filter(Boolean) ?? [];
-      const points: [string, string, string] = [
-        rawTakeaways[0] || subtitle.slice(0, 120) || title,
-        rawTakeaways[1] || `Dotyczy: ${clubName}`,
-        rawTakeaways[2] || `Źródło: ${a.sourceName} · Pełny raport na VeloGoal`,
-      ];
+      const points = buildCleanPoints(
+        [rawTakeaways[0], rawTakeaways[1], subtitle, rawTakeaways[2]],
+        [
+          subtitle || title,
+          `Dotyczy: ${clubName}`,
+          `Źródło: ${a.sourceName} · Pełny raport na VeloGoal`,
+        ]
+      );
       return {
         id: `news:${a.id}`,
         category: 'news',
-        badge: a.isBreaking ? 'PILNE · TOP NEWS' : 'TOP NEWS',
+        badge: a.isBreaking ? 'PILNE · WIADOMOŚĆ' : 'WIADOMOŚĆ DNIA',
         clubName,
         accentHex: resolveClubAccentHex(
           club?.id,
@@ -1104,36 +1249,32 @@ export function AdminStudioModal({
         sourceName: a.sourceName,
       };
     });
-  }, [articles]);
+  }, [rankedArticles, translatedArticlesMap]);
 
   const transferItems = useMemo<DailyPostItem[]>(() => {
-    const ranked = [...transfers].sort((a, b) => {
-      const scoreA =
-        (a.isSpotlight ? 40 : 0) +
-        (a.status === 'confirmed' ? 25 : 0) +
-        a.reliability * 3;
-      const scoreB =
-        (b.isSpotlight ? 40 : 0) +
-        (b.status === 'confirmed' ? 25 : 0) +
-        b.reliability * 3;
-      return scoreB - scoreA;
-    });
-
-    return ranked.slice(0, 15).map((tr) => {
+    return rankedTransfers.slice(0, 15).map((rawTr) => {
+      const tr = translatedTransfersMap[rawTr.id] ?? rawTr;
       const clubId = tr.toClubId || tr.fromClubId;
       const club = clubId ? CLUBS_BY_ID[clubId] : undefined;
-      const title = getTransferDisplayTitle(tr, 'pl');
-      const subtitle = getTransferDisplaySummary(tr, 'pl');
-      const clubName = club?.name || tr.toClub || tr.fromClub || 'Transfery';
-      const points: [string, string, string] = [
-        subtitle.slice(0, 120) || title,
-        `Wiarygodność: ${tr.reliability}/10 · ${tr.fee?.pl || 'Negocjacje'}`,
-        `Źródło: ${tr.sourceName}`,
-      ];
+      const title = truncateWords(getTransferDisplayTitle(tr, 'pl'), 110);
+      const subtitle = truncateWords(getTransferDisplaySummary(tr, 'pl'), 155);
+      const clubName = truncateWords(club?.name || tr.toClub || tr.fromClub || 'Transfery', 34);
+      const points = buildCleanPoints(
+        [
+          subtitle,
+          `Wiarygodność: ${tr.reliability}/10 · ${tr.fee?.pl || 'Negocjacje'}`,
+          `Źródło: ${tr.sourceName} · Raport transferowy VeloGoal`,
+        ],
+        [
+          subtitle || title,
+          `Wiarygodność: ${tr.reliability}/10 · ${tr.fee?.pl || 'Negocjacje'}`,
+          `Źródło: ${tr.sourceName}`,
+        ]
+      );
       return {
         id: `tr:${tr.id}`,
         category: 'transfer',
-        badge: tr.status === 'confirmed' ? 'OFICJALNIE · TRANSFER' : 'TOP TRANSFER',
+        badge: tr.status === 'confirmed' ? 'OFICJALNIE · TRANSFER' : 'GORĄCY TRANSFER',
         clubName,
         accentHex: '#FFB340',
         title,
@@ -1144,7 +1285,7 @@ export function AdminStudioModal({
         sourceName: tr.sourceName,
       };
     });
-  }, [transfers]);
+  }, [rankedTransfers, translatedTransfersMap]);
 
   const matchItems = useMemo<DailyPostItem[]>(() => {
     const upcoming = matches.filter((m) => m.matchState !== 'post');
@@ -1168,37 +1309,46 @@ export function AdminStudioModal({
     return ranked.slice(0, 10).map((m) => {
       const home = m.homeTeamName || CLUBS_BY_ID[m.homeClubId]?.name || 'Gospodarze';
       const away = m.awayTeamName || CLUBS_BY_ID[m.awayClubId]?.name || 'Goście';
-      const title = `${home} vs ${away}`;
+      const title = truncateWords(`${home} vs ${away}`, 110);
       const pickText = m.recommendedPick?.pl || m.recommendedPick?.en || '';
       const rationale = m.rationale?.pl || m.rationale?.en || '';
-      const subtitle = [
-        pickText ? `Typ statystyczny: ${pickText}` : null,
-        m.kickoff?.pl ? `Start: ${m.kickoff.pl}` : null,
-        rationale,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-        .slice(0, 170);
+      const subtitle = truncateWords(
+        [
+          pickText ? `Typ statystyczny: ${pickText}` : null,
+          m.kickoff?.pl ? `Start: ${m.kickoff.pl}` : null,
+          rationale,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        155
+      );
 
       const stats = m.keyStats?.pl?.filter(Boolean) ?? [];
-      const points: [string, string, string] = [
-        pickText ? `Typ modelu: ${pickText}` : subtitle,
-        stats[0] || rationale.slice(0, 115) || `Start meczu: ${m.kickoff?.pl || 'Dziś'}`,
-        stats[1] || '18+ | Analiza ma charakter wyłącznie statystyczny',
-      ];
+      const points = buildCleanPoints(
+        [
+          pickText ? `Typ modelu: ${pickText}` : subtitle,
+          stats[0] || rationale,
+          stats[1] || '18+ | Analiza ma charakter wyłącznie statystyczny',
+        ],
+        [
+          pickText ? `Typ modelu: ${pickText}` : subtitle || title,
+          `Start meczu: ${m.kickoff?.pl || 'Dziś'}`,
+          '18+ | Analiza ma charakter wyłącznie statystyczny',
+        ]
+      );
 
       return {
         id: `match:${m.id}`,
         category: 'match',
-        badge: m.isPickOfDay ? 'MECZ DNIA · VALUE PICK' : 'VALUE PICK',
-        clubName: `${home} / ${away}`,
+        badge: m.isPickOfDay ? 'MECZ DNIA · ANALIZA' : 'ANALIZA MECZU',
+        clubName: truncateWords(`${home} / ${away}`, 34),
         accentHex: '#30D158',
         title,
         subtitle,
         points,
         question: 'Jaki wynik obstawiasz w tym spotkaniu? Pisz w komentarzu!',
         imageUrl: m.homeLogoUrl || m.awayLogoUrl || '',
-        sourceName: 'VeloGoal Stats Desk',
+        sourceName: 'Redakcja Statystyczna VeloGoal',
       };
     });
   }, [matches]);
@@ -1264,8 +1414,79 @@ export function AdminStudioModal({
     setSessionPassword(null);
     setPasswordInput('');
     setAuthError(false);
+    setRoundupStatus({ state: 'idle' });
     onNotify?.('Wylogowano z Admin Studio', 'sapphire');
   }, [onNotify]);
+
+  const handlePublishDailyRoundup = useCallback(async () => {
+    if (roundupStatus.state === 'publishing') return;
+    setRoundupStatus({
+      state: 'publishing',
+      message: 'Generowanie 5 slajdów po polsku i wysyłanie karuzeli do Meta...',
+    });
+
+    try {
+      const res = await fetch('/api/cron/publish-ig?force=1', {
+        method: 'POST',
+        headers: {
+          'x-admin-password': sessionPassword || '',
+        },
+      });
+
+      const rawText = await res.text();
+      let data: {
+        ok?: boolean;
+        igMediaId?: string;
+        date?: string;
+        titles?: string[];
+        error?: string;
+        metaError?: unknown;
+      } = {};
+      try {
+        data = JSON.parse(rawText) as typeof data;
+      } catch {
+        data = {
+          ok: false,
+          error: rawText.trim().slice(0, 260) || `HTTP ${res.status}`,
+        };
+      }
+
+      if (!res.ok || !data.ok) {
+        const metaDetail =
+          data.metaError && typeof data.metaError === 'object'
+            ? (() => {
+                const errObj = (data.metaError as { error?: { message?: string; code?: number } })
+                  .error;
+                if (errObj?.message) {
+                  return ` (Meta${errObj.code ? ` #${errObj.code}` : ''}: ${errObj.message})`;
+                }
+                return '';
+              })()
+            : '';
+        const errMsg = `${data.error || `Błąd HTTP ${res.status}`}${metaDetail}`;
+        setRoundupStatus({ state: 'error', message: errMsg });
+        onNotify?.(errMsg, 'gold');
+        return;
+      }
+
+      const successMsg = data.igMediaId
+        ? `Opublikowano Podsumowanie Dnia! (ID: ${data.igMediaId})`
+        : 'Opublikowano Podsumowanie Dnia!';
+      setRoundupStatus({
+        state: 'success',
+        message: successMsg,
+        titles: Array.isArray(data.titles) ? data.titles : undefined,
+      });
+      onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (5 slajdów)!', 'sapphire');
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Błąd połączenia z /api/cron/publish-ig.';
+      setRoundupStatus({ state: 'error', message: msg });
+      onNotify?.(msg, 'gold');
+    }
+  }, [onNotify, roundupStatus.state, sessionPassword]);
 
   if (!isOpen) return null;
 
@@ -1390,6 +1611,84 @@ export function AdminStudioModal({
 
           {/* Smooth Scrollable Body with Safe-Area Bottom Padding */}
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 pb-10 space-y-5">
+            {/* 1-Click 5-Slide Polish Daily Roundup Publisher */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.11] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold uppercase tracking-wider text-[#64D2FF]">
+                      Karuzela 5 slajdów · PL
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Codzienny automat (17:00) + ręczny start
+                    </span>
+                  </div>
+                  <h3 className="mt-1.5 text-sm sm:text-base font-bold text-white">
+                    Piłkarskie Podsumowanie Dnia
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Okładka + 3 najważniejsze tematy dnia po polsku + slajd CTA ({IG_HANDLE})
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="publish-daily-roundup-btn"
+                  disabled={roundupStatus.state === 'publishing'}
+                  onClick={handlePublishDailyRoundup}
+                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 disabled:cursor-wait text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+                >
+                  {roundupStatus.state === 'publishing' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Publikuję 5 slajdów na IG...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4" />
+                      <span>Wrzuć Podsumowanie Dnia na IG (5 slajdów)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {roundupStatus.state === 'publishing' && roundupStatus.message && (
+                <div className="rounded-xl bg-[#0A84FF]/12 border border-[#0A84FF]/30 px-3.5 py-2.5 text-xs text-[#93C5FD] flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>{roundupStatus.message}</span>
+                </div>
+              )}
+
+              {roundupStatus.state === 'success' && roundupStatus.message && (
+                <div
+                  data-testid="daily-roundup-success"
+                  className="rounded-xl bg-[#30D158]/14 border border-[#30D158]/40 px-3.5 py-2.5 text-xs text-[#86EFAC] space-y-1"
+                >
+                  <div className="flex items-center gap-2 font-semibold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#30D158]" />
+                    <span>{roundupStatus.message}</span>
+                  </div>
+                  {roundupStatus.titles && roundupStatus.titles.length > 0 && (
+                    <ul className="pl-6 list-disc text-[11px] text-[#BBF7D0]/90 space-y-0.5">
+                      {roundupStatus.titles.map((t, idx) => (
+                        <li key={idx}>{t}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {roundupStatus.state === 'error' && roundupStatus.message && (
+                <div
+                  data-testid="daily-roundup-error"
+                  className="rounded-xl bg-[#FF453A]/14 border border-[#FF453A]/40 px-3.5 py-2.5 text-xs text-[#FCA5A5] flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 text-[#FF6961] mt-0.5" />
+                  <span className="break-words">{roundupStatus.message}</span>
+                </div>
+              )}
+            </div>
+
             {/* Daily Pack Header & Mode Toggle */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>

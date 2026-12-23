@@ -2,7 +2,14 @@
   "outputDirectory": "dist",
   "functions": {
     "api/og.ts": {
-      "includeFiles": "node_modules/@vercel/og/dist/**"
+      "includeFiles": "node_modules/@vercel/og/dist/**",
+      "maxDuration": 60
+    },
+    "api/**/*.ts": {
+      "maxDuration": 60
+    },
+    "api/**/*.tsx": {
+      "maxDuration": 60
     }
   },
   "crons": [
