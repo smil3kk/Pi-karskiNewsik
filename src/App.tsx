@@ -290,12 +290,18 @@ export default function App() {
     };
   }, []);
 
-  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A AND /#admin hash (on load + hashchange + mobile restore)
+  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A, /?admin=1, AND /#admin hash
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const checkHash = () => {
       const h = window.location.hash.toLowerCase();
-      if (h === '#admin' || h.startsWith('#admin?') || h.startsWith('#admin/')) {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        params.get('admin') === '1' ||
+        h === '#admin' ||
+        h.startsWith('#admin?') ||
+        h.startsWith('#admin/')
+      ) {
         setIsAdminStudioOpen(true);
       }
     };

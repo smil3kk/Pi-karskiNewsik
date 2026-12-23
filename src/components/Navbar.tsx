@@ -78,17 +78,22 @@ export function Navbar({
   const t = TRANSLATIONS[lang];
   const logoClicksRef = useRef<number[]>([]);
 
-  const handleLogoClick = () => {
+  const handleLogoClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     const now = Date.now();
-    const recent = logoClicksRef.current.filter((ts) => now - ts < 2500);
+    const recent = logoClicksRef.current.filter((ts) => now - ts < 3000);
     recent.push(now);
     logoClicksRef.current = recent;
+    if (recent.length >= 2) {
+      e.preventDefault();
+    }
     if (recent.length >= 5) {
       logoClicksRef.current = [];
       onOpenAdminStudio?.();
       return;
     }
-    onSelectTab('home');
+    if (recent.length === 1) {
+      onSelectTab('home');
+    }
   };
 
   // Strictly 3 crisp main tabs: Główna, Raport Dnia, Mecze i Typy
@@ -126,6 +131,7 @@ export function Navbar({
           <button
             type="button"
             onClick={handleLogoClick}
+            style={{ touchAction: 'manipulation' }}
             className="flex items-center cursor-pointer rounded-xl focus-visible:outline-[#0A84FF] shrink-0"
             aria-label={`${getBrandName(lang)} Home`}
           >
