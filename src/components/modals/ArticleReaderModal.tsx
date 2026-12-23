@@ -264,7 +264,7 @@ export function ArticleReaderModal({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
             className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/58 dark:bg-black/80 backdrop-blur-xl"
             onClick={onClose}
             data-testid="article-reader-modal"
@@ -276,16 +276,16 @@ export function ArticleReaderModal({
             <motion.div
               key={`article-reader-sheet-${article.id}`}
               data-testid="article-reader-sheet"
-              initial={{ opacity: 0, scale: 0.98, y: 16 }}
+              initial={{ opacity: 0, scale: 0.975, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98, y: 16 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, scale: 0.975, y: 10 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               className={`relative w-full max-w-[calc(100vw-24px)] sm:max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden rounded-[26px] sm:rounded-[30px] backdrop-blur-2xl border transition-colors duration-150 will-change-transform ${sheetClasses}`}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Top-Edge Razor-Thin Glowing Sapphire Reading Progress Bar */}
+              {/* Top-Edge Razor-Thin (2px) Glowing Sapphire Reading Progress Bar */}
               <div
-                className={`absolute top-0 inset-x-0 h-[2.5px] z-40 ${
+                className={`absolute top-0 inset-x-0 h-[2px] z-40 ${
                   nightMode ? 'bg-[#E6DFD3]/[0.08]' : 'bg-black/[0.05] dark:bg-white/[0.07]'
                 }`}
                 aria-hidden="true"
