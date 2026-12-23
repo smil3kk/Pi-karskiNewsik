@@ -552,7 +552,7 @@ export default function App() {
       setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 3400);
+      }, 2500);
     },
     []
   );
@@ -1584,6 +1584,38 @@ export default function App() {
     () => mensMatchPicks.some((p) => p.matchState === 'in'),
     [mensMatchPicks]
   );
+
+  // Silent 45s background refresh for live scores on "Mecze i Typy" (no spinner, pauses when tab hidden)
+  useEffect(() => {
+    if (activeTab !== 'stats' || !hasLiveMatches) return;
+    let isCancelled = false;
+    let inFlight = false;
+
+    const refreshLiveScoresSilently = async () => {
+      if (isCancelled || inFlight) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      inFlight = true;
+      try {
+        const espnResult = await fetchEspnMatches(true);
+        if (!isCancelled && espnResult.picks.length > 0) {
+          setMatchPicks(espnResult.picks);
+        }
+      } catch {
+        // Silent background poll — never interrupt user UI on transient failure
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void refreshLiveScoresSilently();
+    }, 45_000);
+
+    return () => {
+      isCancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [activeTab, hasLiveMatches]);
 
   const activeSheetPick = useMemo(
     () =>

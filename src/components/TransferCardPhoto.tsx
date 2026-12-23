@@ -115,7 +115,15 @@ export const TransferCardPhoto = memo(function TransferCardPhoto({
             loading={eager ? 'eager' : 'lazy'}
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => setPhotoLoaded(true)}
+            onLoad={(e) => {
+              if (e.currentTarget.naturalWidth > 0) {
+                setPhotoLoaded(true);
+              } else if (activePhoto.source === 'rss') {
+                setRssFailed(true);
+              } else {
+                setWikiFailed(true);
+              }
+            }}
             onError={() => {
               setPhotoLoaded(false);
               if (activePhoto.source === 'rss') {
@@ -124,11 +132,9 @@ export const TransferCardPhoto = memo(function TransferCardPhoto({
                 setWikiFailed(true);
               }
             }}
-            className={`w-full h-full object-cover transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`w-full h-full object-cover object-[50%_18%] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               hoverZoom ? 'group-hover:scale-[1.03]' : ''
-            } ${photoLoaded ? 'opacity-100' : 'opacity-0'} ${
-              activePhoto.source === 'wiki' ? 'object-top' : 'object-[50%_18%]'
-            }`}
+            } ${photoLoaded ? 'opacity-100' : 'opacity-0'}`}
           />
         </>
       ) : (

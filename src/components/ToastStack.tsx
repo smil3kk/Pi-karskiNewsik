@@ -16,7 +16,7 @@ export function ToastStack({
   return (
     <div
       aria-live="polite"
-      className={`fixed right-3 left-3 sm:left-auto sm:right-6 z-[60] flex flex-col items-end gap-2.5 sm:max-w-sm pointer-events-none transition-all duration-200 ${
+      className={`fixed right-3 left-3 sm:left-auto sm:right-6 z-[90] flex flex-col items-end gap-2.5 sm:max-w-sm pointer-events-none transition-all duration-200 ${
         offsetAbovePill
           ? 'bottom-[calc(9rem_+_env(safe-area-inset-bottom,0px))] md:bottom-20'
           : 'bottom-[calc(5.25rem_+_env(safe-area-inset-bottom,0px))] md:bottom-6'

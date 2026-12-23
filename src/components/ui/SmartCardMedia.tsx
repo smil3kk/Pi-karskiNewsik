@@ -334,7 +334,16 @@ export function SmartCardMedia({
           </div>
 
           {/* Quiet Bottom Corner Brand Mark */}
-          <div className="relative z-10 flex items-center justify-end">
+          <div className="relative z-10 flex items-center justify-end gap-1.5">
+            <img
+              src="/velogoal-icon.png"
+              alt=""
+              aria-hidden="true"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+              className="w-3.5 h-3.5 rounded-[4px] opacity-80 shrink-0"
+            />
             <span className={`text-[10px] font-semibold tracking-wider uppercase ${brandFootClass}`}>
               {defaultBrand}
             </span>

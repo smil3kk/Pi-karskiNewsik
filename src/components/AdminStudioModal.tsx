@@ -677,7 +677,7 @@ function DailyPostCard({
     }
   };
 
-  const downloadSingleSlide = async (slide: SlideNum) => {
+  const downloadSingleSlide = async (slide: SlideNum, notifySingle = false) => {
     const slug =
       item.clubName
         .toLowerCase()
@@ -696,6 +696,7 @@ function DailyPostCard({
       a.click();
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      if (notifySingle) onNotify?.(`Pobrano slajd ${slide} (PNG)`, 'sapphire');
       return;
     }
 
@@ -715,6 +716,7 @@ function DailyPostCard({
       mode
     );
     window.open(ogUrl, '_blank', 'noopener,noreferrer');
+    if (notifySingle) onNotify?.(`Otwarto grafikę slajdu ${slide}`, 'sapphire');
   };
 
   const handleDownloadAllSlides = async () => {
@@ -900,7 +902,7 @@ function DailyPostCard({
               <button
                 key={num}
                 type="button"
-                onClick={() => void downloadSingleSlide(num)}
+                onClick={() => void downloadSingleSlide(num, true)}
                 title={`Pobierz slajd ${num}`}
                 className="px-2 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.15] text-[10.5px] font-semibold text-slate-200 cursor-pointer"
               >
