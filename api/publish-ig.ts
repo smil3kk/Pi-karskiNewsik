@@ -1,9 +1,11 @@
 import {
-  buildOgImageUrl,
+  buildCarouselOgImageUrls,
   buildPolishCaption,
-  publishToInstagram,
+  publishInstagramCarousel,
   type IgPostCategory,
 } from './_lib/instagram.js';
+
+export const maxDuration = 60;
 
 interface ApiRequest {
   method?: string;
@@ -53,12 +55,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const providedPin = readHeader(req.headers, 'x-admin-pin');
-    const expectedPin = (process.env.ADMIN_PIN || '2026').trim();
-    if (!providedPin || providedPin !== expectedPin) {
+    const providedPassword =
+      readHeader(req.headers, 'x-admin-password') ||
+      readHeader(req.headers, 'x-admin-pin');
+    const expectedPassword = (process.env.ADMIN_PASSWORD || 'K4Aovkff').trim();
+    if (!providedPassword || providedPassword !== expectedPassword) {
       res.status(401).json({
         ok: false,
-        error: 'Nieprawidłowy nagłówek x-admin-pin (autoryzacja Admin Studio).',
+        error: 'Nieprawidłowe hasło autoryzacji.',
       });
       return;
     }
@@ -74,6 +78,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const badge = typeof body.badge === 'string' ? body.badge.trim() : '';
     const club = typeof body.club === 'string' ? body.club.trim() : '';
     const img = typeof body.img === 'string' ? body.img.trim() : '';
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    const points = Array.isArray(body.points)
+      ? body.points
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .map((p) => p.trim())
+          .slice(0, 3)
+      : [];
+
     const rawType = typeof body.type === 'string' ? body.type.toLowerCase() : 'news';
     const type: IgPostCategory | 'pick' =
       rawType === 'transfer' || rawType === 'match' || rawType === 'pick'
@@ -92,11 +104,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         title,
         subtitle,
         club,
+        question,
       });
 
-    const imageUrl = buildOgImageUrl({
+    const imageUrls = buildCarouselOgImageUrls({
       title,
       subtitle,
+      points,
+      question,
       badge,
       club,
       img,
@@ -104,7 +119,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       handle,
     });
 
-    const result = await publishToInstagram({ imageUrl, caption });
+    const result = await publishInstagramCarousel({ imageUrls, caption });
 
     if (!result.ok) {
       res.status(result.status || 502).json(result);
@@ -113,9 +128,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     res.status(200).json({
       ok: true,
+      mode: result.mode || 'carousel',
       igMediaId: result.igMediaId,
       creationId: result.creationId,
       imageUrl: result.imageUrl,
+      imageUrls: result.imageUrls,
     });
   } catch (err) {
     const message =

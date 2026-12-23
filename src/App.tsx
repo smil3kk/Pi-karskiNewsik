@@ -290,11 +290,12 @@ export default function App() {
     };
   }, []);
 
-  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A AND /#admin hash (on load + hashchange)
+  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A AND /#admin hash (on load + hashchange + mobile restore)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const checkHash = () => {
-      if (window.location.hash.toLowerCase() === '#admin') {
+      const h = window.location.hash.toLowerCase();
+      if (h === '#admin' || h.startsWith('#admin?') || h.startsWith('#admin/')) {
         setIsAdminStudioOpen(true);
       }
     };
@@ -308,9 +309,13 @@ export default function App() {
     };
 
     window.addEventListener('hashchange', checkHash);
+    window.addEventListener('popstate', checkHash);
+    window.addEventListener('pageshow', checkHash);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('hashchange', checkHash);
+      window.removeEventListener('popstate', checkHash);
+      window.removeEventListener('pageshow', checkHash);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);

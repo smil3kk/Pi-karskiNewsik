@@ -1,11 +1,13 @@
 import {
-  buildOgImageUrl,
+  buildCarouselOgImageUrls,
   buildPolishCaption,
   fetchRecentInstagramPosts,
   maybePolishCaptionWithGemini,
-  publishToInstagram,
+  publishInstagramCarousel,
   type IgPostCategory,
 } from '../_lib/instagram.js';
+
+export const maxDuration = 60;
 
 interface ApiRequest {
   method?: string;
@@ -372,12 +374,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
+    const question =
+      chosen.category === 'transfer'
+        ? 'Dobra decyzja czy ryzykowny ruch? Daj znać w komentarzu!'
+        : chosen.category === 'match'
+          ? 'Jaki wynik obstawiasz w tym meczu? Pisz w komentarzu!'
+          : 'Co o tym sądzisz? Napisz swoją opinię w komentarzu!';
+
+    const points = [
+      chosen.subtitle || chosen.title,
+      `Klub / Liga: ${chosen.club}`,
+      `Źródło: ${chosen.sourceName} · Pełny raport na żywo na VeloGoal`,
+    ];
+
     const deterministicCaption = buildPolishCaption({
       type: chosen.category,
       title: chosen.title,
       subtitle: chosen.subtitle,
       club: chosen.club,
       sourceName: chosen.sourceName,
+      question,
     });
 
     const caption = await maybePolishCaptionWithGemini(deterministicCaption, {
@@ -386,9 +402,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       club: chosen.club,
     });
 
-    const imageUrl = buildOgImageUrl({
+    const imageUrls = buildCarouselOgImageUrls({
       title: chosen.title,
       subtitle: chosen.subtitle,
+      points,
+      question,
       badge: chosen.badge,
       club: chosen.club,
       img: chosen.img,
@@ -396,7 +414,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       handle: '@velogoal3k',
     });
 
-    const publishResult = await publishToInstagram({ imageUrl, caption });
+    const publishResult = await publishInstagramCarousel({ imageUrls, caption });
 
     if (!publishResult.ok) {
       res.status(publishResult.status || 502).json({
@@ -410,9 +428,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     res.status(200).json({
       ok: true,
+      mode: publishResult.mode || 'carousel',
       igMediaId: publishResult.igMediaId,
       creationId: publishResult.creationId,
       imageUrl: publishResult.imageUrl,
+      imageUrls: publishResult.imageUrls,
       category: chosen.category,
       previousCategory: lastCategory,
       title: chosen.title,
