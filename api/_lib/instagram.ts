@@ -45,11 +45,15 @@ export function getIgConfig(): { userId: string; accessToken: string } | null {
 export function buildOgImageUrl(params: OgParams): string {
   const base = getAppBaseUrl();
   const qs = new URLSearchParams();
-  qs.set('title', params.title.trim().slice(0, 140));
-  if (params.subtitle?.trim()) qs.set('subtitle', params.subtitle.trim().slice(0, 220));
-  if (params.badge?.trim()) qs.set('badge', params.badge.trim().slice(0, 32));
-  if (params.club?.trim()) qs.set('club', params.club.trim().slice(0, 40));
-  if (params.img?.trim() && /^https?:\/\//i.test(params.img.trim())) {
+  qs.set('title', params.title.trim().slice(0, 110));
+  if (params.subtitle?.trim()) qs.set('subtitle', params.subtitle.trim().slice(0, 160));
+  if (params.badge?.trim()) qs.set('badge', params.badge.trim().slice(0, 28));
+  if (params.club?.trim()) qs.set('club', params.club.trim().slice(0, 36));
+  if (
+    params.img?.trim() &&
+    /^https?:\/\//i.test(params.img.trim()) &&
+    params.img.trim().length <= 450
+  ) {
     qs.set('img', params.img.trim());
   }
   qs.set('type', params.type || 'news');
@@ -70,6 +74,67 @@ async function safeJson(res: Response): Promise<Record<string, unknown>> {
   }
 }
 
+async function verifyImageUrlPreflight(imageUrl: string): Promise<{
+  ok: boolean;
+  status?: number;
+  contentType?: string;
+  bodyPreview?: string;
+  error?: string;
+}> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(imageUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'image/jpeg,image/png,*/*;q=0.8',
+        'User-Agent': 'VeloGoalPreflight/1.0',
+      },
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isImage =
+      contentType.startsWith('image/jpeg') || contentType.startsWith('image/png');
+
+    if (res.status !== 200 || !isImage) {
+      let bodyPreview = '';
+      try {
+        bodyPreview = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 260);
+      } catch {
+        bodyPreview = '';
+      }
+      return {
+        ok: false,
+        status: res.status,
+        contentType: contentType || 'unknown',
+        bodyPreview,
+        error: `Preflight image_url nie zwrócił obrazka: HTTP ${res.status}, Content-Type: ${contentType || 'brak'}${bodyPreview ? ` — ${bodyPreview}` : ''}`,
+      };
+    }
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength < 1000) {
+      return {
+        ok: false,
+        status: res.status,
+        contentType,
+        error: `Preflight image_url zwrócił zbyt mały plik (${buf.byteLength} B).`,
+      };
+    }
+
+    return { ok: true, status: res.status, contentType };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Preflight image_url nie powiódł się: ${
+        err instanceof Error ? err.message : 'Błąd sieci'
+      }`,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function publishToInstagram(input: {
   imageUrl: string;
   caption: string;
@@ -81,6 +146,21 @@ export async function publishToInstagram(input: {
       status: 500,
       error:
         'Brak zmiennych środowiskowych IG_USER_ID lub IG_ACCESS_TOKEN na serwerze (Vercel Env Vars).',
+    };
+  }
+
+  // Step 0: Server-side preflight check on image_url before calling Meta Graph API
+  const preflight = await verifyImageUrlPreflight(input.imageUrl);
+  if (!preflight.ok) {
+    console.error('[instagram] image_url preflight failed', {
+      imageUrl: input.imageUrl,
+      preflight,
+    });
+    return {
+      ok: false,
+      status: 502,
+      imageUrl: input.imageUrl,
+      error: preflight.error || 'image_url nie zwraca poprawnego obrazu JPEG/PNG.',
     };
   }
 

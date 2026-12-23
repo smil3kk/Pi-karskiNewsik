@@ -1,13 +1,42 @@
-import { ImageResponse } from '@vercel/og';
-
-export const config = {
-  runtime: 'nodejs',
-};
-
 const WIDTH = 1080;
 const HEIGHT = 1350;
 
 type CardType = 'news' | 'transfer' | 'match' | 'pick';
+
+interface NodeApiRequest {
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+interface NodeApiResponse {
+  status: (code: number) => NodeApiResponse;
+  setHeader: (name: string, value: string) => void;
+  send: (body: Buffer | string) => void;
+}
+
+interface VNode {
+  type: string;
+  props: Record<string, unknown>;
+}
+
+function el(
+  type: string,
+  style: Record<string, string | number>,
+  children?: VNode | string | Array<VNode | string | null | undefined>,
+  extraProps?: Record<string, unknown>
+): VNode {
+  const filtered = Array.isArray(children)
+    ? children.filter((c): c is VNode | string => c !== null && c !== undefined)
+    : children;
+  return {
+    type,
+    props: {
+      ...(extraProps || {}),
+      style,
+      ...(filtered !== undefined ? { children: filtered } : {}),
+    },
+  };
+}
 
 function clampText(value: string, maxLen: number): string {
   const cleaned = value.replace(/\s+/g, ' ').trim();
@@ -49,17 +78,6 @@ function getAccentPalette(type: CardType): {
   };
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-}
-
 async function fetchSafeImageDataUri(rawUrl: string): Promise<string | null> {
   const trimmed = rawUrl.trim();
   if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
@@ -76,15 +94,24 @@ async function fetchSafeImageDataUri(rawUrl: string): Promise<string | null> {
     });
     if (!res.ok) return null;
 
-    const contentType = (res.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-    const allowed = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']);
+    const contentType = (res.headers.get('content-type') || '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim();
+    const allowed = new Set([
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/gif',
+      'image/webp',
+    ]);
     if (!allowed.has(contentType)) return null;
 
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength === 0 || buf.byteLength > 2_600_000) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > 2_600_000) return null;
 
     const normalizedMime = contentType === 'image/jpg' ? 'image/jpeg' : contentType;
-    return `data:${normalizedMime};base64,${arrayBufferToBase64(buf)}`;
+    return `data:${normalizedMime};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   } finally {
@@ -92,7 +119,7 @@ async function fetchSafeImageDataUri(rawUrl: string): Promise<string | null> {
   }
 }
 
-function buildCardElement(params: {
+function buildCardVNode(params: {
   title: string;
   subtitle: string;
   badge: string;
@@ -100,155 +127,139 @@ function buildCardElement(params: {
   type: CardType;
   handle: string;
   imageDataUri: string | null;
-}) {
+}): VNode {
   const palette = getAccentPalette(params.type);
   const titleFontSize =
     params.title.length > 92 ? 54 : params.title.length > 62 ? 62 : 70;
   const isMatchCard = params.type === 'match' || params.type === 'pick';
 
-  return (
-    <div
-      style={{
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: '#06080F',
+      backgroundImage: `radial-gradient(circle at 20% 14%, ${palette.glow} 0%, rgba(6,8,15,0) 56%), linear-gradient(160deg, #0A1020 0%, #070A13 48%, #040509 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      params.imageDataUri
+        ? el(
+            'img',
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: WIDTH,
+              height: HEIGHT,
+              objectFit: 'cover',
+              opacity: 0.44,
+            },
+            undefined,
+            { src: params.imageDataUri, width: WIDTH, height: HEIGHT }
+          )
+        : null,
+      // Dark stadium vignette overlay
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
         width: WIDTH,
         height: HEIGHT,
         display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        position: 'relative',
-        overflow: 'hidden',
-        backgroundColor: '#06080F',
-        backgroundImage: `radial-gradient(circle at 20% 14%, ${palette.glow} 0%, rgba(6,8,15,0) 56%), linear-gradient(160deg, #0A1020 0%, #070A13 48%, #040509 100%)`,
-        color: '#FFFFFF',
-        fontFamily: 'sans-serif',
-      }}
-    >
-      {/* Optional Hero Photo + Dark Editorial Vignette */}
-      {params.imageDataUri ? (
-        <img
-          src={params.imageDataUri}
-          width={WIDTH}
-          height={HEIGHT}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: WIDTH,
-            height: HEIGHT,
-            objectFit: 'cover',
-            opacity: 0.44,
-          }}
-        />
-      ) : null}
-
-      {/* Dark stadium vignette overlay */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: WIDTH,
-          height: HEIGHT,
-          display: 'flex',
-          backgroundImage:
-            'linear-gradient(180deg, rgba(5,7,13,0.72) 0%, rgba(5,7,13,0.42) 34%, rgba(5,7,13,0.88) 68%, rgba(4,6,11,0.98) 100%)',
-        }}
-      />
-
-      {/* Subtle architectural frame */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 32,
-          left: 32,
-          right: 32,
-          bottom: 32,
-          borderRadius: 36,
-          border: '2px solid rgba(255,255,255,0.12)',
-          display: 'flex',
-        }}
-      />
-
-      {/* Top Brand Header */}
-      <div
-        style={{
+        backgroundImage:
+          'linear-gradient(180deg, rgba(5,7,13,0.72) 0%, rgba(5,7,13,0.42) 34%, rgba(5,7,13,0.88) 68%, rgba(4,6,11,0.98) 100%)',
+      }),
+      // Architectural frame
+      el('div', {
+        position: 'absolute',
+        top: 32,
+        left: 32,
+        right: 32,
+        bottom: 32,
+        borderRadius: 36,
+        border: '2px solid rgba(255,255,255,0.12)',
+        display: 'flex',
+      }),
+      // Top Brand Header
+      el(
+        'div',
+        {
           position: 'relative',
           display: 'flex',
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '76px 80px 0 80px',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-          }}
-        >
-          <div
-            style={{
-              width: 14,
-              height: 48,
-              borderRadius: 7,
-              backgroundColor: palette.accent,
-              marginRight: 20,
-              display: 'flex',
-            }}
-          />
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-            }}
-          >
-            <div
-              style={{
+        },
+        [
+          el(
+            'div',
+            { display: 'flex', flexDirection: 'row', alignItems: 'center' },
+            [
+              el('div', {
+                width: 14,
+                height: 48,
+                borderRadius: 7,
+                backgroundColor: palette.accent,
+                marginRight: 20,
                 display: 'flex',
-                fontSize: 40,
-                fontWeight: 800,
-                letterSpacing: 3,
-                color: '#FFFFFF',
-              }}
-            >
-              VELOGOAL
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                fontSize: 18,
-                fontWeight: 600,
-                letterSpacing: 2.5,
-                color: 'rgba(255,255,255,0.58)',
-                marginTop: 2,
-              }}
-            >
-              FOOTBALL INTELLIGENCE DESK
-            </div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            padding: '12px 26px',
-            borderRadius: 999,
-            backgroundColor: palette.badgeBg,
-            border: `2px solid ${palette.badgeBorder}`,
-            fontSize: 22,
-            fontWeight: 800,
-            letterSpacing: 1.8,
-            color: '#FFFFFF',
-          }}
-        >
-          {params.badge.toUpperCase()}
-        </div>
-      </div>
-
-      {/* Main Editorial Content */}
-      <div
-        style={{
+              }),
+              el('div', { display: 'flex', flexDirection: 'column' }, [
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: 40,
+                    fontWeight: 800,
+                    letterSpacing: 3,
+                    color: '#FFFFFF',
+                  },
+                  'VELOGOAL'
+                ),
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: 18,
+                    fontWeight: 600,
+                    letterSpacing: 2.5,
+                    color: 'rgba(255,255,255,0.58)',
+                    marginTop: 2,
+                  },
+                  'FOOTBALL INTELLIGENCE DESK'
+                ),
+              ]),
+            ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              alignItems: 'center',
+              padding: '12px 26px',
+              borderRadius: 999,
+              backgroundColor: palette.badgeBg,
+              border: `2px solid ${palette.badgeBorder}`,
+              fontSize: 22,
+              fontWeight: 800,
+              letterSpacing: 1.8,
+              color: '#FFFFFF',
+            },
+            params.badge.toUpperCase()
+          ),
+        ]
+      ),
+      // Main Editorial Content
+      el(
+        'div',
+        {
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
@@ -256,147 +267,135 @@ function buildCardElement(params: {
           padding: '0 80px',
           marginTop: 'auto',
           marginBottom: 48,
-        }}
-      >
-        {params.club ? (
-          <div
-            style={{
+        },
+        [
+          params.club
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  marginBottom: 24,
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      padding: '10px 24px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(255,255,255,0.10)',
+                      border: '1.5px solid rgba(255,255,255,0.20)',
+                      fontSize: 24,
+                      fontWeight: 700,
+                      letterSpacing: 1.5,
+                      color: palette.accent,
+                    },
+                    params.club.toUpperCase()
+                  ),
+                ]
+              )
+            : null,
+          el(
+            'div',
+            {
               display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              marginBottom: 24,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                padding: '10px 24px',
-                borderRadius: 999,
-                backgroundColor: 'rgba(255,255,255,0.10)',
-                border: '1.5px solid rgba(255,255,255,0.20)',
-                fontSize: 24,
-                fontWeight: 700,
-                letterSpacing: 1.5,
-                color: palette.accent,
-              }}
-            >
-              {params.club.toUpperCase()}
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          style={{
-            display: 'flex',
-            fontSize: titleFontSize,
-            fontWeight: 800,
-            lineHeight: 1.12,
-            letterSpacing: -1.2,
-            color: '#FFFFFF',
-            marginBottom: 28,
-          }}
-        >
-          {params.title}
-        </div>
-
-        <div
-          style={{
+              fontSize: titleFontSize,
+              fontWeight: 800,
+              lineHeight: 1.12,
+              letterSpacing: -1.2,
+              color: '#FFFFFF',
+              marginBottom: 28,
+            },
+            params.title
+          ),
+          el('div', {
             width: 140,
             height: 8,
             borderRadius: 4,
             backgroundColor: palette.accent,
             marginBottom: 28,
             display: 'flex',
-          }}
-        />
-
-        {params.subtitle ? (
-          <div
-            style={{
-              display: 'flex',
-              fontSize: 32,
-              fontWeight: 500,
-              lineHeight: 1.38,
-              color: '#CBD5E1',
-            }}
-          >
-            {params.subtitle}
-          </div>
-        ) : null}
-      </div>
-
-      {/* Bottom Watermark Bar */}
-      <div
-        style={{
+          }),
+          params.subtitle
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 32,
+                  fontWeight: 500,
+                  lineHeight: 1.38,
+                  color: '#CBD5E1',
+                },
+                params.subtitle
+              )
+            : null,
+        ]
+      ),
+      // Bottom Watermark Bar
+      el(
+        'div',
+        {
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
           padding: '0 80px 72px 80px',
-        }}
-      >
-        {isMatchCard ? (
-          <div
-            style={{
+        },
+        [
+          isMatchCard
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 19,
+                  fontWeight: 600,
+                  color: 'rgba(255,255,255,0.52)',
+                  marginBottom: 16,
+                },
+                '18+ | Analiza ma charakter wyłącznie statystyczny'
+              )
+            : null,
+          el(
+            'div',
+            {
               display: 'flex',
-              fontSize: 19,
-              fontWeight: 600,
-              color: 'rgba(255,255,255,0.52)',
-              marginBottom: 16,
-            }}
-          >
-            18+ | Analiza ma charakter wyłącznie statystyczny
-          </div>
-        ) : null}
-
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '24px 32px',
-            borderRadius: 24,
-            backgroundColor: 'rgba(255,255,255,0.07)',
-            border: '1.5px solid rgba(255,255,255,0.13)',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              fontSize: 24,
-              fontWeight: 600,
-              color: '#94A3B8',
-            }}
-          >
-            velogoal.vercel.app
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              fontSize: 28,
-              fontWeight: 800,
-              letterSpacing: 0.6,
-              color: '#FFFFFF',
-            }}
-          >
-            {params.handle}
-          </div>
-        </div>
-      </div>
-    </div>
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '24px 32px',
+              borderRadius: 24,
+              backgroundColor: 'rgba(255,255,255,0.07)',
+              border: '1.5px solid rgba(255,255,255,0.13)',
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 24,
+                  fontWeight: 600,
+                  color: '#94A3B8',
+                },
+                'velogoal.vercel.app'
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 28,
+                  fontWeight: 800,
+                  letterSpacing: 0.6,
+                  color: '#FFFFFF',
+                },
+                params.handle
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
   );
-}
-
-interface NodeApiRequest {
-  url?: string;
-  headers: Record<string, string | string[] | undefined>;
-}
-
-interface NodeApiResponse {
-  status: (code: number) => NodeApiResponse;
-  setHeader: (name: string, value: string) => void;
-  send: (body: Buffer | string) => void;
-  json?: (payload: unknown) => void;
 }
 
 function escapeXml(value: string): string {
@@ -512,9 +511,9 @@ export default async function handler(
 
     const title = clampText(
       searchParams.get('title') || 'VeloGoal — Najważniejsze wiadomości piłkarskie',
-      130
+      110
     );
-    const subtitle = clampText(searchParams.get('subtitle') || '', 210);
+    const subtitle = clampText(searchParams.get('subtitle') || '', 160);
     const badge = clampText(searchParams.get('badge') || palette.defaultBadge, 28);
     const club = clampText(searchParams.get('club') || 'VELOGOAL', 36);
     const handle = clampText(searchParams.get('handle') || '@velogoal3k', 24);
@@ -524,24 +523,25 @@ export default async function handler(
 
     let pngBuffer: Buffer | null = null;
     try {
-      const imageResponse = new ImageResponse(
-        buildCardElement({
-          title,
-          subtitle,
-          badge,
-          club,
-          type,
-          handle,
-          imageDataUri,
-        }),
-        { width: WIDTH, height: HEIGHT }
-      );
-      pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
-    } catch (primaryErr) {
-      console.error('[api/og] ImageResponse with photo failed:', primaryErr);
+      const { ImageResponse } = await import('@vercel/og');
       try {
+        const imageResponse = new ImageResponse(
+          buildCardVNode({
+            title,
+            subtitle,
+            badge,
+            club,
+            type,
+            handle,
+            imageDataUri,
+          }) as never,
+          { width: WIDTH, height: HEIGHT }
+        );
+        pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
+      } catch (primaryErr) {
+        console.error('[api/og] ImageResponse with photo failed:', primaryErr);
         const fallbackResponse = new ImageResponse(
-          buildCardElement({
+          buildCardVNode({
             title,
             subtitle,
             badge,
@@ -549,16 +549,15 @@ export default async function handler(
             type,
             handle,
             imageDataUri: null,
-          }),
+          }) as never,
           { width: WIDTH, height: HEIGHT }
         );
         pngBuffer = Buffer.from(await fallbackResponse.arrayBuffer());
-      } catch (secondaryErr) {
-        console.error('[api/og] ImageResponse fallback failed:', secondaryErr);
       }
+    } catch (ogErr) {
+      console.error('[api/og] @vercel/og unavailable:', ogErr);
     }
 
-    // Prefer JPEG for Meta Instagram Graph API compatibility
     let sharpModule: (typeof import('sharp'))['default'] | null = null;
     try {
       sharpModule = (await import('sharp')).default;
@@ -566,12 +565,14 @@ export default async function handler(
       console.error('[api/og] sharp unavailable:', sharpErr);
     }
 
+    // Always prefer JPEG for Meta Instagram Graph API compatibility
     if (pngBuffer && sharpModule) {
       const jpegBuffer = await sharpModule(pngBuffer)
         .flatten({ background: '#06080F' })
         .jpeg({ quality: 92, progressive: true })
         .toBuffer();
       res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Length', String(jpegBuffer.length));
       res.setHeader('Cache-Control', cacheControl);
       res.status(200).send(jpegBuffer);
       return;
@@ -579,12 +580,12 @@ export default async function handler(
 
     if (pngBuffer) {
       res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Length', String(pngBuffer.length));
       res.setHeader('Cache-Control', cacheControl);
       res.status(200).send(pngBuffer);
       return;
     }
 
-    // Final pure-sharp SVG -> JPEG fallback if @vercel/og fails in serverless runtime
     if (sharpModule) {
       const svg = buildFallbackCardSvg({
         title,
@@ -600,6 +601,7 @@ export default async function handler(
         .jpeg({ quality: 92, progressive: true })
         .toBuffer();
       res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Length', String(jpegBuffer.length));
       res.setHeader('Cache-Control', cacheControl);
       res.status(200).send(jpegBuffer);
       return;
