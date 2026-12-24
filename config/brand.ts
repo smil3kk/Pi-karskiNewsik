@@ -16,6 +16,23 @@ export const PWA_BACKGROUND_COLOR = '#050507';
 
 export const BRAND_COPYRIGHT_YEAR = 2026;
 
+export const INSTAGRAM_HANDLE = '@velogoal3k';
+export const INSTAGRAM_URL = 'https://instagram.com/velogoal3k';
+/** Plain TikTok name — NEVER use @velogoal6 or tiktok.com URLs inside TikTok captions */
+export const TIKTOK_NAME = 'velogoal6';
+/** ONLY for clickable website profile links */
+export const TIKTOK_DISPLAY_HANDLE = '@velogoal6';
+export const TIKTOK_URL = 'https://www.tiktok.com/@velogoal6';
+export const SITE_URL = 'https://velogoal.vercel.app';
+export const SITE_DOMAIN = SITE_URL.replace(/^https?:\/\//i, '');
+
+export function sanitizeTikTokCaption(raw: string): string {
+  return raw
+    .replace(/https?:\/\/(?:www\.)?tiktok\.com\/@?[a-z0-9._-]+/gi, TIKTOK_NAME)
+    .replace(/@velogoal6\b/gi, TIKTOK_NAME)
+    .replace(/@velogoal\b/gi, TIKTOK_NAME);
+}
+
 export function getBrandName(
   lang: Language,
   useSingleGlobal: boolean = USE_SINGLE_GLOBAL_NAME

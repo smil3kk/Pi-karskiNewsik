@@ -26,7 +26,7 @@ export interface LeagueLogoEntry {
  * Verified official ESPN league logo IDs (all HTTP 200 checked).
  * Ekstraklasa has no standalone ESPN league PNG, so it gracefully renders our bespoke Ekstraklasa emblem.
  */
-export const LEAGUE_LOGO_MAP: Record<Exclude<LeagueId, 'all'>, LeagueLogoEntry> = {
+export const LEAGUE_LOGO_MAP: Partial<Record<Exclude<LeagueId, 'all'>, LeagueLogoEntry>> = {
   'premier-league': {
     leagueId: 'premier-league',
     espnId: 23,
@@ -114,6 +114,22 @@ export const LEAGUE_LOGO_MAP: Record<Exclude<LeagueId, 'all'>, LeagueLogoEntry> 
     isDarkLogo: true,
     shortCode: 'LP',
     accentColor: '#34D399',
+  },
+  'saudi-pro-league': {
+    leagueId: 'saudi-pro-league',
+    espnId: undefined,
+    logoUrl: undefined,
+    isDarkLogo: false,
+    shortCode: 'SPL',
+    accentColor: '#10B981',
+  },
+  mls: {
+    leagueId: 'mls',
+    espnId: 19,
+    logoUrl: ESPN_LEAGUE_LOGO_CDN(19),
+    isDarkLogo: false,
+    shortCode: 'MLS',
+    accentColor: '#3B82F6',
   },
 };
 

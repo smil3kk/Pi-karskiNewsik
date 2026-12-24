@@ -33,8 +33,10 @@ interface TransferDetailModalProps {
   lang: Language;
   isTranslating?: boolean;
   isBookmarked: boolean;
+  isAdminAuthenticated?: boolean;
   onToggleBookmark: (transfer: TransferRumor) => void;
   onOpenStudio: (item: StudioItem) => void;
+  onOpenSocialPack?: (transfer: TransferRumor) => void;
   onClose: () => void;
 }
 
@@ -43,8 +45,10 @@ export function TransferDetailModal({
   lang,
   isTranslating = false,
   isBookmarked,
+  isAdminAuthenticated = false,
   onToggleBookmark,
   onOpenStudio,
+  onOpenSocialPack,
   onClose,
 }: TransferDetailModalProps) {
   const t = TRANSLATIONS[lang];
@@ -189,15 +193,29 @@ export function TransferDetailModal({
                 )}
               </div>
 
-              <button
-                type="button"
-                data-testid="transfer-modal-close"
-                onClick={onClose}
-                aria-label={t.transfers.modalClose}
-                className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/18 text-white flex items-center justify-center transition-all active:scale-95 backdrop-blur-md cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {isAdminAuthenticated && onOpenSocialPack && (
+                  <button
+                    type="button"
+                    data-testid="transfer-modal-social-pack-btn"
+                    onClick={() => onOpenSocialPack(transfer)}
+                    className="h-9 px-3 rounded-full bg-[#0A84FF] hover:bg-[#2997FF] border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all active:scale-95 backdrop-blur-md cursor-pointer whitespace-nowrap shadow-[0_8px_20px_-6px_rgba(10,132,255,0.85)]"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Paczka IG / TT</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="transfer-modal-close"
+                  onClick={onClose}
+                  aria-label={t.transfers.modalClose}
+                  className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/18 text-white flex items-center justify-center transition-all active:scale-95 backdrop-blur-md cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {/* Bottom overlay: Prominent Fee tag + Time ago */}

@@ -39,6 +39,7 @@ import {
   type LiveEspnSummarySnapshot,
 } from '../../../services/mathAnalytics';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
+import { formatCupScoreDetail } from '../../../config/competitions';
 import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { TRANSLATIONS } from '../../data/translations';
 import { evaluateBetOutcome, parseNumericScore } from '../../utils/betSettlement';
@@ -662,13 +663,15 @@ export function MatchAnalyticsModal({
   useEffect(() => {
     if (!pick) return;
     const isLiveOrFinished = pick.matchState === 'in' || pick.matchState === 'post';
-    if (!isLiveOrFinished || !pick.espnLeagueSlug || !pick.matchExternalId) {
+    const resolvedSlug =
+      pick.espnLeagueSlug || LEAGUES_BY_ID[pick.leagueId]?.espnSlug || '';
+    if (!isLiveOrFinished || !resolvedSlug || !pick.matchExternalId) {
       setLiveSummaryDone(true);
       return;
     }
 
     let cancelled = false;
-    const slug = pick.espnLeagueSlug;
+    const slug = resolvedSlug;
     const eventId = pick.matchExternalId;
     const meta = {
       homeTeamId: pick.homeTeamEspnId ?? '',
@@ -1391,6 +1394,25 @@ export function MatchAnalyticsModal({
                         </span>
                       )}
                       <span>{countdown.label}</span>
+                      {(() => {
+                        const cupDetail = formatCupScoreDetail({
+                          statusDetail: pick.statusDetail,
+                          homeShootoutScore: pick.homeShootoutScore,
+                          awayShootoutScore: pick.awayShootoutScore,
+                          isExtraTime: pick.isExtraTime,
+                          isPenalties: pick.isPenalties,
+                          lang,
+                        });
+                        if (!cupDetail) return null;
+                        return (
+                          <span
+                            data-testid="sheet-cup-score-detail"
+                            className="text-[#9A5B00] dark:text-[#FFB340] font-extrabold"
+                          >
+                            {cupDetail}
+                          </span>
+                        );
+                      })()}
                     </span>
                   </>
                 ) : (

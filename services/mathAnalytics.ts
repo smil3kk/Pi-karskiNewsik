@@ -25,6 +25,7 @@ import {
   writeLineupsCache,
   type LineupExtractionSources,
 } from './lineupsEngine';
+import { COMPETITIONS_BY_ID } from '../config/competitions';
 
 export const MATH_ANALYTICS_CACHE_PREFIX = 'velogoal_math_analytics_v4_';
 export const MATH_ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -2760,7 +2761,8 @@ export async function fetchMatchMathAnalytics(
   options: { forceRefresh?: boolean } = {}
 ): Promise<MatchMathAnalytics> {
   const eventId = pick.matchExternalId;
-  const slug = pick.espnLeagueSlug;
+  const slug =
+    pick.espnLeagueSlug || COMPETITIONS_BY_ID[pick.leagueId]?.slug;
   const cacheId = eventId || pick.id;
   const isLiveMatch = pick.matchState === 'in';
   const isFinishedMatch = pick.matchState === 'post';

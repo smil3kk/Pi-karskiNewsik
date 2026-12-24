@@ -54,9 +54,11 @@ export interface ArticleReaderModalProps {
   initialMode?: ReaderMode;
   isTranslating?: boolean;
   isBookmarked?: boolean;
+  isAdminAuthenticated?: boolean;
   onToggleBookmark?: (article: NewsArticle) => void;
   onCopyArticleShare?: (article: NewsArticle) => Promise<boolean> | void;
   onCopyDirectLink?: (article: NewsArticle) => Promise<boolean> | void;
+  onOpenSocialPack?: (article: NewsArticle) => void;
   onClose: () => void;
   onOpenStudio: (item: StudioItem) => void;
   onArticleEnhanced?: (updated: NewsArticle) => void;
@@ -68,9 +70,11 @@ export function ArticleReaderModal({
   initialMode = 'summary',
   isTranslating = false,
   isBookmarked = false,
+  isAdminAuthenticated = false,
   onToggleBookmark,
   onCopyArticleShare,
   onCopyDirectLink,
+  onOpenSocialPack,
   onClose,
   onOpenStudio,
 }: ArticleReaderModalProps) {
@@ -363,6 +367,20 @@ export function ArticleReaderModal({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {/* Admin-only 1-Click Social Pack trigger (hidden for regular visitors) */}
+                  {isAdminAuthenticated && onOpenSocialPack && (
+                    <button
+                      type="button"
+                      data-testid="reader-social-pack-btn"
+                      onClick={() => onOpenSocialPack(article)}
+                      title="Paczka IG / TT"
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold border border-[#0A84FF]/45 bg-[#0A84FF] hover:bg-[#2997FF] text-white transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_16px_-6px_rgba(10,132,255,0.8)]"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Paczka IG / TT</span>
+                    </button>
+                  )}
+
                   {/* "Tryb wieczorny" (Night Reading Comfort Toggle) */}
                   <button
                     type="button"

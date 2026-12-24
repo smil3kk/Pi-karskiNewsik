@@ -206,7 +206,7 @@ export function normalizeLeagueSlug(raw: string): Exclude<LeagueId, 'all'> {
   return 'premier-league';
 }
 
-const LEAGUE_LABELS: Record<Exclude<LeagueId, 'all'>, string> = {
+const LEAGUE_LABELS: Partial<Record<Exclude<LeagueId, 'all'>, string>> = {
   'premier-league': 'Premier League',
   'la-liga': 'La Liga',
   bundesliga: 'Bundesliga',
@@ -426,7 +426,7 @@ export function normalizeIntelligenceItems(
           ? raw.id.trim()
           : `intel-${i + 1}-${dedupeKey.slice(0, 12)}`,
       league,
-      leagueLabel: LEAGUE_LABELS[league],
+      leagueLabel: LEAGUE_LABELS[league] ?? league,
       clubTags,
       publishedRelativePl: String(raw.publishedRelativePl ?? 'Przed chwilą').trim(),
       publishedRelativeEn: String(raw.publishedRelativeEn ?? 'Just now').trim(),

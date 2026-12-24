@@ -55,6 +55,8 @@ interface TransfersViewProps {
   onManageClubs?: () => void;
   bookmarks: SavedBookmarkItem[];
   onToggleTransferBookmark: (transfer: TransferRumor) => void;
+  isAdminAuthenticated?: boolean;
+  onOpenSocialPack?: (transfer: TransferRumor) => void;
   embedded?: boolean;
 }
 
@@ -72,6 +74,8 @@ export const TransfersView = memo(function TransfersView({
   onManageClubs,
   bookmarks,
   onToggleTransferBookmark,
+  isAdminAuthenticated = false,
+  onOpenSocialPack,
   embedded = false,
 }: TransfersViewProps) {
   const [activeFilter, setActiveFilter] = useState<TransferFilter>('all');
@@ -399,6 +403,23 @@ export const TransfersView = memo(function TransfersView({
                     style={{ '--club-accent': clubAccent } as CSSProperties}
                     className={`h-full min-w-0 group cv-transfer-card relative rounded-3xl overflow-hidden flex flex-col club-spotlight ${cardFrameClass}`}
                   >
+                    {/* Admin-only tiny corner badge button (hidden for regular visitors) */}
+                    {isAdminAuthenticated && onOpenSocialPack && (
+                      <button
+                        type="button"
+                        data-testid="transfer-admin-social-pack-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSocialPack(item);
+                        }}
+                        aria-label={`Paczka IG / TT: ${headline}`}
+                        title="Paczka IG / TT"
+                        className="absolute top-3 right-12 z-20 h-8 px-2.5 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-white text-[10px] font-extrabold tracking-wide flex items-center justify-center shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+                      >
+                        IG/TT
+                      </button>
+                    )}
+
                     {/* Top-right Bookmark icon button (sibling of main button -> zero nested buttons) */}
                     <button
                       type="button"

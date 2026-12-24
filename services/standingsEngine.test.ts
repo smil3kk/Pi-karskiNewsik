@@ -60,11 +60,11 @@ function makePick(overrides: Partial<MatchPick>): MatchPick {
   };
 }
 
-test('TABLES_LEADERS_LEAGUES exposes all 7 flagship competitions with exact ESPN slugs', () => {
-  assert.equal(TABLES_LEADERS_LEAGUES.length, 7);
+test('TABLES_LEADERS_LEAGUES exposes all 9 flagship competitions with exact ESPN slugs', () => {
+  assert.equal(TABLES_LEADERS_LEAGUES.length, 9);
   assert.deepEqual(
     TABLES_LEADERS_LEAGUES.map((l) => l.espnSlug),
-    ['eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'uefa.champions', 'pol.1']
+    ['eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'uefa.champions', 'pol.1', 'ksa.1', 'usa.1']
   );
 });
 

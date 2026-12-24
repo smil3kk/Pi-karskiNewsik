@@ -30,6 +30,11 @@ import type {
   VideoHighlightItem,
 } from '../types/portal';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../data/catalog';
+import {
+  formatCupScoreDetail,
+  getCompetitionCategory,
+  getCompetitionSortOrder,
+} from '../../config/competitions';
 import { TRANSLATIONS } from '../data/translations';
 import { getClubAccent } from '../utils/clubColors';
 import { evaluateBetOutcome, parseNumericScore } from '../utils/betSettlement';
@@ -181,8 +186,28 @@ function BroadcastCenterPill({
   if (pick.matchState === 'post') {
     const homeNum = parseNumericScore(pick.homeScore);
     const awayNum = parseNumericScore(pick.awayScore);
-    const homeWon = homeNum !== null && awayNum !== null && homeNum > awayNum;
-    const awayWon = homeNum !== null && awayNum !== null && awayNum > homeNum;
+    const homePenNum = parseNumericScore(pick.homeShootoutScore);
+    const awayPenNum = parseNumericScore(pick.awayShootoutScore);
+    const homeWon =
+      (homeNum !== null && awayNum !== null && homeNum > awayNum) ||
+      (homeNum === awayNum &&
+        homePenNum !== null &&
+        awayPenNum !== null &&
+        homePenNum > awayPenNum);
+    const awayWon =
+      (homeNum !== null && awayNum !== null && awayNum > homeNum) ||
+      (homeNum === awayNum &&
+        homePenNum !== null &&
+        awayPenNum !== null &&
+        awayPenNum > homePenNum);
+    const cupDetail = formatCupScoreDetail({
+      statusDetail: pick.statusDetail,
+      homeShootoutScore: pick.homeShootoutScore,
+      awayShootoutScore: pick.awayShootoutScore,
+      isExtraTime: pick.isExtraTime,
+      isPenalties: pick.isPenalties,
+      lang,
+    });
     return (
       <div className="flex flex-col items-center justify-center gap-1 shrink-0 min-w-[82px] sm:min-w-[104px]">
         <span
@@ -215,9 +240,17 @@ function BroadcastCenterPill({
         </span>
         <span
           data-testid="match-countdown-finished"
-          className="font-mono-num tabular-nums text-[10px] font-semibold text-[#86868B] dark:text-[#8E8E93] tracking-wide uppercase"
+          className="inline-flex items-center gap-1 font-mono-num tabular-nums text-[10px] font-semibold text-[#86868B] dark:text-[#8E8E93] tracking-wide uppercase whitespace-nowrap"
         >
-          {finalLabel}
+          <span>{finalLabel}</span>
+          {cupDetail && (
+            <span
+              data-testid="match-cup-score-detail"
+              className="normal-case font-bold text-[#9A5B00] dark:text-[#FFB340]"
+            >
+              {cupDetail}
+            </span>
+          )}
         </span>
       </div>
     );
@@ -284,6 +317,9 @@ export const StatsPicksView = memo(function StatsPicksView({
   );
   const [hasManualDaySelection, setHasManualDaySelection] = useState(false);
   const [marqueeOnly, setMarqueeOnly] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<
+    'all' | 'league' | 'cup' | 'friendly'
+  >('all');
   const [selectedLeague, setSelectedLeague] = useState<LeagueId>('all');
   const [activeSheetMatchId, setActiveSheetMatchId] = useState<string | null>(null);
   const [activeSheetInitialTab, setActiveSheetInitialTab] =
@@ -395,6 +431,7 @@ export const StatsPicksView = memo(function StatsPicksView({
     if (!isSelectedInWindow) {
       setHasManualDaySelection(false);
       setSelectedDateKey(pickDefaultCalendarDateKey(calendarDays));
+      setSelectedCategory('all');
       setSelectedLeague('all');
       return;
     }
@@ -402,6 +439,7 @@ export const StatsPicksView = memo(function StatsPicksView({
       const preferredDay = pickDefaultCalendarDateKey(calendarDays);
       if (preferredDay !== selectedDateKey) {
         setSelectedDateKey(preferredDay);
+        setSelectedCategory('all');
         setSelectedLeague('all');
       }
     }
@@ -413,17 +451,97 @@ export const StatsPicksView = memo(function StatsPicksView({
     [windowedPicks, selectedDateKey]
   );
 
-  // League pills strictly from the selected day (hide any league with 0 matches on that day)
+  const pickMatchesCategory = useCallback(
+    (pick: MatchPick, cat: 'all' | 'league' | 'cup' | 'friendly') => {
+      if (cat === 'all') return true;
+      const compCat = getCompetitionCategory(pick.leagueId, pick.espnLeagueSlug);
+      if (cat === 'cup') return compCat === 'europe' || compCat === 'cup';
+      return compCat === cat;
+    },
+    []
+  );
+
+  const categoryTabs = useMemo(() => {
+    let leagueCount = 0;
+    let cupCount = 0;
+    let friendlyCount = 0;
+    for (const pick of dayScopedPicks) {
+      const c = getCompetitionCategory(pick.leagueId, pick.espnLeagueSlug);
+      if (c === 'europe' || c === 'cup') cupCount += 1;
+      else if (c === 'friendly') friendlyCount += 1;
+      else leagueCount += 1;
+    }
+
+    const tabs: Array<{
+      id: 'all' | 'league' | 'cup' | 'friendly';
+      label: string;
+      count: number;
+    }> = [
+      {
+        id: 'all',
+        label: lang === 'pl' ? 'Wszystkie' : 'All',
+        count: dayScopedPicks.length,
+      },
+    ];
+    if (leagueCount > 0) {
+      tabs.push({
+        id: 'league',
+        label: lang === 'pl' ? 'Ligi' : 'Leagues',
+        count: leagueCount,
+      });
+    }
+    if (cupCount > 0) {
+      tabs.push({
+        id: 'cup',
+        label: lang === 'pl' ? 'Puchary' : 'Cups',
+        count: cupCount,
+      });
+    }
+    if (friendlyCount > 0) {
+      tabs.push({
+        id: 'friendly',
+        label: lang === 'pl' ? 'Towarzyskie' : 'Friendlies',
+        count: friendlyCount,
+      });
+    }
+    return tabs;
+  }, [dayScopedPicks, lang]);
+
+  const effectiveSelectedCategory: 'all' | 'league' | 'cup' | 'friendly' = useMemo(() => {
+    if (selectedCategory === 'all') return 'all';
+    return categoryTabs.some((tab) => tab.id === selectedCategory)
+      ? selectedCategory
+      : 'all';
+  }, [selectedCategory, categoryTabs]);
+
+  const categoryScopedPicks = useMemo(
+    () =>
+      effectiveSelectedCategory === 'all'
+        ? dayScopedPicks
+        : dayScopedPicks.filter((pick) =>
+            pickMatchesCategory(pick, effectiveSelectedCategory)
+          ),
+    [dayScopedPicks, effectiveSelectedCategory, pickMatchesCategory]
+  );
+
+  // Competition pills ONLY for competitions with >= 1 match on the selected day (sorted by priority: Europe -> Leagues -> Cups -> Friendlies)
   const availableLeagues = useMemo(() => {
-    const groups = groupMatchesByLeague(dayScopedPicks);
+    const groups = groupMatchesByLeague(categoryScopedPicks);
     return groups
       .filter((group) => group.picks.length > 0 && Boolean(LEAGUES_BY_ID[group.leagueId]))
+      .sort(
+        (a, b) =>
+          getCompetitionSortOrder(a.leagueId, a.picks[0]?.espnLeagueSlug) -
+          getCompetitionSortOrder(b.leagueId, b.picks[0]?.espnLeagueSlug)
+      )
       .map((group) => ({
         id: group.leagueId,
         count: group.picks.length,
         meta: LEAGUES_BY_ID[group.leagueId],
+        logoUrl: group.leagueLogoUrl,
+        category: getCompetitionCategory(group.leagueId, group.picks[0]?.espnLeagueSlug),
       }));
-  }, [dayScopedPicks]);
+  }, [categoryScopedPicks]);
 
   const effectiveSelectedLeague: LeagueId = useMemo(() => {
     if (selectedLeague === 'all') return 'all';
@@ -434,7 +552,7 @@ export const StatsPicksView = memo(function StatsPicksView({
 
   const filteredPicks = useMemo(() => {
     const base = filterMatchesBySchedule(
-      dayScopedPicks,
+      categoryScopedPicks,
       selectedDateKey,
       marqueeOnly,
       effectiveSelectedLeague
@@ -451,7 +569,7 @@ export const StatsPicksView = memo(function StatsPicksView({
       : base;
     return sortMatchPicksByMode(clubFiltered, analyticsByMatchId, 'kickoff');
   }, [
-    dayScopedPicks,
+    categoryScopedPicks,
     selectedDateKey,
     marqueeOnly,
     effectiveSelectedLeague,
@@ -803,11 +921,15 @@ export const StatsPicksView = memo(function StatsPicksView({
                   data-testid="calendar-filter-all"
                   onClick={() => {
                     setMarqueeOnly(false);
+                    setSelectedCategory('all');
                     setSelectedLeague('all');
                     if (myClubsOnly) onToggleMyClubsOnly();
                   }}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap ${
-                    !marqueeOnly && !myClubsOnly && effectiveSelectedLeague === 'all'
+                    !marqueeOnly &&
+                    !myClubsOnly &&
+                    effectiveSelectedCategory === 'all' &&
+                    effectiveSelectedLeague === 'all'
                       ? 'bg-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.35)]'
                       : 'bg-black/[0.05] dark:bg-white/[0.06] text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
@@ -888,44 +1010,42 @@ export const StatsPicksView = memo(function StatsPicksView({
                 </label>
               </div>
 
-              {availableLeagues.length > 0 && (
+              {/* Sleek Top Category Filter Row: Wszystkie · Ligi · Puchary · Towarzyskie (hides 0-match categories) */}
+              {categoryTabs.length > 2 && (
                 <div
-                  data-testid="league-filter-pills"
-                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-x pr-6 max-w-full"
+                  data-testid="competition-category-tabs"
+                  role="tablist"
+                  aria-label={lang === 'pl' ? 'Kategorie rozgrywek' : 'Competition categories'}
+                  className="inline-flex items-center p-1 rounded-full bg-black/[0.045] dark:bg-white/[0.055] border border-black/[0.06] dark:border-white/[0.08] overflow-x-auto no-scrollbar max-w-full"
                 >
-                  <button
-                    type="button"
-                    data-testid="league-filter-all"
-                    onClick={() => setSelectedLeague('all')}
-                    className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-                      effectiveSelectedLeague === 'all'
-                        ? 'bg-black/[0.11] dark:bg-white/[0.14] text-[#1D1D1F] dark:text-white'
-                        : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
-                    }`}
-                  >
-                    {t.stats.allLeaguesFilter}
-                  </button>
-                  {availableLeagues.map(({ id, count, meta }) => {
-                    const active = effectiveSelectedLeague === id;
+                  {categoryTabs.map((tab) => {
+                    const active = effectiveSelectedCategory === tab.id;
+                    const activeClass =
+                      tab.id === 'cup'
+                        ? 'bg-[#FFB340]/20 text-[#9A5B00] dark:text-[#FFB340] border border-[#FFB340]/40'
+                        : tab.id === 'friendly'
+                          ? 'bg-[#5AC8FA]/18 text-[#0066CC] dark:text-[#64D2FF] border border-[#5AC8FA]/35'
+                          : 'bg-white dark:bg-[#1E2130] text-[#1D1D1F] dark:text-white border border-black/[0.06] dark:border-white/[0.12] shadow-xs';
                     return (
                       <button
-                        key={id}
+                        key={tab.id}
                         type="button"
-                        data-testid={`league-filter-${id}`}
-                        onClick={() => setSelectedLeague(active ? 'all' : id)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                        role="tab"
+                        aria-selected={active}
+                        data-testid={`category-filter-${tab.id}`}
+                        onClick={() => {
+                          setSelectedCategory(tab.id);
+                          setSelectedLeague('all');
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border border-transparent ${
                           active
-                            ? 'bg-[#0A84FF]/15 text-[#0A84FF] border border-[#0A84FF]/35'
-                            : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                            ? activeClass
+                            : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
                         }`}
                       >
-                        <LeagueLogo leagueId={id} name={meta.name[lang]} size="xs" />
-                        <span>{meta.name[lang]}</span>
-                        <span
-                          data-testid={`league-filter-count-${id}`}
-                          className="font-mono-num tabular-nums opacity-70"
-                        >
-                          {count}
+                        <span>{tab.label}</span>
+                        <span className="font-mono-num tabular-nums text-[10px] opacity-75">
+                          {tab.count}
                         </span>
                       </button>
                     );
@@ -933,6 +1053,67 @@ export const StatsPicksView = memo(function StatsPicksView({
                 </div>
               )}
             </div>
+
+            {/* Active Competition Pills ONLY (>= 1 match on selected day, sorted by priority) */}
+            {availableLeagues.length > 0 && (
+              <div
+                data-testid="league-filter-pills"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-x pr-6 max-w-full"
+              >
+                <button
+                  type="button"
+                  data-testid="league-filter-all"
+                  onClick={() => setSelectedLeague('all')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                    effectiveSelectedLeague === 'all'
+                      ? 'bg-black/[0.11] dark:bg-white/[0.14] text-[#1D1D1F] dark:text-white'
+                      : 'text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white'
+                  }`}
+                >
+                  {t.stats.allLeaguesFilter}
+                </button>
+                {availableLeagues.map(({ id, count, meta, logoUrl, category }) => {
+                  const active = effectiveSelectedLeague === id;
+                  const isCupLike = category === 'europe' || category === 'cup';
+                  const isFriendly = category === 'friendly';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`league-filter-${id}`}
+                      onClick={() => setSelectedLeague(active ? 'all' : id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border ${
+                        active
+                          ? isCupLike
+                            ? 'bg-[#FFB340]/18 text-[#9A5B00] dark:text-[#FFB340] border-[#FFB340]/45'
+                            : isFriendly
+                              ? 'bg-[#5AC8FA]/16 text-[#0066CC] dark:text-[#64D2FF] border-[#5AC8FA]/40'
+                              : 'bg-[#0A84FF]/15 text-[#0A84FF] border-[#0A84FF]/35'
+                          : isCupLike
+                            ? 'border-[#FFB340]/20 bg-[#FFB340]/[0.05] text-[#6E6E73] dark:text-[#D4B98A] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-[#FFB340]/[0.11]'
+                            : isFriendly
+                              ? 'border-[#5AC8FA]/18 bg-[#5AC8FA]/[0.04] text-[#6E6E73] dark:text-[#9FC9E0] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-[#5AC8FA]/[0.1]'
+                              : 'border-transparent text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <LeagueLogo
+                        leagueId={id}
+                        logoUrl={logoUrl}
+                        name={meta.name[lang]}
+                        size="xs"
+                      />
+                      <span>{meta.name[lang]}</span>
+                      <span
+                        data-testid={`league-filter-count-${id}`}
+                        className="font-mono-num tabular-nums opacity-70"
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* 7-Day Horizontal Apple Date Strip */}
             <div
@@ -952,6 +1133,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                     onClick={() => {
                       setHasManualDaySelection(true);
                       setSelectedDateKey(day.dateKey);
+                      setSelectedCategory('all');
                       setSelectedLeague('all');
                     }}
                     className={`relative flex flex-col items-center justify-center py-2.5 px-1 sm:px-2 rounded-2xl border transition-all duration-150 active:scale-[0.97] cursor-pointer min-h-[70px] ${
@@ -1020,6 +1202,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                   setSelectedDateKey(pickDefaultCalendarDateKey(calendarDays));
                 }
                 setMarqueeOnly(false);
+                setSelectedCategory('all');
                 setSelectedLeague('all');
                 if (myClubsOnly) onToggleMyClubsOnly();
               }}
@@ -1029,12 +1212,25 @@ export const StatsPicksView = memo(function StatsPicksView({
               {groupedFilteredPicks.map((group) => {
                 const league = LEAGUES_BY_ID[group.leagueId];
                 const isCollapsed = Boolean(collapsedLeagues[group.leagueId]);
+                const groupCategory = getCompetitionCategory(
+                  group.leagueId,
+                  group.picks[0]?.espnLeagueSlug
+                );
+                const isCupOrEurope =
+                  groupCategory === 'europe' || groupCategory === 'cup';
+                const isFriendlyGroup = groupCategory === 'friendly';
+                const headerTintClass = isCupOrEurope
+                  ? '!bg-[#FFB340]/[0.08] dark:!bg-[#FFB340]/[0.09] !border-[#FFB340]/30'
+                  : isFriendlyGroup
+                    ? '!bg-[#5AC8FA]/[0.07] dark:!bg-[#5AC8FA]/[0.08] !border-[#5AC8FA]/28'
+                    : '';
 
                 return (
                   <div
                     key={group.leagueId}
                     data-testid="league-group"
                     data-league-id={group.leagueId}
+                    data-competition-category={groupCategory}
                     className="space-y-3"
                   >
                     {/* Sticky Minimalist Broadcast League Header Bar */}
@@ -1043,7 +1239,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                       data-testid="league-group-header"
                       aria-expanded={!isCollapsed}
                       onClick={() => toggleLeagueCollapsed(group.leagueId)}
-                      className="sticky top-[98px] sm:top-[108px] z-20 w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl league-sticky-header transition-colors cursor-pointer group/league"
+                      className={`sticky top-[98px] sm:top-[108px] z-20 w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl league-sticky-header transition-colors cursor-pointer group/league ${headerTintClass}`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <LeagueLogo
@@ -1055,6 +1251,28 @@ export const StatsPicksView = memo(function StatsPicksView({
                         <span className="font-display font-bold text-sm sm:text-[15px] tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                           {league?.name[lang] ?? group.leagueId}
                         </span>
+                        {isCupOrEurope && (
+                          <span
+                            data-testid="competition-cup-badge"
+                            className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/18 border border-[#FFB340]/40 text-[9.5px] font-extrabold uppercase tracking-wider text-[#9A5B00] dark:text-[#FFB340] shrink-0"
+                          >
+                            {groupCategory === 'europe'
+                              ? lang === 'pl'
+                                ? 'Europa'
+                                : 'Europe'
+                              : lang === 'pl'
+                                ? 'Puchar'
+                                : 'Cup'}
+                          </span>
+                        )}
+                        {isFriendlyGroup && (
+                          <span
+                            data-testid="competition-friendly-badge"
+                            className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#5AC8FA]/16 border border-[#5AC8FA]/35 text-[9.5px] font-extrabold uppercase tracking-wider text-[#0066CC] dark:text-[#64D2FF] shrink-0"
+                          >
+                            {lang === 'pl' ? 'Reprezentacje / Tow.' : 'Int / Friendly'}
+                          </span>
+                        )}
                         {league?.country[lang] && (
                           <span className="hidden sm:inline text-xs font-medium text-[#86868B] dark:text-[#8E8E93] truncate">
                             · {league.country[lang]}

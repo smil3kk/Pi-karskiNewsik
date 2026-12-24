@@ -14,6 +14,7 @@ import {
   Lock,
   LogOut,
   Send,
+  Share2,
   Sparkles,
   Unlock,
   X,
@@ -22,12 +23,20 @@ import type {
   Language,
   MatchPick,
   NewsArticle,
+  SocialPackInput,
   TransferRumor,
 } from '../types/portal';
+import {
+  INSTAGRAM_HANDLE,
+  SITE_DOMAIN,
+  TIKTOK_NAME,
+  sanitizeTikTokCaption,
+} from '../../config/brand';
 import { CLUBS_BY_ID } from '../data/catalog';
 import { resolveClubAccentHex } from '../utils/clubColors';
 import {
   articleNeedsTranslation,
+  getArticleDisplayBody,
   getArticleDisplaySummary,
   getArticleDisplayTitle,
   getTransferDisplaySummary,
@@ -44,9 +53,6 @@ const LEGACY_ADMIN_KEYS = [
 ];
 const ADMIN_AUTH_CHANGE_EVENT = 'vg-admin-auth-change';
 
-const IG_HANDLE = '@velogoal3k';
-const TIKTOK_HANDLE_PLAIN = 'velogoal6';
-
 type ExportMode = 'instagram' | 'tiktok';
 type DailyCategory = 'news' | 'transfer' | 'match';
 type SlideNum = 1 | 2 | 3;
@@ -60,6 +66,7 @@ interface AdminStudioModalProps {
   initialAuthenticated?: boolean;
   onClose: () => void;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
+  onOpenSocialPack?: (item: SocialPackInput) => void;
 }
 
 interface DailyPostItem {
@@ -70,9 +77,11 @@ interface DailyPostItem {
   accentHex: string;
   title: string;
   subtitle: string;
+  description: string;
   points: [string, string, string];
   question: string;
   imageUrl: string;
+  articleUrl?: string;
   sourceName: string;
 }
 
@@ -203,11 +212,11 @@ function buildCaptionForMode(
 
   lines.push('', `👇 ${item.question.trim()}`);
 
-  // Clean TikTok text rule: NEVER include @velogoal6 or any tiktok.com link!
+  // Clean TikTok text rule: NEVER include @velogoal6 or any URL/link!
   if (mode === 'tiktok') {
-    lines.push('', `👉 Szukaj nas na TikToku: ${TIKTOK_HANDLE_PLAIN} | Więcej na żywo: velogoal.vercel.app`);
+    lines.push('', `👉 Szukaj nas na TikToku: ${TIKTOK_NAME}`);
   } else {
-    lines.push('', `👉 Więcej na velogoal.vercel.app | TikTok: ${TIKTOK_HANDLE_PLAIN}`);
+    lines.push('', `👉 Obserwuj ${INSTAGRAM_HANDLE} | Więcej na ${SITE_DOMAIN} | TikTok: ${TIKTOK_NAME}`);
   }
 
   if (item.category === 'match') {
@@ -215,7 +224,7 @@ function buildCaptionForMode(
   }
 
   lines.push('', hashtags);
-  return lines.join('\n');
+  return mode === 'tiktok' ? sanitizeTikTokCaption(lines.join('\n')) : lines.join('\n');
 }
 
 function wrapCanvasText(
@@ -260,39 +269,62 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function fitCleanTextLocal(text: string, maxChars: number): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxChars <= 0) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+  const slice = cleaned.slice(0, maxChars);
+  const minSentence = Math.floor(maxChars * 0.45);
+  for (let i = slice.length - 1; i >= minSentence; i -= 1) {
+    const ch = slice[i];
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const next = cleaned[i + 1];
+      if (!next || /\s/.test(next)) {
+        return slice.slice(0, i + 1).trim();
+      }
+    }
+  }
+  return truncateWords(cleaned, maxChars);
+}
+
 function buildOgSlideUrl(
   params: {
     slide: SlideNum;
     title: string;
     subtitle: string;
+    description?: string;
     points: [string, string, string];
     question: string;
     badge: string;
     clubName: string;
+    accentHex?: string;
+    sourceName?: string;
     imageUrl: string;
+    articleUrl?: string;
     category: DailyCategory;
   },
   mode: ExportMode
 ): string {
-  const handle = mode === 'tiktok' ? TIKTOK_HANDLE_PLAIN : IG_HANDLE;
+  const handle = mode === 'tiktok' ? TIKTOK_NAME : INSTAGRAM_HANDLE;
   const qs = new URLSearchParams();
   qs.set('slide', String(params.slide));
-  qs.set('title', truncateWords(params.title, 110));
-  if (params.subtitle.trim()) qs.set('subtitle', truncateWords(params.subtitle, 155));
-  qs.set(
-    'points',
-    params.points
-      .map((p) => truncateWords(p.replace(/\|/g, ' '), 105))
-      .filter(Boolean)
-      .join('|')
-  );
-  qs.set('question', truncateWords(params.question, 135));
-  qs.set('badge', truncateWords(params.badge, 26));
-  qs.set('club', truncateWords(params.clubName, 34));
+  qs.set('title', fitCleanTextLocal(params.title, 125));
+  const fullDesc = (params.description || params.subtitle || '').trim();
+  if (fullDesc) qs.set('description', fitCleanTextLocal(fullDesc, 450));
+  qs.set('question', fitCleanTextLocal(params.question, 130));
+  qs.set('badge', truncateWords(params.badge, 24));
+  qs.set('club', truncateWords(params.clubName, 32));
+  if (params.sourceName?.trim()) qs.set('source', truncateWords(params.sourceName, 44));
+  if (params.accentHex && /^#[0-9a-f]{6}$/i.test(params.accentHex)) {
+    qs.set('accent', params.accentHex);
+  }
   qs.set('type', params.category);
   qs.set('handle', handle);
   if (params.imageUrl.trim() && /^https?:\/\//i.test(params.imageUrl.trim())) {
     qs.set('img', params.imageUrl.trim());
+  }
+  if (params.articleUrl?.trim() && /^https?:\/\//i.test(params.articleUrl.trim())) {
+    qs.set('articleUrl', params.articleUrl.trim());
   }
   return `/api/og?${qs.toString()}`;
 }
@@ -325,9 +357,11 @@ async function renderSlideToCanvas(
     accentHex: string;
     title: string;
     subtitle: string;
+    description: string;
     points: [string, string, string];
     question: string;
     imageUrl: string;
+    sourceName: string;
   },
   mode: ExportMode
 ): Promise<void> {
@@ -338,7 +372,7 @@ async function renderSlideToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const handle = mode === 'tiktok' ? TIKTOK_HANDLE_PLAIN : IG_HANDLE;
+  const handle = mode === 'tiktok' ? TIKTOK_NAME : INSTAGRAM_HANDLE;
   const accent =
     item.category === 'transfer'
       ? '#FFB340'
@@ -368,12 +402,12 @@ async function renderSlideToCanvas(
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
-  // Real photo background for Slide 1 & Slide 2
+  // Real photo background for Slide 1 & Slide 2 (top-biased 50% 20% crop so heads are never cut)
   const loadedImg = slide !== 3 ? await loadImageSafe(item.imageUrl) : null;
   if (loadedImg && loadedImg.naturalWidth > 0) {
     try {
       ctx.save();
-      ctx.globalAlpha = slide === 2 ? 0.28 : 0.92;
+      ctx.globalAlpha = slide === 2 ? 0.3 : 0.94;
       const imgRatio = loadedImg.naturalWidth / loadedImg.naturalHeight;
       const canvasRatio = W / H;
       let drawW = W;
@@ -385,7 +419,7 @@ async function renderSlideToCanvas(
         offsetX = -(drawW - W) / 2;
       } else {
         drawH = W / imgRatio;
-        offsetY = -(drawH - H) / 2;
+        offsetY = -(drawH - H) * 0.2;
       }
       ctx.drawImage(loadedImg, offsetX, offsetY, drawW, drawH);
       ctx.restore();
@@ -397,14 +431,14 @@ async function renderSlideToCanvas(
   // Vignette overlay
   const vignette = ctx.createLinearGradient(0, 0, 0, H);
   if (slide === 1) {
-    vignette.addColorStop(0, 'rgba(4,6,12,0.62)');
-    vignette.addColorStop(0.28, 'rgba(4,6,12,0.18)');
-    vignette.addColorStop(0.54, 'rgba(4,6,12,0.56)');
-    vignette.addColorStop(0.76, 'rgba(4,6,12,0.92)');
-    vignette.addColorStop(1, 'rgba(3,5,10,0.99)');
+    vignette.addColorStop(0, 'rgba(4,6,12,0.64)');
+    vignette.addColorStop(0.26, 'rgba(4,6,12,0.14)');
+    vignette.addColorStop(0.5, 'rgba(4,6,12,0.34)');
+    vignette.addColorStop(0.74, 'rgba(4,6,12,0.88)');
+    vignette.addColorStop(1, 'rgba(3,5,10,0.98)');
   } else if (slide === 2) {
-    vignette.addColorStop(0, 'rgba(6,9,18,0.84)');
-    vignette.addColorStop(0.5, 'rgba(6,9,18,0.78)');
+    vignette.addColorStop(0, 'rgba(6,9,18,0.82)');
+    vignette.addColorStop(0.5, 'rgba(6,9,18,0.76)');
     vignette.addColorStop(1, 'rgba(4,6,12,0.96)');
   } else {
     vignette.addColorStop(0, 'rgba(5,7,13,0.2)');
@@ -414,186 +448,217 @@ async function renderSlideToCanvas(
   ctx.fillRect(0, 0, W, H);
 
   // Outer machined border
-  drawRoundedRect(ctx, 30, 30, W - 60, H - 60, 34);
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 2.5;
+  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 34);
+  ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+  ctx.lineWidth = 2;
   ctx.stroke();
 
   // Top Header Brand
   ctx.fillStyle = accent;
-  drawRoundedRect(ctx, 76, 72, 14, 48, 7);
+  drawRoundedRect(ctx, 72, 68, 12, 46, 6);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 38px "Plus Jakarta Sans", -apple-system, sans-serif';
-  ctx.fillText('VELOGOAL', 108, 106);
+  ctx.font = '800 36px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.fillText('VELOGOAL', 100, 102);
   ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.font = '600 16px "Plus Jakarta Sans", -apple-system, sans-serif';
-  ctx.fillText('SERWIS PIŁKARSKI', 108, 130);
+  ctx.font = '600 15px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.fillText('SERWIS PIŁKARSKI', 100, 124);
 
   // Top right: badge + slide pill
-  drawRoundedRect(ctx, W - 166, 72, 90, 48, 24);
-  ctx.fillStyle = 'rgba(8,10,18,0.72)';
+  drawRoundedRect(ctx, W - 160, 68, 88, 46, 23);
+  ctx.fillStyle = 'rgba(8,10,18,0.74)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 22px "Plus Jakarta Sans", -apple-system, sans-serif';
-  ctx.fillText(`${slide}/3`, W - 140, 104);
+  ctx.font = '800 21px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.fillText(`${slide}/3`, W - 134, 99);
 
-  const badgeText = (slide === 3 ? 'DYSKUSJA' : item.badge).toUpperCase();
-  ctx.font = '800 20px "Plus Jakarta Sans", -apple-system, sans-serif';
-  const badgeW = Math.min(340, ctx.measureText(badgeText).width + 44);
-  drawRoundedRect(ctx, W - 180 - badgeW, 72, badgeW, 48, 24);
+  const badgeText = fitCleanTextLocal(slide === 3 ? 'DYSKUSJA' : item.badge, 24).toUpperCase();
+  ctx.font = '800 19px "Plus Jakarta Sans", -apple-system, sans-serif';
+  const badgeW = Math.min(340, ctx.measureText(badgeText).width + 42);
+  drawRoundedRect(ctx, W - 172 - badgeW, 68, badgeW, 46, 23);
   ctx.fillStyle = `${accent}36`;
   ctx.fill();
   ctx.strokeStyle = `${accent}AA`;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(badgeText, W - 180 - badgeW + 22, 103);
+  ctx.fillText(badgeText, W - 172 - badgeW + 21, 98);
 
   if (slide === 1) {
-    const safeTitle = truncateWords(item.title, 110);
-    const safeSubtitle = truncateWords(item.subtitle, 155);
-    const contentBottom = H - (item.category === 'match' ? 225 : 185);
-    ctx.font = '500 30px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const subLines = wrapCanvasText(ctx, safeSubtitle, W - 152, 3);
-    const subH = subLines.length * 42;
-
-    const titleFontSize = safeTitle.length > 88 ? 52 : safeTitle.length > 60 ? 60 : 68;
+    // Clean, bold cover — NO cluttering paragraph on Slide 1
+    const safeTitle = fitCleanTextLocal(item.title, 128);
+    const titleFontSize =
+      safeTitle.length <= 42 ? 64 : safeTitle.length <= 72 ? 54 : safeTitle.length <= 105 ? 46 : 40;
     ctx.font = `800 ${titleFontSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
-    const titleLines = wrapCanvasText(ctx, safeTitle, W - 152, 5);
-    const titleLineH = Math.round(titleFontSize * 1.15);
+    const titleLines = wrapCanvasText(ctx, safeTitle, W - 144, 5);
+    const titleLineH = Math.round(titleFontSize * 1.18);
     const titleH = titleLines.length * titleLineH;
 
-    let y = contentBottom - subH - 52 - titleH - 72;
+    const contentBottom = H - (item.category === 'match' ? 230 : 196);
+    let y = contentBottom - 36 - titleH - 74;
 
-    const clubText = truncateWords(item.clubName, 34).toUpperCase();
+    const clubText = fitCleanTextLocal(item.clubName, 32).toUpperCase();
     ctx.font = '800 22px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const clubW = Math.min(W - 152, ctx.measureText(clubText).width + 44);
-    drawRoundedRect(ctx, 76, y, clubW, 46, 23);
-    ctx.fillStyle = 'rgba(10,14,24,0.74)';
+    const clubW = Math.min(W - 144, ctx.measureText(clubText).width + 44);
+    drawRoundedRect(ctx, 72, y, clubW, 46, 23);
+    ctx.fillStyle = 'rgba(10,14,24,0.80)';
     ctx.fill();
     ctx.strokeStyle = `${accent}99`;
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = accent;
-    ctx.fillText(clubText, 98, y + 30);
+    ctx.fillText(clubText, 94, y + 30);
 
-    y += 94;
+    y += 96;
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `800 ${titleFontSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
     for (const line of titleLines) {
-      ctx.fillText(line, 76, y);
+      ctx.fillText(line, 72, y);
       y += titleLineH;
     }
 
-    drawRoundedRect(ctx, 76, y + 6, 140, 8, 4);
+    drawRoundedRect(ctx, 72, y + 8, 144, 8, 4);
     ctx.fillStyle = accent;
     ctx.fill();
-    y += 52;
-
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = '500 30px "Plus Jakarta Sans", -apple-system, sans-serif';
-    for (const line of subLines) {
-      ctx.fillText(line, 76, y);
-      y += 42;
-    }
 
     if (item.category === 'match') {
-      ctx.fillStyle = 'rgba(255,255,255,0.58)';
-      ctx.font = '600 18px "Plus Jakarta Sans", -apple-system, sans-serif';
-      ctx.fillText('18+ | Analiza ma charakter wyłącznie statystyczny', 76, H - 172);
+      ctx.fillStyle = 'rgba(255,255,255,0.56)';
+      ctx.font = '600 17px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText('18+ | Analiza ma charakter wyłącznie statystyczny', 72, H - 170);
     }
 
-    // Bottom bar with handle + Przesuń →
-    drawRoundedRect(ctx, 76, H - 148, W - 152, 82, 24);
-    ctx.fillStyle = 'rgba(10,14,24,0.78)';
+    // Bottom bar: handle + Przesuń po opis →
+    drawRoundedRect(ctx, 72, H - 146, W - 144, 82, 24);
+    ctx.fillStyle = 'rgba(10,14,24,0.82)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 27px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText(handle, 108, H - 98);
+    ctx.font = '800 26px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(handle, 102, H - 96);
 
-    drawRoundedRect(ctx, W - 268, H - 130, 164, 46, 23);
+    drawRoundedRect(ctx, W - 318, H - 128, 220, 46, 23);
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 22px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText('Przesuń →', W - 242, H - 99);
+    ctx.font = '700 21px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText('Przesuń po opis →', W - 294, H - 98);
   } else if (slide === 2) {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 56px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText('Najważniejsze fakty', 76, 250);
+    // Redesigned Slide 2: Main Frosted Editorial Card with FULL Polish description
+    const cardX = 72;
+    const cardY = 190;
+    const cardW = W - 144;
+    const cardH = 950;
 
-    drawRoundedRect(ctx, 76, 274, 120, 7, 4);
+    drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 32);
+    ctx.fillStyle = 'rgba(10, 14, 26, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Subtle club-color top accent bar
     ctx.fillStyle = accent;
+    drawRoundedRect(ctx, cardX + 24, cardY, cardW - 48, 7, 4);
     ctx.fill();
 
-    let cardY = 324;
-    item.points.forEach((pt, idx) => {
-      drawRoundedRect(ctx, 76, cardY, W - 152, 248, 28);
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fill();
-      ctx.strokeStyle = idx === 0 ? `${accent}99` : 'rgba(255,255,255,0.14)';
-      ctx.lineWidth = idx === 0 ? 2 : 1.5;
-      ctx.stroke();
+    // Kicker
+    const kicker = `SZCZEGÓŁY · ${fitCleanTextLocal(item.clubName, 26).toUpperCase()}`;
+    ctx.fillStyle = accent;
+    ctx.font = '800 21px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(kicker, cardX + 48, cardY + 72);
 
-      ctx.fillStyle = accent;
-      drawRoundedRect(ctx, 110, cardY + 34, 62, 62, 31);
-      ctx.fill();
-      ctx.fillStyle = '#05070D';
-      ctx.font = '800 28px "Plus Jakarta Sans", -apple-system, sans-serif';
-      ctx.fillText(`0${idx + 1}`, 123, cardY + 75);
+    // Crisp Polish Headline
+    const safeHeadline = fitCleanTextLocal(item.title, 118);
+    const hlSize = safeHeadline.length <= 52 ? 42 : safeHeadline.length <= 84 ? 37 : 33;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${hlSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    const hlLines = wrapCanvasText(ctx, safeHeadline, cardW - 96, 4);
+    let cy = cardY + 128;
+    const hlStep = Math.round(hlSize * 1.18);
+    for (const line of hlLines) {
+      ctx.fillText(line, cardX + 48, cy);
+      cy += hlStep;
+    }
 
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = '600 31px "Plus Jakarta Sans", -apple-system, sans-serif';
-      const lines = wrapCanvasText(ctx, truncateWords(pt || `Fakt #${idx + 1}`, 105), W - 300, 4);
-      let ty = cardY + 74;
-      for (const l of lines) {
-        ctx.fillText(l, 198, ty);
-        ty += 44;
-      }
-      cardY += 276;
-    });
+    drawRoundedRect(ctx, cardX + 48, cy + 4, 96, 5, 3);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    cy += 52;
 
-    drawRoundedRect(ctx, 76, H - 148, W - 152, 82, 24);
-    ctx.fillStyle = 'rgba(10,14,24,0.78)';
+    // Full clean Polish description
+    const fullDesc = fitCleanTextLocal(item.description || item.subtitle || item.title, 460);
+    const bodySize = fullDesc.length <= 220 ? 34 : fullDesc.length <= 340 ? 29 : 25;
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = `500 ${bodySize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    const bodyLines = wrapCanvasText(ctx, fullDesc, cardW - 96, 11);
+    const bodyStep = Math.round(bodySize * 1.45);
+    for (const line of bodyLines) {
+      if (cy > cardY + cardH - 110) break;
+      ctx.fillText(line, cardX + 48, cy);
+      cy += bodyStep;
+    }
+
+    // Subtle compact metadata footer inside the card
+    const footerY = cardY + cardH - 42;
+    ctx.strokeStyle = 'rgba(255,255,255,0.11)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cardX + 48, footerY - 38);
+    ctx.lineTo(cardX + cardW - 48, footerY - 38);
+    ctx.stroke();
+
+    const dateStr = new Date().toLocaleDateString('pl-PL');
+    ctx.fillStyle = 'rgba(203,213,225,0.72)';
+    ctx.font = '600 20px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(
+      `Źródło: ${fitCleanTextLocal(item.sourceName || 'VeloGoal', 32)} · ${dateStr}`,
+      cardX + 48,
+      footerY
+    );
+
+    // Bottom bar
+    drawRoundedRect(ctx, 72, H - 146, W - 144, 82, 24);
+    ctx.fillStyle = 'rgba(10,14,24,0.82)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.15)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 27px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText(handle, 108, H - 98);
+    ctx.font = '800 26px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(handle, 102, H - 96);
     ctx.fillStyle = '#CBD5E1';
-    ctx.font = '700 22px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText('Przesuń po pytanie →', W - 344, H - 99);
+    ctx.font = '700 21px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText('Przesuń po pytanie →', W - 344, H - 97);
   } else {
     ctx.fillStyle = accent;
-    ctx.font = '800 28px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText('CO O TYM SĄDZISZ?', 76, 330);
+    ctx.font = '800 26px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText('CO O TYM SĄDZISZ?', 72, 326);
 
+    const safeQ = fitCleanTextLocal(item.question, 130);
+    const qSize = safeQ.length <= 42 ? 64 : safeQ.length <= 72 ? 54 : safeQ.length <= 105 ? 46 : 40;
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 62px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const qLines = wrapCanvasText(ctx, item.question, W - 152, 5);
-    let qy = 420;
+    ctx.font = `800 ${qSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    const qLines = wrapCanvasText(ctx, safeQ, W - 144, 5);
+    let qy = 414;
+    const qStep = Math.round(qSize * 1.18);
     for (const l of qLines) {
-      ctx.fillText(l, 76, qy);
-      qy += 76;
+      ctx.fillText(l, 72, qy);
+      qy += qStep;
     }
 
-    drawRoundedRect(ctx, 76, qy + 12, 140, 8, 4);
+    drawRoundedRect(ctx, 72, qy + 12, 144, 8, 4);
     ctx.fillStyle = accent;
     ctx.fill();
 
-    // Big clean CTA box
-    drawRoundedRect(ctx, 76, H - 340, W - 152, 210, 32);
+    // Big clean platform-aware CTA box
+    drawRoundedRect(ctx, 72, H - 340, W - 144, 210, 32);
     ctx.fillStyle = `${accent}30`;
     ctx.fill();
     ctx.strokeStyle = `${accent}AA`;
@@ -601,16 +666,18 @@ async function renderSlideToCanvas(
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 44px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText(`Obserwuj ${handle}`, 120, H - 246);
+    ctx.font = '800 42px "Plus Jakarta Sans", -apple-system, sans-serif';
+    const ctaText =
+      mode === 'tiktok' ? `Szukaj na TikToku: ${TIKTOK_NAME}` : `Obserwuj ${handle}`;
+    ctx.fillText(ctaText, 116, H - 246);
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '600 28px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText('Więcej na żywo: velogoal.vercel.app', 120, H - 186);
+    ctx.font = '600 27px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(`Więcej na żywo: ${SITE_DOMAIN}`, 116, H - 186);
 
     if (item.category === 'match') {
       ctx.fillStyle = 'rgba(255,255,255,0.56)';
       ctx.font = '600 18px "Plus Jakarta Sans", -apple-system, sans-serif';
-      ctx.fillText('18+ | Analiza ma charakter wyłącznie statystyczny', 76, H - 84);
+      ctx.fillText('18+ | Analiza ma charakter wyłącznie statystyczny', 72, H - 84);
     }
   }
 }
@@ -618,11 +685,21 @@ async function renderSlideToCanvas(
 function DailyPostCard({
   item,
   mode,
+  isPublishing,
+  isPublished,
+  onTryAcquirePublishLock,
+  onReleasePublishLock,
+  onMarkPublished,
   onNotify,
   onUnauthorized,
 }: {
   item: DailyPostItem;
   mode: ExportMode;
+  isPublishing: boolean;
+  isPublished: boolean;
+  onTryAcquirePublishLock: (itemId: string) => boolean;
+  onReleasePublishLock: (itemId: string) => void;
+  onMarkPublished: (itemId: string) => void;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
   onUnauthorized?: () => void;
 }) {
@@ -635,7 +712,11 @@ function DailyPostCard({
   const [captionDirty, setCaptionDirty] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<PublishStatus>({ state: 'idle' });
+
+  const canNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   // Reset when item changes
   useEffect(() => {
@@ -687,8 +768,10 @@ function DailyPostCard({
         accentHex: item.accentHex,
         title,
         subtitle: item.subtitle,
+        description: item.description,
         points: item.points,
         question: item.question,
+        sourceName: item.sourceName,
         imageUrl,
       },
       mode
@@ -697,9 +780,16 @@ function DailyPostCard({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(caption);
+      const textToCopy =
+        mode === 'tiktok' ? sanitizeTikTokCaption(caption) : caption;
+      await navigator.clipboard.writeText(textToCopy);
       setCopied(true);
-      onNotify?.('Skopiowano opis do schowka', 'sapphire');
+      onNotify?.(
+        mode === 'tiktok'
+          ? 'Skopiowano opis TikTok do schowka'
+          : 'Skopiowano opis IG do schowka',
+        'sapphire'
+      );
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       onNotify?.('Nie udało się skopiować opisu', 'gold');
@@ -718,8 +808,10 @@ function DailyPostCard({
         accentHex: item.accentHex,
         title,
         subtitle: item.subtitle,
+        description: item.description,
         points: item.points,
         question: item.question,
+        sourceName: item.sourceName,
         imageUrl,
       },
       mode
@@ -731,6 +823,27 @@ function DailyPostCard({
     } catch {
       return null;
     }
+  };
+
+  const buildSlideFiles = async (): Promise<File[]> => {
+    const slug =
+      item.clubName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'velogoal';
+    const prefix = mode === 'tiktok' ? 'velogoal-tiktok' : 'velogoal-ig';
+
+    const blobs = await Promise.all([
+      renderSlideBlob(1),
+      renderSlideBlob(2),
+      renderSlideBlob(3),
+    ]);
+
+    return blobs
+      .map((b, i) =>
+        b ? new File([b], `${prefix}-${slug}-slajd${i + 1}.png`, { type: 'image/png' }) : null
+      )
+      .filter((f): f is File => f !== null);
   };
 
   const downloadSingleSlide = async (slide: SlideNum, notifySingle = false) => {
@@ -762,11 +875,15 @@ function DailyPostCard({
         slide,
         title,
         subtitle: item.subtitle,
+        description: item.description,
         points: item.points,
         question: item.question,
         badge: item.badge,
         clubName: item.clubName,
+        accentHex: item.accentHex,
+        sourceName: item.sourceName,
         imageUrl,
+        articleUrl: item.articleUrl,
         category: item.category,
       },
       mode
@@ -776,33 +893,29 @@ function DailyPostCard({
   };
 
   const handleDownloadAllSlides = async () => {
+    if (isDownloading) return;
     setIsDownloading(true);
     try {
-      const slug =
-        item.clubName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || 'velogoal';
-      const prefix = mode === 'tiktok' ? 'velogoal-tiktok' : 'velogoal-ig';
+      for (const slide of [1, 2, 3] as const) {
+        await downloadSingleSlide(slide);
+        await new Promise((r) => window.setTimeout(r, 220));
+      }
+      onNotify?.(
+        mode === 'tiktok' ? 'Pobrano 3 slajdy na TikTok (PNG)' : 'Pobrano 3 slajdy (PNG)',
+        'sapphire'
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  };
 
-      const blobs = await Promise.all([
-        renderSlideBlob(1),
-        renderSlideBlob(2),
-        renderSlideBlob(3),
-      ]);
-
-      const validFiles = blobs
-        .map((b, i) =>
-          b ? new File([b], `${prefix}-${slug}-slajd${i + 1}.png`, { type: 'image/png' }) : null
-        )
-        .filter((f): f is File => f !== null);
-
-      // On mobile browsers that support native file share (iOS Safari / Android Chrome), share all 3 slides cleanly
-      const isTouchMobile =
-        typeof window !== 'undefined' && window.innerWidth < 768;
+  const handleShareSlidesNative = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+    try {
+      const validFiles = await buildSlideFiles();
       if (
-        isTouchMobile &&
-        validFiles.length === 3 &&
+        validFiles.length > 0 &&
         typeof navigator !== 'undefined' &&
         typeof navigator.canShare === 'function' &&
         navigator.canShare({ files: validFiles })
@@ -812,40 +925,30 @@ function DailyPostCard({
             files: validFiles,
             title: title.slice(0, 60),
           });
-          onNotify?.('Udostępniono 3 slajdy PNG', 'sapphire');
+          onNotify?.('Udostępniono slajdy PNG', 'sapphire');
           return;
         } catch {
-          // User cancelled share sheet -> fall back to download
+          // User cancelled share sheet
+          return;
         }
       }
 
-      for (const slide of [1, 2, 3] as const) {
-        await downloadSingleSlide(slide);
-        await new Promise((r) => window.setTimeout(r, 220));
-      }
-      onNotify?.('Pobrano 3 slajdy PNG', 'sapphire');
+      // Fallback when browser does not support file sharing
+      await handleDownloadAllSlides();
     } finally {
-      setIsDownloading(false);
+      setIsSharing(false);
     }
   };
 
   const handlePublishCarousel = async () => {
+    // STRICT GUARD: NEVER call Instagram publish endpoint when TikTok mode is selected
+    if (mode !== 'instagram') return;
+    if (isPublishing || isPublished || publishStatus.state === 'publishing') return;
+    if (!onTryAcquirePublishLock(item.id)) return;
+
     setPublishStatus({ state: 'publishing' });
     try {
-      const igCaption =
-        mode === 'instagram'
-          ? caption
-          : buildCaptionForMode(
-              {
-                category: item.category,
-                title,
-                subtitle: item.subtitle,
-                clubName: item.clubName,
-                sourceName: item.sourceName,
-                question: item.question,
-              },
-              'instagram'
-            );
+      const igCaption = caption;
 
       const res = await fetch('/api/publish-ig', {
         method: 'POST',
@@ -856,13 +959,17 @@ function DailyPostCard({
         body: JSON.stringify({
           title,
           subtitle: item.subtitle,
+          description: item.description,
           points: item.points,
           question: item.question,
           badge: item.badge,
           club: item.clubName,
+          sourceName: item.sourceName,
+          accent: item.accentHex,
           img: imageUrl.trim(),
+          articleUrl: item.articleUrl || '',
           type: item.category,
-          handle: IG_HANDLE,
+          handle: INSTAGRAM_HANDLE,
           caption: igCaption,
         }),
       });
@@ -908,12 +1015,15 @@ function DailyPostCard({
         state: 'success',
         message: `${modeLabel} ID: ${data.igMediaId || 'OK'}`,
       });
-      onNotify?.(`${modeLabel} na ${IG_HANDLE}`, 'gold');
+      onMarkPublished(item.id);
+      onNotify?.(`${modeLabel} na ${INSTAGRAM_HANDLE}`, 'gold');
     } catch (err) {
       setPublishStatus({
         state: 'error',
         message: err instanceof Error ? err.message : 'Błąd połączenia z /api/publish-ig',
       });
+    } finally {
+      onReleasePublishLock(item.id);
     }
   };
 
@@ -955,7 +1065,7 @@ function DailyPostCard({
         {/* Individual slide download chips for mobile convenience */}
         <div className="w-full max-w-[260px] flex items-center justify-between gap-1.5">
           <span className="text-[11px] font-mono-num text-slate-400">
-            {mode === 'tiktok' ? TIKTOK_HANDLE_PLAIN : IG_HANDLE}
+            {mode === 'tiktok' ? TIKTOK_NAME : INSTAGRAM_HANDLE}
           </span>
           <div className="inline-flex items-center gap-1">
             {([1, 2, 3] as const).map((num) => (
@@ -973,7 +1083,7 @@ function DailyPostCard({
         </div>
       </div>
 
-      {/* Right: Compact Inline Edit Fields + 3 Clear Action Buttons */}
+      {/* Right: Compact Inline Edit Fields + Mode-Specific Action Buttons */}
       <div className="md:col-span-8 flex flex-col gap-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -982,6 +1092,14 @@ function DailyPostCard({
             >
               {item.badge}
             </span>
+            {isPublished && (
+              <span
+                data-testid={`published-badge-${item.id}`}
+                className="px-2.5 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/40 text-emerald-300 text-[10.5px] font-bold tracking-wide"
+              >
+                ✓ Opublikowano
+              </span>
+            )}
             <span className="text-xs font-semibold text-slate-300 truncate">
               {item.clubName}
             </span>
@@ -1023,7 +1141,7 @@ function DailyPostCard({
         {/* Compact Inline Edit: Opis */}
         <div className="space-y-1">
           <label className="text-[11px] font-semibold text-slate-400 block">
-            Opis ({mode === 'tiktok' ? `TikTok · ${TIKTOK_HANDLE_PLAIN}` : `Instagram · ${IG_HANDLE}`})
+            Opis ({mode === 'tiktok' ? `TikTok · ${TIKTOK_NAME}` : `Instagram · ${INSTAGRAM_HANDLE}`})
           </label>
           <textarea
             rows={4}
@@ -1036,54 +1154,112 @@ function DailyPostCard({
           />
         </div>
 
-        {/* 3 Clear Thumb-Friendly Action Buttons */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={isDownloading}
-            onClick={() => void handleDownloadAllSlides()}
-            className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] disabled:opacity-55 text-xs font-semibold text-white transition-colors cursor-pointer"
-          >
-            {isDownloading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
-            <span>Pobierz 3 slajdy (PNG)</span>
-          </button>
+        {/* Strict Mode-Specific Thumb-Friendly Action Buttons */}
+        {mode === 'tiktok' ? (
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              data-testid="download-tiktok-slides-btn"
+              disabled={isDownloading}
+              onClick={() => void handleDownloadAllSlides()}
+              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] disabled:opacity-55 text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {isDownloading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Pobierz slajdy na TikTok (PNG)</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] text-xs font-semibold text-white transition-colors cursor-pointer"
-          >
-            {copied ? (
-              <Check className="w-4 h-4 text-[#30D158]" />
-            ) : (
-              <Copy className="w-4 h-4" />
+            {canNativeShare && (
+              <button
+                type="button"
+                data-testid="share-tiktok-native-btn"
+                disabled={isSharing}
+                onClick={() => void handleShareSlidesNative()}
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-55 text-xs font-bold text-white transition-colors cursor-pointer"
+              >
+                {isSharing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Share2 className="w-4 h-4" />
+                )}
+                <span>Udostępnij / Zapisz na telefonie</span>
+              </button>
             )}
-            <span>{copied ? 'Skopiowano!' : 'Kopiuj opis'}</span>
-          </button>
 
-          <button
-            type="button"
-            data-testid="publish-ig-now-btn"
-            disabled={publishStatus.state === 'publishing'}
-            onClick={() => void handlePublishCarousel()}
-            className="min-h-[44px] w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-55 text-xs font-bold text-white transition-colors cursor-pointer"
-          >
-            {publishStatus.state === 'publishing' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Send className="w-4 h-4" />
-            )}
-            <span>
-              {publishStatus.state === 'publishing'
-                ? 'Publikowanie karuzeli...'
-                : `Wrzuć karuzelę na IG (${IG_HANDLE})`}
-            </span>
-          </button>
-        </div>
+            <button
+              type="button"
+              data-testid="copy-tiktok-caption-btn"
+              onClick={() => void handleCopy()}
+              className="min-h-[44px] w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {copied ? (
+                <Check className="w-4 h-4 text-[#30D158]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>{copied ? 'Skopiowano!' : 'Kopiuj opis TikTok'}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              disabled={isDownloading}
+              onClick={() => void handleDownloadAllSlides()}
+              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] disabled:opacity-55 text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {isDownloading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Pobierz slajdy (PNG)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {copied ? (
+                <Check className="w-4 h-4 text-[#30D158]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>{copied ? 'Skopiowano!' : 'Kopiuj opis IG'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="publish-ig-now-btn"
+              disabled={isPublishing || isPublished || publishStatus.state === 'publishing'}
+              onClick={() => void handlePublishCarousel()}
+              className={`min-h-[44px] w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                isPublished
+                  ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 cursor-default'
+                  : 'bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-55 text-white cursor-pointer'
+              }`}
+            >
+              {isPublishing || publishStatus.state === 'publishing' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isPublished ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>
+                {isPublishing || publishStatus.state === 'publishing'
+                  ? 'Publikowanie karuzeli...'
+                  : isPublished
+                    ? '✓ Opublikowano'
+                    : `Wrzuć karuzelę na IG (${INSTAGRAM_HANDLE})`}
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* Publish Result Feedback */}
         {publishStatus.state === 'success' && (
@@ -1112,6 +1288,7 @@ export function AdminStudioModal({
   initialAuthenticated = false,
   onClose,
   onNotify,
+  onOpenSocialPack,
 }: AdminStudioModalProps) {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(initialAuthenticated);
   const [passwordInput, setPasswordInput] = useState('');
@@ -1132,6 +1309,32 @@ export function AdminStudioModal({
     message?: string;
     titles?: string[];
   }>({ state: 'idle' });
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const publishingIdRef = useRef<string | null>(null);
+  const [publishedIds, setPublishedIds] = useState<Set<string>>(() => new Set());
+
+  const handleTryAcquirePublishLock = useCallback((id: string): boolean => {
+    if (publishingIdRef.current !== null) return false;
+    publishingIdRef.current = id;
+    setPublishingId(id);
+    return true;
+  }, []);
+
+  const handleReleasePublishLock = useCallback((id: string) => {
+    if (publishingIdRef.current === id) {
+      publishingIdRef.current = null;
+      setPublishingId(null);
+    }
+  }, []);
+
+  const handleMarkPublished = useCallback((id: string) => {
+    setPublishedIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     setIsUnlocked(initialAuthenticated);
@@ -1251,6 +1454,10 @@ export function AdminStudioModal({
       const club = a.clubIds[0] ? CLUBS_BY_ID[a.clubIds[0]] : undefined;
       const title = truncateWords(getArticleDisplayTitle(a, 'pl'), 110);
       const subtitle = truncateWords(getArticleDisplaySummary(a, 'pl'), 155);
+      const description = fitCleanTextLocal(
+        getArticleDisplayBody(a, 'pl') || getArticleDisplaySummary(a, 'pl') || title,
+        450
+      );
       const clubName = truncateWords(club?.name || a.sourceName || 'Piłka europejska', 34);
       const rawTakeaways = a.takeaways?.pl?.filter(Boolean) ?? [];
       const points = buildCleanPoints(
@@ -1273,9 +1480,11 @@ export function AdminStudioModal({
         ),
         title,
         subtitle,
+        description,
         points,
         question: 'Co o tym sądzisz? Napisz swoją opinię w komentarzu!',
         imageUrl: a.imageUrl || '',
+        articleUrl: a.sourceUrl || '',
         sourceName: a.sourceName,
       };
     });
@@ -1287,7 +1496,18 @@ export function AdminStudioModal({
       const clubId = tr.toClubId || tr.fromClubId;
       const club = clubId ? CLUBS_BY_ID[clubId] : undefined;
       const title = truncateWords(getTransferDisplayTitle(tr, 'pl'), 110);
-      const subtitle = truncateWords(getTransferDisplaySummary(tr, 'pl'), 155);
+      const fullSummary = getTransferDisplaySummary(tr, 'pl');
+      const subtitle = truncateWords(fullSummary, 155);
+      const description = fitCleanTextLocal(
+        [
+          fullSummary || title,
+          tr.fee?.pl ? `Kwota / status: ${tr.fee.pl}.` : null,
+          `Ocena wiarygodności raportu: ${tr.reliability}/10.`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        450
+      );
       const clubName = truncateWords(club?.name || tr.toClub || tr.fromClub || 'Transfery', 34);
       const points = buildCleanPoints(
         [
@@ -1309,9 +1529,11 @@ export function AdminStudioModal({
         accentHex: '#FFB340',
         title,
         subtitle,
+        description,
         points,
         question: 'Dobra decyzja czy ryzykowny transfer? Daj znać w komentarzu!',
         imageUrl: tr.imageUrl || '',
+        articleUrl: tr.sourceUrl || '',
         sourceName: tr.sourceName,
       };
     });
@@ -1354,6 +1576,18 @@ export function AdminStudioModal({
       );
 
       const stats = m.keyStats?.pl?.filter(Boolean) ?? [];
+      const description = fitCleanTextLocal(
+        [
+          pickText ? `Typ statystyczny: ${pickText}.` : null,
+          m.kickoff?.pl ? `Start spotkania: ${m.kickoff.pl}.` : null,
+          rationale,
+          stats[0],
+          stats[1],
+        ]
+          .filter(Boolean)
+          .join(' '),
+        450
+      );
       const points = buildCleanPoints(
         [
           pickText ? `Typ modelu: ${pickText}` : subtitle,
@@ -1375,9 +1609,11 @@ export function AdminStudioModal({
         accentHex: '#30D158',
         title,
         subtitle,
+        description,
         points,
         question: 'Jaki wynik obstawiasz w tym spotkaniu? Pisz w komentarzu!',
         imageUrl: m.homeLogoUrl || m.awayLogoUrl || '',
+        articleUrl: '',
         sourceName: 'Redakcja Statystyczna VeloGoal',
       };
     });
@@ -1493,7 +1729,10 @@ export function AdminStudioModal({
   }, [onNotify]);
 
   const handlePublishDailyRoundup = useCallback(async () => {
-    if (roundupStatus.state === 'publishing') return;
+    const lockKey = 'daily-roundup';
+    if (roundupStatus.state === 'publishing' || publishedIds.has(lockKey)) return;
+    if (!handleTryAcquirePublishLock(lockKey)) return;
+
     setRoundupStatus({
       state: 'publishing',
       message: 'Generowanie 5 slajdów po polsku i wysyłanie karuzeli do Meta...',
@@ -1553,6 +1792,7 @@ export function AdminStudioModal({
         message: successMsg,
         titles: Array.isArray(data.titles) ? data.titles : undefined,
       });
+      handleMarkPublished(lockKey);
       onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (5 slajdów)!', 'sapphire');
     } catch (err) {
       const msg =
@@ -1561,8 +1801,18 @@ export function AdminStudioModal({
           : 'Błąd połączenia z /api/cron/publish-ig.';
       setRoundupStatus({ state: 'error', message: msg });
       onNotify?.(msg, 'gold');
+    } finally {
+      handleReleasePublishLock(lockKey);
     }
-  }, [handleSessionExpired, onNotify, roundupStatus.state]);
+  }, [
+    handleMarkPublished,
+    handleReleasePublishLock,
+    handleSessionExpired,
+    handleTryAcquirePublishLock,
+    onNotify,
+    publishedIds,
+    roundupStatus.state,
+  ]);
 
   if (!isOpen) return null;
 
@@ -1692,10 +1942,18 @@ export function AdminStudioModal({
             <div className="rounded-2xl bg-white/[0.04] border border-white/[0.11] p-4 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold uppercase tracking-wider text-[#64D2FF]">
                       Karuzela 5 slajdów · PL
                     </span>
+                    {publishedIds.has('daily-roundup') && (
+                      <span
+                        data-testid="daily-roundup-published-badge"
+                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-300"
+                      >
+                        ✓ Opublikowano
+                      </span>
+                    )}
                     <span className="text-[11px] text-slate-400">
                       Codzienny automat (15:00 UTC (16:00 zimą / 17:00 latem)) + ręczny start
                     </span>
@@ -1704,21 +1962,34 @@ export function AdminStudioModal({
                     Piłkarskie Podsumowanie Dnia
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Okładka + 3 najważniejsze tematy dnia po polsku + slajd CTA ({IG_HANDLE})
+                    Okładka + 3 najważniejsze tematy dnia po polsku + slajd CTA ({INSTAGRAM_HANDLE})
                   </p>
                 </div>
 
                 <button
                   type="button"
                   data-testid="publish-daily-roundup-btn"
-                  disabled={roundupStatus.state === 'publishing'}
+                  disabled={
+                    roundupStatus.state === 'publishing' ||
+                    publishingId === 'daily-roundup' ||
+                    publishedIds.has('daily-roundup')
+                  }
                   onClick={handlePublishDailyRoundup}
-                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 disabled:cursor-wait text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+                  className={`w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shrink-0 ${
+                    publishedIds.has('daily-roundup')
+                      ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 cursor-default'
+                      : 'bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 disabled:cursor-wait text-white cursor-pointer'
+                  }`}
                 >
-                  {roundupStatus.state === 'publishing' ? (
+                  {roundupStatus.state === 'publishing' || publishingId === 'daily-roundup' ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Publikuję 5 slajdów na IG...</span>
+                    </>
+                  ) : publishedIds.has('daily-roundup') ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>✓ Opublikowano</span>
                     </>
                   ) : (
                     <>
@@ -1789,7 +2060,7 @@ export function AdminStudioModal({
                   }`}
                 >
                   <Instagram className="w-3.5 h-3.5" />
-                  <span>Instagram ({IG_HANDLE})</span>
+                  <span>Instagram ({INSTAGRAM_HANDLE})</span>
                 </button>
                 <button
                   type="button"
@@ -1802,7 +2073,7 @@ export function AdminStudioModal({
                   }`}
                 >
                   <Film className="w-3.5 h-3.5" />
-                  <span>TikTok ({TIKTOK_HANDLE_PLAIN})</span>
+                  <span>TikTok ({TIKTOK_NAME})</span>
                 </button>
               </div>
             </div>
@@ -1815,6 +2086,11 @@ export function AdminStudioModal({
                     key={item.id}
                     item={item}
                     mode={exportMode}
+                    isPublishing={publishingId === item.id}
+                    isPublished={publishedIds.has(item.id)}
+                    onTryAcquirePublishLock={handleTryAcquirePublishLock}
+                    onReleasePublishLock={handleReleasePublishLock}
+                    onMarkPublished={handleMarkPublished}
                     onNotify={onNotify}
                     onUnauthorized={handleSessionExpired}
                   />
@@ -1828,16 +2104,17 @@ export function AdminStudioModal({
               </div>
             )}
 
-            {/* Collapsible Secondary Manual Picker */}
-            {allManualItems.length > dailyPack.length && (
+            {/* Collapsible Full News & Transfers List -> 1-Click Open SocialPackModal */}
+            {allManualItems.length > 0 && (
               <div className="rounded-2xl bg-white/[0.025] border border-white/[0.08] overflow-hidden">
                 <button
                   type="button"
+                  data-testid="admin-toggle-full-list"
                   onClick={() => setShowManualPicker((prev) => !prev)}
                   className="w-full min-h-[46px] px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
                 >
                   <span>
-                    Wybierz inny temat ręcznie ({allManualItems.length} dostępnych)
+                    Pełna lista newsów i transferów — otwórz Paczkę IG / TT ({allManualItems.length} dostępnych)
                   </span>
                   {showManualPicker ? (
                     <ChevronUp className="w-4 h-4" />
@@ -1848,12 +2125,59 @@ export function AdminStudioModal({
 
                 {showManualPicker && (
                   <div className="px-4 pb-4 space-y-4 border-t border-white/[0.07] pt-3.5">
+                    {onOpenSocialPack && (
+                      <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                        {[...newsItems, ...transferItems].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid="admin-full-list-item"
+                            onClick={() =>
+                              onOpenSocialPack({
+                                id: opt.id,
+                                title: opt.title,
+                                description: opt.description,
+                                summary: opt.subtitle,
+                                image: opt.imageUrl,
+                                url: opt.articleUrl,
+                                club: opt.clubName,
+                                accentHex: opt.accentHex,
+                                source: opt.sourceName,
+                                category: opt.category,
+                                badge: opt.badge,
+                                question: opt.question,
+                              })
+                            }
+                            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] hover:border-[#0A84FF]/45 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: opt.accentHex }}
+                                />
+                                <span className="truncate">{opt.badge}</span>
+                                <span>·</span>
+                                <span className="truncate text-slate-500">{opt.clubName}</span>
+                              </div>
+                              <p className="text-xs font-semibold text-white truncate mt-0.5">
+                                {opt.title}
+                              </p>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-lg bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold text-[#64D2FF] whitespace-nowrap shrink-0">
+                              Paczka IG / TT
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <select
                       value={manualItemId}
                       onChange={(e) => setManualItemId(e.target.value)}
                       className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#181B26] border border-white/[0.12] text-xs text-white outline-none focus:border-[#0A84FF]"
                     >
-                      <option value="">— Wybierz artykuł, transfer lub mecz —</option>
+                      <option value="">— Lub otwórz kartę podglądu poniżej —</option>
                       {allManualItems.map((opt) => (
                         <option key={opt.id} value={opt.id}>
                           [{opt.badge}] {opt.title.slice(0, 80)}
@@ -1865,6 +2189,11 @@ export function AdminStudioModal({
                       <DailyPostCard
                         item={selectedManualItem}
                         mode={exportMode}
+                        isPublishing={publishingId === selectedManualItem.id}
+                        isPublished={publishedIds.has(selectedManualItem.id)}
+                        onTryAcquirePublishLock={handleTryAcquirePublishLock}
+                        onReleasePublishLock={handleReleasePublishLock}
+                        onMarkPublished={handleMarkPublished}
                         onNotify={onNotify}
                         onUnauthorized={handleSessionExpired}
                       />

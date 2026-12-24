@@ -25,6 +25,36 @@ export function truncateWords(text: string, maxLen: number): string {
 }
 
 /**
+ * Fits text strictly within `maxChars` without ever cutting a word in half.
+ * Prefers ending cleanly at the last full sentence (`.`, `!`, `?`) within budget;
+ * otherwise cuts at the last complete word boundary and appends `…`.
+ */
+export function fitCleanText(text: string, maxChars: number): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxChars <= 0) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const windowSlice = cleaned.slice(0, maxChars);
+  const minSentenceCutoff = Math.floor(maxChars * 0.45);
+  let lastSentenceEnd = -1;
+  for (let i = windowSlice.length - 1; i >= minSentenceCutoff; i -= 1) {
+    const ch = windowSlice[i];
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const nextChar = cleaned[i + 1];
+      if (!nextChar || /\s/.test(nextChar)) {
+        lastSentenceEnd = i + 1;
+        break;
+      }
+    }
+  }
+  if (lastSentenceEnd > 0) {
+    return windowSlice.slice(0, lastSentenceEnd).trim();
+  }
+
+  return truncateWords(cleaned, maxChars);
+}
+
+/**
  * Builds up to 3 concise, non-redundant Polish bullet points for Slide 2.
  */
 export function buildCleanSlidePoints(

@@ -33,6 +33,11 @@ import {
   writeStudioAiCache,
   type TikTokDurationSec,
 } from '../../services/appleGraphicGenerator';
+import {
+  INSTAGRAM_HANDLE,
+  TIKTOK_NAME,
+  sanitizeTikTokCaption,
+} from '../../config/brand';
 import { copyTextToClipboard } from '../utils/qolUtilities';
 
 interface SocialStudioModalProps {
@@ -158,7 +163,9 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
   };
 
   const handleCopyTikTok = async () => {
-    const formatted = formatStudioTikTokScript(tiktokParts, posterLang, durationSec);
+    const formatted = sanitizeTikTokCaption(
+      formatStudioTikTokScript(tiktokParts, posterLang, durationSec)
+    );
     const ok = await copyTextToClipboard(formatted);
     if (ok) {
       setCopiedKey('tt');
@@ -194,10 +201,8 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
     if (isExportingPack) return;
     setIsExportingPack(true);
     setFormat('9:16');
-    const formattedScript = formatStudioTikTokScript(
-      tiktokParts,
-      posterLang,
-      durationSec
+    const formattedScript = sanitizeTikTokCaption(
+      formatStudioTikTokScript(tiktokParts, posterLang, durationSec)
     );
     const [copied, pngRes] = await Promise.all([
       copyTextToClipboard(formattedScript),
@@ -281,11 +286,14 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
         throw new Error(data.error || `HTTP ${res.status}`);
       }
 
-      const nextCaption = data.igCaption?.trim() || igCaption;
+      const rawCaption = data.igCaption?.trim() || igCaption;
+      const nextCaption = rawCaption
+        .replace(/@velogoal3k\b/gi, INSTAGRAM_HANDLE)
+        .replace(/@velogoal6\b/gi, TIKTOK_NAME);
       const nextScript: TikTokScriptParts = {
-        hook: data.hook?.trim() || tiktokParts.hook,
-        core: data.core?.trim() || tiktokParts.core,
-        cta: data.cta?.trim() || tiktokParts.cta,
+        hook: sanitizeTikTokCaption(data.hook?.trim() || tiktokParts.hook),
+        core: sanitizeTikTokCaption(data.core?.trim() || tiktokParts.core),
+        cta: sanitizeTikTokCaption(data.cta?.trim() || tiktokParts.cta),
       };
 
       setIgCaption(nextCaption);

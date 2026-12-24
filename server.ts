@@ -19,6 +19,7 @@ import {
   DEEP_ARTICLE_JSON_SCHEMA,
   normalizeDeepArticleResponse,
 } from './services/deepArticleEngine';
+import { handleEspnLeaders } from './api/_lib/espnFeed';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,25 +73,17 @@ async function startServer() {
     });
   });
 
-  // Free, zero-key, CORS-free 11-league, 5-day ESPN Soccer Scoreboard relay (10-min server cache)
-  const ESPN_LEAGUES = [
-    { leagueId: 'premier-league', slug: 'eng.1', label: 'ESPN Premier League' },
-    { leagueId: 'la-liga', slug: 'esp.1', label: 'ESPN La Liga' },
-    { leagueId: 'bundesliga', slug: 'ger.1', label: 'ESPN Bundesliga' },
-    { leagueId: 'serie-a', slug: 'ita.1', label: 'ESPN Serie A' },
-    { leagueId: 'ligue-1', slug: 'fra.1', label: 'ESPN Ligue 1' },
-    { leagueId: 'ucl', slug: 'uefa.champions', label: 'ESPN Champions League' },
-    { leagueId: 'europa-league', slug: 'uefa.europa', label: 'ESPN Europa League' },
-    { leagueId: 'conference-league', slug: 'uefa.europa.conf', label: 'ESPN Conference League' },
-    { leagueId: 'eredivisie', slug: 'ned.1', label: 'ESPN Eredivisie' },
-    { leagueId: 'liga-portugal', slug: 'por.1', label: 'ESPN Liga Portugal' },
-    { leagueId: 'ekstraklasa', slug: 'pol.1', label: 'ESPN Ekstraklasa' },
-  ] as const;
+  // Free, zero-key, CORS-free full-competition ESPN Soccer Scoreboard relay (10-min server cache)
+  const { ALL_COMPETITION_SLUGS, COMPETITIONS } = await import('./config/competitions');
+  const ESPN_LEAGUES = COMPETITIONS.map((c) => ({
+    leagueId: c.id,
+    slug: c.slug,
+    label: `ESPN ${c.nameEn}`,
+    category: c.category,
+    sortOrder: c.sortOrder,
+  }));
 
-  const ALLOWED_ESPN_SLUGS = new Set<string>([
-    ...ESPN_LEAGUES.map((l) => l.slug),
-    'pol.1',
-  ]);
+  const ALLOWED_ESPN_SLUGS = ALL_COMPETITION_SLUGS;
 
   function toWarsawDateKey(dateOrIso?: Date | string): string {
     if (!dateOrIso) return '';
@@ -202,36 +195,44 @@ async function startServer() {
       }
     };
 
+    const WOMENS_OR_YOUTH_RE =
+      /\b(women|women's|womens|wsl|nwsl|uwcl|lionesses|femeni|femenino|femenina|feminine|ladies|frauen|kobiet|kobieca|liga f|w-league|matildas|uswnt|girls|u-?17|u-?18|u-?19|u-?20|u-?21|u-?23|youth)\b/i;
+
     const fetchLeagueWindow = async (cfg: (typeof ESPN_LEAGUES)[number]) => {
       const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${cfg.slug}/scoreboard`;
 
-      // Strictly query the exact 7-day window (NEVER plain /scoreboard without ?dates=).
-      // Try combined range first; if ESPN rejects dash ranges (HTTP 400), fetch each of the 7 exact days in parallel.
       const rangeRes = await fetchJsonWithTimeout(
         `${base}?dates=${rangeParam}&limit=100`,
-        5500
+        4000
       );
 
-      let payloads: Array<{ leagues?: unknown[]; events?: Array<{ id?: string; date?: string }> }> = [];
+      let payloads: Array<{ leagues?: unknown[]; events?: Array<{ id?: string; date?: string; name?: string; competitions?: Array<{ competitors?: Array<{ team?: { displayName?: string; shortDisplayName?: string; name?: string } }> }> }> }> = [];
       if (rangeRes.data) {
-        payloads = [rangeRes.data];
-      } else {
-        const perDayResults = await Promise.all(
+        payloads = [rangeRes.data as (typeof payloads)[number]];
+      } else if (rangeRes.error?.includes('HTTP 404')) {
+        return null;
+      } else if (rangeRes.error?.includes('HTTP 400') && (cfg.category === 'league' || cfg.category === 'europe')) {
+        const perDayResults = await Promise.allSettled(
           dayParams.map((dayParam) =>
-            fetchJsonWithTimeout(`${base}?dates=${dayParam}&limit=100`, 5500)
+            fetchJsonWithTimeout(`${base}?dates=${dayParam}&limit=100`, 3500)
           )
         );
         payloads = perDayResults
-          .map((r) => r.data)
-          .filter((d): d is NonNullable<typeof d> => Boolean(d));
+          .map((r) => (r.status === 'fulfilled' ? r.value.data : null))
+          .filter((d): d is NonNullable<typeof d> => Boolean(d)) as typeof payloads;
         if (payloads.length === 0 && rangeRes.error) {
           diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
           return null;
         }
+      } else {
+        if (rangeRes.error && (cfg.category === 'league' || cfg.category === 'europe')) {
+          diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+        }
+        return null;
       }
 
       const seenEventIds = new Set<string>();
-      const windowedEvents: Array<{ id?: string; date?: string }> = [];
+      const windowedEvents: (typeof payloads)[number]['events'] = [];
       let leagueMeta: unknown[] = [];
 
       for (const payload of payloads) {
@@ -248,6 +249,12 @@ async function startServer() {
           const warsawDay = toWarsawDateKey(ev.date);
           if (!warsawDay || !dateKeySet.has(warsawDay)) continue;
 
+          // Strict men's-only filter
+          const teamNames = (ev.competitions?.[0]?.competitors ?? [])
+            .map((c) => c.team?.displayName || c.team?.shortDisplayName || c.team?.name || '')
+            .join(' ');
+          if (WOMENS_OR_YOUTH_RE.test(`${ev.name || ''} ${teamNames}`)) continue;
+
           if (id) seenEventIds.add(id);
           windowedEvents.push(ev);
         }
@@ -261,6 +268,7 @@ async function startServer() {
         leagueId: cfg.leagueId,
         slug: cfg.slug,
         label: cfg.label,
+        sortOrder: cfg.sortOrder,
         data: {
           leagues: leagueMeta,
           events: windowedEvents,
@@ -272,11 +280,33 @@ async function startServer() {
       ESPN_LEAGUES.map((cfg) => fetchLeagueWindow(cfg))
     );
 
+    const rawLeagues = settled
+      .filter(
+        (
+          r
+        ): r is PromiseFulfilledResult<NonNullable<Awaited<ReturnType<typeof fetchLeagueWindow>>>> =>
+          r.status === 'fulfilled' && Boolean(r.value)
+      )
+      .map((r) => r.value)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+
+    const globalSeen = new Set<string>();
     const leagues: Array<{ leagueId: string; slug: string; label: string; data: unknown }> = [];
-    for (const r of settled) {
-      if (r.status === 'fulfilled' && r.value) {
-        leagues.push(r.value);
-      }
+    for (const entry of rawLeagues) {
+      const deduped = (entry.data.events ?? []).filter((ev) => {
+        const id = String(ev.id ?? '').trim();
+        if (!id) return true;
+        if (globalSeen.has(id)) return false;
+        globalSeen.add(id);
+        return true;
+      });
+      if (deduped.length === 0) continue;
+      leagues.push({
+        leagueId: entry.leagueId,
+        slug: entry.slug,
+        label: entry.label,
+        data: { leagues: entry.data.leagues, events: deduped },
+      });
     }
 
     if (leagues.length > 0) {
@@ -321,7 +351,7 @@ async function startServer() {
         `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`,
         {
           signal: controller.signal,
-          headers: { 'User-Agent': 'PitchPulse/1.0' },
+          headers: { Accept: 'application/json' },
         }
       );
       if (!r.ok) {
@@ -338,454 +368,19 @@ async function startServer() {
     }
   });
 
-  // Free, zero-key ESPN League Player Leaders relay (30-min server cache per league)
-  interface ServerLeaderPlayer {
-    athleteId: string;
-    name: string;
-    shortName: string;
-    headshotUrl: string;
-    position?: string;
-    jersey?: string;
-    age?: number;
-    nationality?: string;
-    teamId: string;
-    teamName: string;
-    teamShortName: string;
-    teamLogoUrl?: string;
-    matches: number;
-    goals: number;
-    assists: number;
-    goalContributions: number;
-    yellowCards: number;
-    redCards: number;
-    shotsOnTarget?: number;
-    totalShots?: number;
-    accuratePasses?: number;
-    saves?: number;
-  }
-
-  const espnLeadersCache = new Map<
-    string,
-    { fetchedAt: number; seasonYear: number; players: ServerLeaderPlayer[] }
-  >();
-  const espnAthleteMetaCache = new Map<
-    string,
-    {
-      name: string;
-      shortName: string;
-      position?: string;
-      jersey?: string;
-      age?: number;
-      nationality?: string;
-      headshotHref?: string;
-    }
-  >();
-  const espnPlayerPhotoCache = new Map<string, string>();
-
+  // Free, zero-key ESPN League Player Leaders relay (3-tier fallback chain shared with Vercel serverless)
   app.get('/api/feeds/espn/leaders', async (req, res) => {
     const slug = typeof req.query.league === 'string' ? req.query.league.trim() : '';
     const force = req.query.force === '1';
 
-    if (!ALLOWED_ESPN_SLUGS.has(slug)) {
-      res.status(400).json({ ok: false, error: 'Unsupported ESPN league slug' });
-      return;
-    }
-
-    const cached = espnLeadersCache.get(slug);
-    if (!force && cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
-      res.json({
-        ok: true,
-        cached: true,
-        slug,
-        seasonYear: cached.seasonYear,
-        players: cached.players,
-      });
-      return;
-    }
-
-    const fetchJsonTimeout = async (url: string, timeoutMs = 5500): Promise<any | null> => {
-      const c = new AbortController();
-      const t = setTimeout(() => c.abort(), timeoutMs);
-      try {
-        const r = await fetch(url, {
-          signal: c.signal,
-          headers: { 'User-Agent': 'PitchPulse/1.0', Accept: 'application/json' },
-        });
-        if (!r.ok) return null;
-        return await r.json();
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(t);
-      }
-    };
-
-    try {
-      // Step 1: Probe byathlete endpoint (discovers currentSeason.year AND reads athletes if populated)
-      const byAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/soccer/${encodeURIComponent(
-        slug
-      )}/statistics/byathlete?limit=50&page=1`;
-      const byAthlete = await fetchJsonTimeout(byAthleteUrl, 5000);
-      const seasonYear = Number(byAthlete?.currentSeason?.year) || new Date().getUTCFullYear();
-
-      // Build fast teamId -> { name, shortName, logoUrl } map from standings cache (or quick fetch)
-      let standingsPayload: any = espnStandingsCache.get(slug)?.data ?? null;
-      if (!standingsPayload) {
-        standingsPayload = await fetchJsonTimeout(
-          `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`,
-          4500
-        );
-        if (standingsPayload) {
-          espnStandingsCache.set(slug, { fetchedAt: Date.now(), data: standingsPayload });
-        }
-      }
-
-      const teamMap = new Map<
-        string,
-        { teamName: string; teamShortName: string; teamLogoUrl?: string }
-      >();
-      const rawStandingEntries =
-        standingsPayload?.children?.[0]?.standings?.entries ??
-        standingsPayload?.standings?.entries ??
-        [];
-      if (Array.isArray(rawStandingEntries)) {
-        for (const entry of rawStandingEntries) {
-          const tid = String(entry?.team?.id ?? '');
-          if (!tid) continue;
-          teamMap.set(tid, {
-            teamName:
-              entry?.team?.displayName || entry?.team?.shortDisplayName || 'Club',
-            teamShortName:
-              entry?.team?.abbreviation ||
-              String(entry?.team?.shortDisplayName || 'FC').slice(0, 3).toUpperCase(),
-            teamLogoUrl:
-              entry?.team?.logos?.[0]?.href ||
-              `https://a.espncdn.com/i/teamlogos/soccer/500/${tid}.png`,
-          });
-        }
-      }
-
-      // Step 2: Fetch ESPN Core Season Leaders (goalsLeaders, assistsLeaders, yellowCards, redCards, shotsOnTarget, etc.)
-      let coreLeaders = await fetchJsonTimeout(
-        `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(
-          slug
-        )}/seasons/${seasonYear}/types/1/leaders`,
-        6000
-      );
-      if (!coreLeaders?.categories?.length && seasonYear > 2020) {
-        coreLeaders = await fetchJsonTimeout(
-          `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(
-            slug
-          )}/seasons/${seasonYear - 1}/types/1/leaders`,
-          5000
-        );
-      }
-
-      const categories: any[] = Array.isArray(coreLeaders?.categories)
-        ? coreLeaders.categories
-        : [];
-      if (categories.length === 0) {
-        res.json({ ok: true, cached: false, slug, seasonYear, players: [] });
-        return;
-      }
-
-      const extractIdFromRef = (ref?: string): string => {
-        if (!ref) return '';
-        const match = ref.match(/\/(\d+)(?:\?|$)/);
-        return match ? match[1] : '';
-      };
-
-      const parseShortTriple = (
-        shortVal?: string,
-        displayVal?: string
-      ): { matches?: number; goals?: number; assists?: number } => {
-        const src = `${shortVal ?? ''} ${displayVal ?? ''}`;
-        const mMatch = src.match(/(?:M|Matches):\s*(\d+)/i);
-        const gMatch = src.match(/(?:G|Goals):\s*(\d+)/i);
-        const aMatch = src.match(/(?:A|Assists):\s*(\d+)/i);
-        return {
-          matches: mMatch ? Number(mMatch[1]) : undefined,
-          goals: gMatch ? Number(gMatch[1]) : undefined,
-          assists: aMatch ? Number(aMatch[1]) : undefined,
-        };
-      };
-
-      interface AccPlayer {
-        athleteId: string;
-        athleteRef: string;
-        teamId: string;
-        teamRef: string;
-        matches: number;
-        goals: number;
-        assists: number;
-        yellowCards: number;
-        redCards: number;
-        shotsOnTarget?: number;
-        totalShots?: number;
-        accuratePasses?: number;
-        saves?: number;
-      }
-
-      const accMap = new Map<string, AccPlayer>();
-
-      const upsertLeader = (
-        leader: any,
-        catName: string
-      ) => {
-        const athleteRef = String(leader?.athlete?.$ref ?? '').replace(
-          /^http:\/\//i,
-          'https://'
-        );
-        const teamRef = String(leader?.team?.$ref ?? '').replace(
-          /^http:\/\//i,
-          'https://'
-        );
-        const athleteId = extractIdFromRef(athleteRef);
-        const teamId = extractIdFromRef(teamRef);
-        if (!athleteId) return;
-
-        let cur = accMap.get(athleteId);
-        if (!cur) {
-          cur = {
-            athleteId,
-            athleteRef,
-            teamId,
-            teamRef,
-            matches: 0,
-            goals: 0,
-            assists: 0,
-            yellowCards: 0,
-            redCards: 0,
-          };
-          accMap.set(athleteId, cur);
-        }
-        if (!cur.teamId && teamId) cur.teamId = teamId;
-        if (!cur.teamRef && teamRef) cur.teamRef = teamRef;
-
-        const val = Number.isFinite(Number(leader?.value))
-          ? Math.round(Number(leader.value))
-          : 0;
-        const triple = parseShortTriple(
-          leader?.shortDisplayValue,
-          leader?.displayValue
-        );
-        if (typeof triple.matches === 'number' && triple.matches > cur.matches) {
-          cur.matches = triple.matches;
-        }
-        if (typeof triple.goals === 'number' && triple.goals > cur.goals) {
-          cur.goals = triple.goals;
-        }
-        if (typeof triple.assists === 'number' && triple.assists > cur.assists) {
-          cur.assists = triple.assists;
-        }
-
-        if (catName === 'goalsLeaders' || catName === 'goals') {
-          cur.goals = Math.max(cur.goals, val);
-        } else if (catName === 'assistsLeaders' || catName === 'assists') {
-          cur.assists = Math.max(cur.assists, val);
-        } else if (catName === 'yellowCards') {
-          cur.yellowCards = Math.max(cur.yellowCards, val);
-        } else if (catName === 'redCards') {
-          cur.redCards = Math.max(cur.redCards, val);
-        } else if (catName === 'shotsOnTarget') {
-          cur.shotsOnTarget = Math.max(cur.shotsOnTarget ?? 0, val);
-        } else if (catName === 'totalShots') {
-          cur.totalShots = Math.max(cur.totalShots ?? 0, val);
-        } else if (catName === 'accuratePasses') {
-          cur.accuratePasses = Math.max(cur.accuratePasses ?? 0, val);
-        } else if (catName === 'saves') {
-          cur.saves = Math.max(cur.saves ?? 0, val);
-        }
-      };
-
-      const primaryCats = new Set([
-        'goalsLeaders',
-        'assistsLeaders',
-        'yellowCards',
-        'redCards',
-      ]);
-      const bonusCats = new Set([
-        'shotsOnTarget',
-        'totalShots',
-        'accuratePasses',
-        'saves',
-      ]);
-
-      // First collect primary categories (top 20 per category)
-      for (const cat of categories) {
-        if (!primaryCats.has(cat?.name)) continue;
-        const leaders = Array.isArray(cat.leaders) ? cat.leaders.slice(0, 20) : [];
-        for (const l of leaders) upsertLeader(l, cat.name);
-      }
-
-      // Enrich already-discovered players with bonus stats (no extra athlete fetches)
-      for (const cat of categories) {
-        if (!bonusCats.has(cat?.name)) continue;
-        const leaders = Array.isArray(cat.leaders) ? cat.leaders : [];
-        for (const l of leaders) {
-          const aid = extractIdFromRef(l?.athlete?.$ref);
-          if (aid && accMap.has(aid)) {
-            upsertLeader(l, cat.name);
-          }
-        }
-      }
-
-      const accList = [...accMap.values()].slice(0, 65);
-
-      // Resolve missing athlete metadata in parallel batches of 15
-      const missingAthletes = accList.filter(
-        (p) => p.athleteRef && !espnAthleteMetaCache.has(p.athleteId)
-      );
-      const BATCH_SIZE = 16;
-      for (let i = 0; i < missingAthletes.length; i += BATCH_SIZE) {
-        const batch = missingAthletes.slice(i, i + BATCH_SIZE);
-        await Promise.allSettled(
-          batch.map(async (p) => {
-            const aj = await fetchJsonTimeout(p.athleteRef, 3500);
-            if (!aj) return;
-            const displayName = String(
-              aj.displayName || aj.fullName || aj.shortName || ''
-            ).trim();
-            if (!displayName) return;
-            espnAthleteMetaCache.set(p.athleteId, {
-              name: displayName,
-              shortName: String(aj.shortName || displayName).trim(),
-              position:
-                typeof aj.position === 'string'
-                  ? aj.position
-                  : aj.position?.displayName || aj.position?.abbreviation,
-              jersey: aj.jersey ? String(aj.jersey) : undefined,
-              age: typeof aj.age === 'number' ? aj.age : undefined,
-              nationality:
-                typeof aj.citizenship === 'string' ? aj.citizenship : undefined,
-              headshotHref:
-                typeof aj.headshot?.href === 'string' ? aj.headshot.href : undefined,
-            });
-          })
-        );
-      }
-
-      // Resolve real player headshots via free Wikipedia REST summary (cached in server memory)
-      // for top leaders so avatars show real portraits with ZERO 404 console errors.
-      const photoTargets = accList
-        .map((p) => ({
-          id: p.athleteId,
-          meta: espnAthleteMetaCache.get(p.athleteId),
-          score: p.goals * 2 + p.assists * 2 + p.yellowCards + p.redCards * 3,
-        }))
-        .filter((x) => x.meta?.name && !x.meta.headshotHref && !espnPlayerPhotoCache.has(x.meta.name))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 32);
-
-      const PHOTO_BATCH = 12;
-      for (let i = 0; i < photoTargets.length; i += PHOTO_BATCH) {
-        const batch = photoTargets.slice(i, i + PHOTO_BATCH);
-        await Promise.allSettled(
-          batch.map(async ({ meta }) => {
-            if (!meta?.name) return;
-            const slugTitle = encodeURIComponent(meta.name.trim().replace(/\s+/g, '_'));
-            const wikiJson = await fetchJsonTimeout(
-              `https://en.wikipedia.org/api/rest_v1/page/summary/${slugTitle}`,
-              2400
-            );
-            const desc = String(wikiJson?.description ?? wikiJson?.extract ?? '').toLowerCase();
-            const isFootballer =
-              !desc ||
-              /football|soccer|midfielder|forward|striker|defender|goalkeeper|winger|player|athlete|sport/.test(
-                desc
-              );
-            const thumb = wikiJson?.thumbnail?.source;
-            if (isFootballer && typeof thumb === 'string' && thumb.startsWith('http')) {
-              espnPlayerPhotoCache.set(meta.name, thumb);
-            } else {
-              espnPlayerPhotoCache.set(meta.name, '');
-            }
-          })
-        );
-      }
-
-      // Resolve any teamId not found in standings cache
-      const missingTeamIds = [
-        ...new Set(
-          accList
-            .filter((p) => p.teamId && p.teamRef && !teamMap.has(p.teamId))
-            .map((p) => `${p.teamId}::${p.teamRef}`)
-        ),
-      ].slice(0, 12);
-      if (missingTeamIds.length > 0) {
-        await Promise.allSettled(
-          missingTeamIds.map(async (entry) => {
-            const [tid, ref] = entry.split('::');
-            const tj = await fetchJsonTimeout(ref, 3000);
-            if (!tj) return;
-            teamMap.set(tid, {
-              teamName: tj.displayName || tj.shortDisplayName || 'Club',
-              teamShortName:
-                tj.abbreviation ||
-                String(tj.shortDisplayName || 'FC').slice(0, 3).toUpperCase(),
-              teamLogoUrl:
-                tj.logos?.[0]?.href ||
-                `https://a.espncdn.com/i/teamlogos/soccer/500/${tid}.png`,
-            });
-          })
-        );
-      }
-
-      const players: ServerLeaderPlayer[] = [];
-      for (const acc of accList) {
-        const meta = espnAthleteMetaCache.get(acc.athleteId);
-        if (!meta?.name) continue;
-        const team = teamMap.get(acc.teamId);
-        const resolvedPhoto =
-          meta.headshotHref || espnPlayerPhotoCache.get(meta.name) || '';
-        players.push({
-          athleteId: acc.athleteId,
-          name: meta.name,
-          shortName: meta.shortName,
-          headshotUrl: resolvedPhoto,
-          position: meta.position,
-          jersey: meta.jersey,
-          age: meta.age,
-          nationality: meta.nationality,
-          teamId: acc.teamId,
-          teamName: team?.teamName ?? 'Club',
-          teamShortName: team?.teamShortName ?? 'FC',
-          teamLogoUrl:
-            team?.teamLogoUrl ??
-            (acc.teamId
-              ? `https://a.espncdn.com/i/teamlogos/soccer/500/${acc.teamId}.png`
-              : undefined),
-          matches: acc.matches,
-          goals: acc.goals,
-          assists: acc.assists,
-          goalContributions: acc.goals + acc.assists,
-          yellowCards: acc.yellowCards,
-          redCards: acc.redCards,
-          shotsOnTarget: acc.shotsOnTarget,
-          totalShots: acc.totalShots,
-          accuratePasses: acc.accuratePasses,
-          saves: acc.saves,
-        });
-      }
-
-      if (players.length > 0) {
-        espnLeadersCache.set(slug, {
-          fetchedAt: Date.now(),
-          seasonYear,
-          players,
-        });
-      }
-
-      res.json({
-        ok: true,
-        cached: false,
-        slug,
-        seasonYear,
-        players,
-      });
-    } catch {
-      res.json({ ok: false, slug, seasonYear: new Date().getUTCFullYear(), players: [] });
-    }
+    const result = await handleEspnLeaders(slug, force);
+    res.setHeader(
+      'Cache-Control',
+      force || result.status !== 200
+        ? 'no-store'
+        : 'public, s-maxage=900, stale-while-revalidate=1800'
+    );
+    res.status(result.status).json(result.payload);
   });
 
   // Free, zero-key ESPN Event Summary & Team Schedule relays for pure-math Sofascore analytics

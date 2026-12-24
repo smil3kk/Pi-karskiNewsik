@@ -16,20 +16,21 @@ import {
   type EspnStandingsPayload,
 } from './directFeeds';
 import { getClubCrestUrl } from '../config/crests';
+import { formatSeasonLabel } from '../config/competitions';
 import { resolveClubId } from '../src/utils/clubResolver';
 
 /* -------------------------------------------------------------------------- */
 /*  Live League Standings & League Leaders Engine (100% Free ESPN, Zero AI)   */
 /* -------------------------------------------------------------------------- */
 
-export const LIVE_STANDINGS_CACHE_PREFIX = 'pitchpulse_live_standings_v2_';
+export const LIVE_STANDINGS_CACHE_PREFIX = 'pitchpulse_live_standings_v3_';
 export const LIVE_STANDINGS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-export const LEAGUE_LEADERS_CACHE_PREFIX = 'pitchpulse_espn_leaders_v1_';
+export const LEAGUE_LEADERS_CACHE_PREFIX = 'pitchpulse_espn_leaders_v2_';
 export const LEAGUE_LEADERS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
- * The 7 flagship competitions for the "Tabele i Liderzy" horizontal selector.
+ * Flagship competitions for the "Tabele i Liderzy" horizontal selector.
  */
 export const TABLES_LEADERS_LEAGUES: LeagueMeta[] = [
   { ...LEAGUES_BY_ID['premier-league'], espnSlug: 'eng.1' },
@@ -39,6 +40,8 @@ export const TABLES_LEADERS_LEAGUES: LeagueMeta[] = [
   { ...LEAGUES_BY_ID['ligue-1'], espnSlug: 'fra.1' },
   { ...LEAGUES_BY_ID['ucl'], espnSlug: 'uefa.champions' },
   { ...LEAGUES_BY_ID['ekstraklasa'], espnSlug: 'pol.1' },
+  { ...LEAGUES_BY_ID['saudi-pro-league'], espnSlug: 'ksa.1' },
+  { ...LEAGUES_BY_ID['mls'], espnSlug: 'usa.1' },
 ];
 
 export function getTablesLeagueSlug(leagueId: Exclude<LeagueId, 'all'>): string | null {
@@ -150,138 +153,157 @@ export function applyLiveMatchesToStandings(
 
   const livePicks = leaguePicks.filter((p) => p.matchState === 'in');
 
-  // Preserve original pre-live ranks cleanly
-  const baseRows: StandingRow[] = standings.entries.map((entry, idx) => ({
-    ...entry,
-    preLiveRank: entry.rank || idx + 1,
-    form: findFormForRow(entry),
-    isLive: false,
-    liveRankDelta: 0,
-    liveScoreLabel: undefined,
-    liveClock: undefined,
-    liveOutcome: undefined,
-    liveOpponentName: undefined,
-  }));
+  const computeTableRows = (
+    rawEntries: StandingRow[]
+  ): { rows: StandingRow[]; matchedLiveIds: Set<string> } => {
+    const baseRows: StandingRow[] = rawEntries.map((entry, idx) => ({
+      ...entry,
+      preLiveRank: entry.rank || idx + 1,
+      form: findFormForRow(entry),
+      isLive: false,
+      liveRankDelta: 0,
+      liveScoreLabel: undefined,
+      liveClock: undefined,
+      liveOutcome: undefined,
+      liveOpponentName: undefined,
+    }));
 
-  if (livePicks.length === 0) {
+    const matchedLiveIds = new Set<string>();
+    if (livePicks.length === 0) {
+      return { rows: baseRows, matchedLiveIds };
+    }
+
+    for (const liveMatch of livePicks) {
+      const homeGoals = parseGoalNumber(liveMatch.homeScore);
+      const awayGoals = parseGoalNumber(liveMatch.awayScore);
+      const scoreLabel = `${homeGoals}:${awayGoals}`;
+      const clock =
+        liveMatch.liveClock && liveMatch.liveClock !== "0'"
+          ? liveMatch.liveClock.trim()
+          : 'LIVE';
+
+      const homeIdx = baseRows.findIndex((r) =>
+        teamRowMatchesSide(
+          r,
+          liveMatch.homeTeamEspnId,
+          liveMatch.homeTeamName,
+          liveMatch.homeClubId
+        )
+      );
+      const awayIdx = baseRows.findIndex((r) =>
+        teamRowMatchesSide(
+          r,
+          liveMatch.awayTeamEspnId,
+          liveMatch.awayTeamName,
+          liveMatch.awayClubId
+        )
+      );
+
+      if (homeIdx === -1 && awayIdx === -1) continue;
+      matchedLiveIds.add(liveMatch.id);
+
+      if (homeIdx !== -1) {
+        const row = baseRows[homeIdx];
+        const homeOutcome: 'W' | 'D' | 'L' =
+          homeGoals > awayGoals ? 'W' : homeGoals === awayGoals ? 'D' : 'L';
+        const ptsDelta = homeOutcome === 'W' ? 3 : homeOutcome === 'D' ? 1 : 0;
+        const newGF = row.goalsFor + homeGoals;
+        const newGA = row.goalsAgainst + awayGoals;
+        baseRows[homeIdx] = {
+          ...row,
+          played: row.played + 1,
+          wins: row.wins + (homeOutcome === 'W' ? 1 : 0),
+          draws: row.draws + (homeOutcome === 'D' ? 1 : 0),
+          losses: row.losses + (homeOutcome === 'L' ? 1 : 0),
+          goalsFor: newGF,
+          goalsAgainst: newGA,
+          goalDiff: newGF - newGA,
+          points: row.points + ptsDelta,
+          isLive: true,
+          liveScoreLabel: scoreLabel,
+          liveClock: clock,
+          liveOutcome: homeOutcome,
+          liveOpponentName: liveMatch.awayTeamName ?? liveMatch.awayClubId,
+        };
+      }
+
+      if (awayIdx !== -1) {
+        const row = baseRows[awayIdx];
+        const awayOutcome: 'W' | 'D' | 'L' =
+          awayGoals > homeGoals ? 'W' : awayGoals === homeGoals ? 'D' : 'L';
+        const ptsDelta = awayOutcome === 'W' ? 3 : awayOutcome === 'D' ? 1 : 0;
+        const newGF = row.goalsFor + awayGoals;
+        const newGA = row.goalsAgainst + homeGoals;
+        baseRows[awayIdx] = {
+          ...row,
+          played: row.played + 1,
+          wins: row.wins + (awayOutcome === 'W' ? 1 : 0),
+          draws: row.draws + (awayOutcome === 'D' ? 1 : 0),
+          losses: row.losses + (awayOutcome === 'L' ? 1 : 0),
+          goalsFor: newGF,
+          goalsAgainst: newGA,
+          goalDiff: newGF - newGA,
+          points: row.points + ptsDelta,
+          isLive: true,
+          liveScoreLabel: scoreLabel,
+          liveClock: clock,
+          liveOutcome: awayOutcome,
+          liveOpponentName: liveMatch.homeTeamName ?? liveMatch.homeClubId,
+        };
+      }
+    }
+
+    const originalZonesByRank = new Map(
+      rawEntries.map((e, idx) => [e.rank || idx + 1, e.zone])
+    );
+
+    const resorted = [...baseRows]
+      .sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.goalDiff !== a.goalDiff) return b.goalDiff - a.goalDiff;
+        if (b.goalsFor !== a.goalsFor) return b.goalsFor - a.goalsFor;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return (a.preLiveRank ?? a.rank) - (b.preLiveRank ?? b.rank);
+      })
+      .map((row, idx) => {
+        const newRank = idx + 1;
+        const preRank = row.preLiveRank ?? row.rank;
+        return {
+          ...row,
+          rank: newRank,
+          zone: originalZonesByRank.get(newRank) ?? row.zone,
+          liveRankDelta: preRank - newRank,
+        };
+      });
+
+    return { rows: resorted, matchedLiveIds };
+  };
+
+  if (standings.groups && standings.groups.length > 1) {
+    const allLiveIds = new Set<string>();
+    const updatedGroups = standings.groups.map((group) => {
+      const { rows, matchedLiveIds } = computeTableRows(group.entries);
+      for (const id of matchedLiveIds) allLiveIds.add(id);
+      return { name: group.name, entries: rows };
+    });
     return {
-      standings: { ...standings, entries: baseRows },
-      liveMatchCount: 0,
+      standings: {
+        ...standings,
+        groups: updatedGroups,
+        entries: updatedGroups.flatMap((g) => g.entries),
+      },
+      liveMatchCount: allLiveIds.size,
     };
   }
 
-  let appliedMatches = 0;
-
-  for (const liveMatch of livePicks) {
-    const homeGoals = parseGoalNumber(liveMatch.homeScore);
-    const awayGoals = parseGoalNumber(liveMatch.awayScore);
-    const scoreLabel = `${homeGoals}:${awayGoals}`;
-    const clock =
-      liveMatch.liveClock && liveMatch.liveClock !== "0'"
-        ? liveMatch.liveClock.trim()
-        : 'LIVE';
-
-    const homeIdx = baseRows.findIndex((r) =>
-      teamRowMatchesSide(
-        r,
-        liveMatch.homeTeamEspnId,
-        liveMatch.homeTeamName,
-        liveMatch.homeClubId
-      )
-    );
-    const awayIdx = baseRows.findIndex((r) =>
-      teamRowMatchesSide(
-        r,
-        liveMatch.awayTeamEspnId,
-        liveMatch.awayTeamName,
-        liveMatch.awayClubId
-      )
-    );
-
-    if (homeIdx === -1 && awayIdx === -1) continue;
-    appliedMatches += 1;
-
-    if (homeIdx !== -1) {
-      const row = baseRows[homeIdx];
-      const homeOutcome: 'W' | 'D' | 'L' =
-        homeGoals > awayGoals ? 'W' : homeGoals === awayGoals ? 'D' : 'L';
-      const ptsDelta = homeOutcome === 'W' ? 3 : homeOutcome === 'D' ? 1 : 0;
-      const newGF = row.goalsFor + homeGoals;
-      const newGA = row.goalsAgainst + awayGoals;
-      baseRows[homeIdx] = {
-        ...row,
-        played: row.played + 1,
-        wins: row.wins + (homeOutcome === 'W' ? 1 : 0),
-        draws: row.draws + (homeOutcome === 'D' ? 1 : 0),
-        losses: row.losses + (homeOutcome === 'L' ? 1 : 0),
-        goalsFor: newGF,
-        goalsAgainst: newGA,
-        goalDiff: newGF - newGA,
-        points: row.points + ptsDelta,
-        isLive: true,
-        liveScoreLabel: scoreLabel,
-        liveClock: clock,
-        liveOutcome: homeOutcome,
-        liveOpponentName: liveMatch.awayTeamName ?? liveMatch.awayClubId,
-      };
-    }
-
-    if (awayIdx !== -1) {
-      const row = baseRows[awayIdx];
-      const awayOutcome: 'W' | 'D' | 'L' =
-        awayGoals > homeGoals ? 'W' : awayGoals === homeGoals ? 'D' : 'L';
-      const ptsDelta = awayOutcome === 'W' ? 3 : awayOutcome === 'D' ? 1 : 0;
-      const newGF = row.goalsFor + awayGoals;
-      const newGA = row.goalsAgainst + homeGoals;
-      baseRows[awayIdx] = {
-        ...row,
-        played: row.played + 1,
-        wins: row.wins + (awayOutcome === 'W' ? 1 : 0),
-        draws: row.draws + (awayOutcome === 'D' ? 1 : 0),
-        losses: row.losses + (awayOutcome === 'L' ? 1 : 0),
-        goalsFor: newGF,
-        goalsAgainst: newGA,
-        goalDiff: newGF - newGA,
-        points: row.points + ptsDelta,
-        isLive: true,
-        liveScoreLabel: scoreLabel,
-        liveClock: clock,
-        liveOutcome: awayOutcome,
-        liveOpponentName: liveMatch.homeTeamName ?? liveMatch.homeClubId,
-      };
-    }
-  }
-
-  // Re-sort dynamically using standard football tiebreakers (Pts -> GD -> GF -> Wins -> Pre-rank)
-  const originalZonesByRank = new Map(
-    standings.entries.map((e, idx) => [e.rank || idx + 1, e.zone])
-  );
-
-  const resorted = [...baseRows]
-    .sort((a, b) => {
-      if (b.points !== a.points) return b.points - a.points;
-      if (b.goalDiff !== a.goalDiff) return b.goalDiff - a.goalDiff;
-      if (b.goalsFor !== a.goalsFor) return b.goalsFor - a.goalsFor;
-      if (b.wins !== a.wins) return b.wins - a.wins;
-      return (a.preLiveRank ?? a.rank) - (b.preLiveRank ?? b.rank);
-    })
-    .map((row, idx) => {
-      const newRank = idx + 1;
-      const preRank = row.preLiveRank ?? row.rank;
-      return {
-        ...row,
-        rank: newRank,
-        zone: originalZonesByRank.get(newRank) ?? row.zone,
-        liveRankDelta: preRank - newRank, // positive => climbed up (↑), negative => dropped (↓)
-      };
-    });
+  const { rows, matchedLiveIds } = computeTableRows(standings.entries);
 
   return {
     standings: {
       ...standings,
-      entries: resorted,
+      entries: rows,
     },
-    liveMatchCount: appliedMatches,
+    liveMatchCount: matchedLiveIds.size,
   };
 }
 
@@ -703,14 +725,21 @@ export async function fetchLeagueLeaders(
 
   if (!options?.forceRefresh) {
     const cached = readLeagueLeadersCache(slug);
-    if (cached) return cached;
+    if (cached && cached.players.length > 0) return cached;
   }
 
-  // Primary: same-origin Express relay
+  const normalizePlayer = (p: LeagueLeaderPlayer): LeagueLeaderPlayer => ({
+    ...p,
+    headshotUrl: typeof p.headshotUrl === 'string' ? p.headshotUrl : '',
+    teamLogoUrl: getClubCrestUrl(p.teamId, p.teamLogoUrl, p.teamName),
+    goalContributions: p.goals + p.assists,
+  });
+
+  // Primary: same-origin server endpoint (/api/feeds/espn/leaders — 3-tier ESPN fallback chain)
   if (typeof window !== 'undefined') {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
+      const timer = setTimeout(() => controller.abort(), 11000);
       try {
         const res = await fetch(
           `/api/feeds/espn/leaders?league=${encodeURIComponent(slug)}${
@@ -722,23 +751,42 @@ export async function fetchLeagueLeaders(
           const json = (await res.json()) as {
             ok?: boolean;
             seasonYear?: number;
+            seasonLabel?: string;
             players?: LeagueLeaderPlayer[];
+            scorers?: LeagueLeaderPlayer[];
+            assists?: LeagueLeaderPlayer[];
+            canadian?: LeagueLeaderPlayer[];
+            cards?: LeagueLeaderPlayer[];
           };
           if (json.ok && Array.isArray(json.players)) {
-            const normalizedPlayers = json.players.map((p) => ({
-              ...p,
-              headshotUrl: typeof p.headshotUrl === 'string' ? p.headshotUrl : '',
-              teamLogoUrl: getClubCrestUrl(p.teamId, p.teamLogoUrl, p.teamName),
-              goalContributions: p.goals + p.assists,
-            }));
+            const seasonYear = Number(json.seasonYear) || new Date().getUTCFullYear();
+            const normalizedPlayers = json.players.map(normalizePlayer);
             const result: LeagueLeadersData = {
               leagueId,
               slug,
-              seasonYear: Number(json.seasonYear) || new Date().getUTCFullYear(),
+              seasonYear,
+              seasonLabel:
+                typeof json.seasonLabel === 'string' && json.seasonLabel.trim()
+                  ? json.seasonLabel.trim()
+                  : formatSeasonLabel(slug, seasonYear),
               fetchedAt: new Date().toISOString(),
               players: normalizedPlayers,
+              scorers: Array.isArray(json.scorers)
+                ? json.scorers.map(normalizePlayer)
+                : undefined,
+              assists: Array.isArray(json.assists)
+                ? json.assists.map(normalizePlayer)
+                : undefined,
+              canadian: Array.isArray(json.canadian)
+                ? json.canadian.map(normalizePlayer)
+                : undefined,
+              cards: Array.isArray(json.cards)
+                ? json.cards.map(normalizePlayer)
+                : undefined,
             };
-            writeLeagueLeadersCache(result);
+            if (normalizedPlayers.length > 0) {
+              writeLeagueLeadersCache(result);
+            }
             return result;
           }
         }
@@ -753,20 +801,26 @@ export async function fetchLeagueLeaders(
   // Fallback: direct ESPN byathlete endpoint via fetchJsonSafe
   const byAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/soccer/${encodeURIComponent(
     slug
-  )}/statistics/byathlete?limit=50&page=1`;
+  )}/statistics/byathlete?region=us&lang=en&contentorigin=espn&isqualified=false&page=1&limit=50&sort=offensive.totalGoals:desc`;
   const { data } = await fetchJsonSafe<EspnByAthletePayload>(byAthleteUrl, 7000);
   if (data) {
     const parsed = parseEspnByAthletePayload(data, leagueId, slug);
     if (parsed && parsed.players.length > 0) {
-      writeLeagueLeadersCache(parsed);
-      return parsed;
+      const enriched: LeagueLeadersData = {
+        ...parsed,
+        seasonLabel: formatSeasonLabel(slug, parsed.seasonYear),
+      };
+      writeLeagueLeadersCache(enriched);
+      return enriched;
     }
   }
 
+  const nowYear = new Date().getUTCFullYear();
   const emptyResult: LeagueLeadersData = {
     leagueId,
     slug,
-    seasonYear: new Date().getUTCFullYear(),
+    seasonYear: nowYear,
+    seasonLabel: formatSeasonLabel(slug, nowYear),
     fetchedAt: new Date().toISOString(),
     players: [],
   };

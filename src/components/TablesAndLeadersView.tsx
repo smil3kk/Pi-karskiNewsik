@@ -44,6 +44,7 @@ import { AppleSegmentedControl } from './ui/AppleSegmentedControl';
 import { Shimmer } from './ui/Skeletons';
 import { ClubStatsModal } from './modals/ClubStatsModal';
 import { PlayerStatsModal } from './modals/PlayerStatsModal';
+import { formatSeasonLabel } from '../../config/competitions';
 
 interface TablesAndLeadersViewProps {
   lang: Language;
@@ -329,7 +330,19 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
 
   const activeLeadersData = leadersByLeague[activeLeagueId] ?? null;
   const sortedLeaders = useMemo(() => {
-    if (!activeLeadersData || activeLeadersData.players.length === 0) return [];
+    if (!activeLeadersData) return [];
+    const precomputed =
+      leaderCategory === 'goals'
+        ? activeLeadersData.scorers
+        : leaderCategory === 'assists'
+          ? activeLeadersData.assists
+          : leaderCategory === 'ga'
+            ? activeLeadersData.canadian
+            : activeLeadersData.cards;
+    if (Array.isArray(precomputed) && precomputed.length > 0) {
+      return precomputed.slice(0, 20);
+    }
+    if (activeLeadersData.players.length === 0) return [];
     return sortLeagueLeadersByCategory(activeLeadersData.players, leaderCategory, 20);
   }, [activeLeadersData, leaderCategory]);
 
@@ -567,185 +580,224 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table
-                data-testid="live-standings-table"
-                className="w-full border-collapse text-left"
-              >
-                <thead>
-                  <tr className="border-b border-black/[0.06] dark:border-white/[0.06] text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93] bg-black/[0.015] dark:bg-white/[0.02]">
-                    <th className="py-2.5 pl-3 pr-2 w-12">#</th>
-                    <th className="py-2.5 px-2 min-w-[165px]">
-                      {lang === 'pl' ? 'Drużyna' : 'Team'}
-                    </th>
-                    <th className="py-2.5 px-2 text-right w-9">M</th>
-                    <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
-                      {lang === 'pl' ? 'W' : 'W'}
-                    </th>
-                    <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
-                      {lang === 'pl' ? 'R' : 'D'}
-                    </th>
-                    <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
-                      {lang === 'pl' ? 'P' : 'L'}
-                    </th>
-                    <th className="py-2.5 px-2 text-right w-16 hidden md:table-cell">
-                      {lang === 'pl' ? 'Bramki' : 'Goals'}
-                    </th>
-                    <th className="py-2.5 px-2 text-right w-12">+/-</th>
-                    <th className="py-2.5 pl-2 pr-3 sm:pr-4 text-right w-12">
-                      {lang === 'pl' ? 'Pkt' : 'Pts'}
-                    </th>
-                    {hasAnyFormData && (
-                      <th className="py-2.5 pl-2 pr-4 text-right w-24 hidden lg:table-cell">
-                        {lang === 'pl' ? 'Forma' : 'Form'}
-                      </th>
+              {(activeStandings.groups && activeStandings.groups.length > 1
+                ? activeStandings.groups
+                : [{ name: '', entries: activeStandings.entries }]
+              ).map((group, groupIdx) => {
+                const localizeGroupName = (raw: string) => {
+                  if (!raw) return '';
+                  if (lang === 'pl') {
+                    if (/eastern\s+conference/i.test(raw)) return 'Konferencja Wschodnia';
+                    if (/western\s+conference/i.test(raw)) return 'Konferencja Zachodnia';
+                  }
+                  return raw;
+                };
+                const displayGroupName = localizeGroupName(group.name);
+
+                return (
+                  <div
+                    key={`${activeStandings.slug}-group-${groupIdx}-${group.name}`}
+                    className={
+                      groupIdx > 0
+                        ? 'border-t border-black/[0.08] dark:border-white/[0.08]'
+                        : undefined
+                    }
+                  >
+                    {displayGroupName && (
+                      <div className="px-4 sm:px-6 py-2 bg-black/[0.025] dark:bg-white/[0.03] border-b border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#515154] dark:text-[#A1A1AA]">
+                          {displayGroupName}
+                        </span>
+                        <span className="font-mono-num text-[10px] font-semibold text-[#86868B] dark:text-[#71717A]">
+                          {group.entries.length}{' '}
+                          {lang === 'pl' ? 'drużyn' : 'teams'}
+                        </span>
+                      </div>
                     )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.06] text-xs sm:text-[13.5px]">
-                  {activeStandings.entries.map((row) => {
-                    const followed = isFollowedStandingsClub(row, followedClubIds);
-                    const gdStr =
-                      row.goalDiff > 0 ? `+${row.goalDiff}` : String(row.goalDiff);
-                    const gdTone =
-                      row.goalDiff > 0
-                        ? 'text-[#1C8D3E] dark:text-[#30D158]'
-                        : row.goalDiff < 0
-                          ? 'text-[#D70039] dark:text-[#FF375F]'
-                          : 'text-[#6E6E73] dark:text-[#8E8E93]';
+                    <table
+                      data-testid={
+                        groupIdx === 0 ? 'live-standings-table' : `live-standings-table-${groupIdx}`
+                      }
+                      className="w-full border-collapse text-left"
+                    >
+                      <thead>
+                        <tr className="border-b border-black/[0.06] dark:border-white/[0.06] text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93] bg-black/[0.015] dark:bg-white/[0.02]">
+                          <th className="py-2.5 pl-3 pr-2 w-12">#</th>
+                          <th className="py-2.5 px-2 min-w-[165px]">
+                            {lang === 'pl' ? 'Drużyna' : 'Team'}
+                          </th>
+                          <th className="py-2.5 px-2 text-right w-9">M</th>
+                          <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
+                            {lang === 'pl' ? 'W' : 'W'}
+                          </th>
+                          <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
+                            {lang === 'pl' ? 'R' : 'D'}
+                          </th>
+                          <th className="py-2.5 px-2 text-right w-9 hidden sm:table-cell">
+                            {lang === 'pl' ? 'P' : 'L'}
+                          </th>
+                          <th className="py-2.5 px-2 text-right w-16 hidden md:table-cell">
+                            {lang === 'pl' ? 'Bramki' : 'Goals'}
+                          </th>
+                          <th className="py-2.5 px-2 text-right w-12">+/-</th>
+                          <th className="py-2.5 pl-2 pr-3 sm:pr-4 text-right w-12">
+                            {lang === 'pl' ? 'Pkt' : 'Pts'}
+                          </th>
+                          {hasAnyFormData && (
+                            <th className="py-2.5 pl-2 pr-4 text-right w-24 hidden lg:table-cell">
+                              {lang === 'pl' ? 'Forma' : 'Form'}
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.06] text-xs sm:text-[13.5px]">
+                        {group.entries.map((row) => {
+                          const followed = isFollowedStandingsClub(row, followedClubIds);
+                          const gdStr =
+                            row.goalDiff > 0 ? `+${row.goalDiff}` : String(row.goalDiff);
+                          const gdTone =
+                            row.goalDiff > 0
+                              ? 'text-[#1C8D3E] dark:text-[#30D158]'
+                              : row.goalDiff < 0
+                                ? 'text-[#D70039] dark:text-[#FF375F]'
+                                : 'text-[#6E6E73] dark:text-[#8E8E93]';
 
-                    const rowSurface = followed
-                      ? 'bg-[#0A84FF]/[0.075] dark:bg-[#0A84FF]/[0.12] hover:bg-[#0A84FF]/[0.12] dark:hover:bg-[#0A84FF]/[0.17]'
-                      : 'bg-white/95 dark:bg-[#10131C]/92 hover:bg-black/[0.025] dark:hover:bg-white/[0.04]';
+                          const rowSurface = followed
+                            ? 'bg-[#0A84FF]/[0.075] dark:bg-[#0A84FF]/[0.12] hover:bg-[#0A84FF]/[0.12] dark:hover:bg-[#0A84FF]/[0.17]'
+                            : 'bg-white/95 dark:bg-[#10131C]/92 hover:bg-black/[0.025] dark:hover:bg-white/[0.04]';
 
-                    return (
-                      <tr
-                        key={`${activeStandings.slug}-${row.teamId}-${row.rank}`}
-                        data-testid="live-standings-row"
-                        data-followed={followed ? 'true' : 'false'}
-                        data-live={row.isLive ? 'true' : 'false'}
-                        onClick={() => setSelectedClub(row)}
-                        className={`${rowSurface} transition-colors cursor-pointer`}
-                      >
-                        {/* Rank + 3px left-edge zone bar */}
-                        <td className="relative py-2.5 pl-3 pr-2 font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <span
-                            className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full ${getZoneBarColor(
-                              row.zone
-                            )}`}
-                            aria-hidden="true"
-                          />
-                          <div className="inline-flex items-center gap-1">
-                            <span>{row.rank}</span>
-                            {row.liveRankDelta !== undefined &&
-                              row.liveRankDelta !== 0 && (
-                                <span
-                                  data-testid="live-rank-delta"
-                                  className={`inline-flex items-center font-mono-num tabular-nums text-[10px] font-extrabold ${
-                                    row.liveRankDelta > 0
-                                      ? 'text-[#1C8D3E] dark:text-[#30D158]'
-                                      : 'text-[#D70039] dark:text-[#FF375F]'
-                                  }`}
-                                >
-                                  {row.liveRankDelta > 0 ? (
-                                    <ArrowUp className="w-2.5 h-2.5" aria-hidden="true" />
-                                  ) : (
-                                    <ArrowDown className="w-2.5 h-2.5" aria-hidden="true" />
-                                  )}
-                                  {Math.abs(row.liveRankDelta)}
-                                </span>
-                              )}
-                          </div>
-                        </td>
-
-                        {/* Team Crest + Name + Live Dot & Score Pill */}
-                        <td className="py-2.5 px-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedClub(row);
-                            }}
-                            className="flex items-center gap-2.5 min-w-0 text-left w-full cursor-pointer"
-                          >
-                            <TeamCrest
-                              name={row.teamName}
-                              shortName={row.shortName}
-                              logoUrl={row.logoUrl}
-                              size="sm"
-                            />
-                            <span
-                              className={`font-semibold truncate ${
-                                followed
-                                  ? 'text-[#0066CC] dark:text-[#5AC8FA]'
-                                  : 'text-[#1D1D1F] dark:text-[#F5F5F7]'
-                              }`}
+                          return (
+                            <tr
+                              key={`${activeStandings.slug}-${groupIdx}-${row.teamId}-${row.rank}`}
+                              data-testid="live-standings-row"
+                              data-followed={followed ? 'true' : 'false'}
+                              data-live={row.isLive ? 'true' : 'false'}
+                              onClick={() => setSelectedClub(row)}
+                              className={`${rowSurface} transition-colors cursor-pointer`}
                             >
-                              {row.teamName}
-                            </span>
-
-                            {row.isLive && (
-                              <span
-                                data-testid="standings-live-pill"
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/40 font-mono-num tabular-nums text-[10px] font-bold text-[#D70039] dark:text-[#FF375F] shrink-0"
-                              >
+                              {/* Rank + 3px left-edge zone bar */}
+                              <td className="relative py-2.5 pl-3 pr-2 font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 <span
-                                  className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot"
+                                  className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full ${getZoneBarColor(
+                                    row.zone
+                                  )}`}
                                   aria-hidden="true"
                                 />
-                                <span>{row.liveScoreLabel || 'LIVE'}</span>
-                              </span>
-                            )}
-                          </button>
-                        </td>
+                                <div className="inline-flex items-center gap-1">
+                                  <span>{row.rank}</span>
+                                  {row.liveRankDelta !== undefined &&
+                                    row.liveRankDelta !== 0 && (
+                                      <span
+                                        data-testid="live-rank-delta"
+                                        className={`inline-flex items-center font-mono-num tabular-nums text-[10px] font-extrabold ${
+                                          row.liveRankDelta > 0
+                                            ? 'text-[#1C8D3E] dark:text-[#30D158]'
+                                            : 'text-[#D70039] dark:text-[#FF375F]'
+                                        }`}
+                                      >
+                                        {row.liveRankDelta > 0 ? (
+                                          <ArrowUp className="w-2.5 h-2.5" aria-hidden="true" />
+                                        ) : (
+                                          <ArrowDown className="w-2.5 h-2.5" aria-hidden="true" />
+                                        )}
+                                        {Math.abs(row.liveRankDelta)}
+                                      </span>
+                                    )}
+                                </div>
+                              </td>
 
-                        {/* M, W, R, P, Bramki, +/-, Pkt, Forma */}
-                        <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA]">
-                          {row.played}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
-                          {row.wins}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
-                          {row.draws}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
-                          {row.losses}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] whitespace-nowrap hidden md:table-cell">
-                          {row.goalsFor}:{row.goalsAgainst}
-                        </td>
-                        <td
-                          className={`py-2.5 px-2 text-right font-mono-num tabular-nums font-semibold ${gdTone}`}
-                        >
-                          {gdStr}
-                        </td>
-                        <td className="py-2.5 pl-2 pr-3 sm:pr-4 text-right font-mono-num tabular-nums">
-                          <span
-                            className={`inline-flex items-center justify-center min-w-[28px] px-1.5 py-0.5 rounded-lg font-extrabold ${
-                              row.isLive
-                                ? 'bg-[#FF375F]/14 text-[#D70039] dark:text-[#FF375F]'
-                                : followed
-                                  ? 'bg-[#0A84FF]/16 text-[#0066CC] dark:text-[#5AC8FA]'
-                                  : 'bg-black/[0.045] dark:bg-white/[0.07] text-[#1D1D1F] dark:text-white'
-                            }`}
-                          >
-                            {row.points}
-                          </span>
-                        </td>
-                        {hasAnyFormData && (
-                          <td className="py-2.5 pl-2 pr-4 text-right hidden lg:table-cell">
-                            <FormMiniDots
-                              form={row.form}
-                              lang={lang}
-                              teamName={row.teamName}
-                            />
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              {/* Team Crest + Name + Live Dot & Score Pill */}
+                              <td className="py-2.5 px-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedClub(row);
+                                  }}
+                                  className="flex items-center gap-2.5 min-w-0 text-left w-full cursor-pointer"
+                                >
+                                  <TeamCrest
+                                    name={row.teamName}
+                                    shortName={row.shortName}
+                                    logoUrl={row.logoUrl}
+                                    size="sm"
+                                  />
+                                  <span
+                                    className={`font-semibold truncate ${
+                                      followed
+                                        ? 'text-[#0066CC] dark:text-[#5AC8FA]'
+                                        : 'text-[#1D1D1F] dark:text-[#F5F5F7]'
+                                    }`}
+                                  >
+                                    {row.teamName}
+                                  </span>
+
+                                  {row.isLive && (
+                                    <span
+                                      data-testid="standings-live-pill"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/40 font-mono-num tabular-nums text-[10px] font-bold text-[#D70039] dark:text-[#FF375F] shrink-0"
+                                    >
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot"
+                                        aria-hidden="true"
+                                      />
+                                      <span>{row.liveScoreLabel || 'LIVE'}</span>
+                                    </span>
+                                  )}
+                                </button>
+                              </td>
+
+                              {/* M, W, R, P, Bramki, +/-, Pkt, Forma */}
+                              <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA]">
+                                {row.played}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
+                                {row.wins}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
+                                {row.draws}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] hidden sm:table-cell">
+                                {row.losses}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA] whitespace-nowrap hidden md:table-cell">
+                                {row.goalsFor}:{row.goalsAgainst}
+                              </td>
+                              <td
+                                className={`py-2.5 px-2 text-right font-mono-num tabular-nums font-semibold ${gdTone}`}
+                              >
+                                {gdStr}
+                              </td>
+                              <td className="py-2.5 pl-2 pr-3 sm:pr-4 text-right font-mono-num tabular-nums">
+                                <span
+                                  className={`inline-flex items-center justify-center min-w-[28px] px-1.5 py-0.5 rounded-lg font-extrabold ${
+                                    row.isLive
+                                      ? 'bg-[#FF375F]/14 text-[#D70039] dark:text-[#FF375F]'
+                                      : followed
+                                        ? 'bg-[#0A84FF]/16 text-[#0066CC] dark:text-[#5AC8FA]'
+                                        : 'bg-black/[0.045] dark:bg-white/[0.07] text-[#1D1D1F] dark:text-white'
+                                  }`}
+                                >
+                                  {row.points}
+                                </span>
+                              </td>
+                              {hasAnyFormData && (
+                                <td className="py-2.5 pl-2 pr-4 text-right hidden lg:table-cell">
+                                  <FormMiniDots
+                                    form={row.form}
+                                    lang={lang}
+                                    teamName={row.teamName}
+                                  />
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -840,8 +892,8 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
               <div className="flex items-center gap-2 shrink-0">
                 {activeLeadersData?.seasonYear && (
                   <span className="font-mono-num tabular-nums text-[11px] font-semibold text-[#86868B] dark:text-[#8E8E93]">
-                    {activeLeadersData.seasonYear}/
-                    {String(activeLeadersData.seasonYear + 1).slice(-2)}
+                    {activeLeadersData.seasonLabel ||
+                      formatSeasonLabel(activeLeadersData.slug, activeLeadersData.seasonYear)}
                   </span>
                 )}
                 <button
@@ -898,8 +950,8 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                 </p>
                 <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] max-w-md mx-auto">
                   {lang === 'pl'
-                    ? 'Pełne rankingi strzelców, asyst, klasyfikacji kanadyjskiej (G+A) oraz kartek są dostępne dla Premier League, La Ligi, Bundesligi, Serie A, Ligue 1 oraz Ligi Mistrzów.'
-                    : 'Complete scorers, assists, G+A, and cards leaderboards are available for Premier League, La Liga, Bundesliga, Serie A, Ligue 1, and Champions League.'}
+                    ? 'Pełne rankingi strzelców, asyst, klasyfikacji kanadyjskiej (G+A) oraz kartek są pobierane na żywo z ESPN dla Premier League, La Ligi, Bundesligi, Serie A, Ligue 1, Ligi Mistrzów, Ekstraklasy, Saudi Pro League i MLS.'
+                    : 'Scorers, assists, G+A, and cards leaderboards are loaded live from ESPN for Premier League, La Liga, Bundesliga, Serie A, Ligue 1, Champions League, Ekstraklasa, Saudi Pro League, and MLS.'}
                 </p>
               </div>
             ) : (

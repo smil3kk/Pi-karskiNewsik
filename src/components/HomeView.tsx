@@ -106,6 +106,8 @@ interface HomeViewProps {
   onToggleNewsBookmark: (article: NewsArticle) => void;
   onToggleTransferBookmark: (transfer: TransferRumor) => void;
   onCopyArticleShare?: (article: NewsArticle) => Promise<boolean> | void;
+  isAdminAuthenticated?: boolean;
+  onOpenSocialPack?: (article: NewsArticle) => void;
 }
 
 function renderHighlightedTitle(title: string, highlight: string) {
@@ -151,6 +153,8 @@ export const HomeView = memo(function HomeView({
   bookmarks,
   onToggleNewsBookmark,
   onCopyArticleShare,
+  isAdminAuthenticated = false,
+  onOpenSocialPack,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
   const [newsView, setNewsView] = useState<'top' | 'all'>('top');
@@ -542,6 +546,22 @@ export const HomeView = memo(function HomeView({
                 Tłumaczenie...
               </span>
             )}
+
+            {isAdminAuthenticated && onOpenSocialPack && (
+              <button
+                type="button"
+                data-testid="hero-admin-social-pack-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSocialPack(heroStory);
+                }}
+                aria-label={`Paczka IG / TT: ${heroTitle}`}
+                title="Paczka IG / TT"
+                className="ml-auto inline-flex items-center px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+              >
+                IG/TT
+              </button>
+            )}
           </div>
 
           {/* Bottom: Huge Bold Headline + Subtle Reading-Time Footer */}
@@ -699,6 +719,21 @@ export const HomeView = memo(function HomeView({
                       fill
                       imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                     />
+                    {isAdminAuthenticated && onOpenSocialPack && (
+                      <button
+                        type="button"
+                        data-testid="bento-admin-social-pack-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSocialPack(story);
+                        }}
+                        aria-label={`Paczka IG / TT: ${sTitle}`}
+                        title="Paczka IG / TT"
+                        className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[9.5px] font-extrabold tracking-wide text-white shadow-md transition-all active:scale-95 cursor-pointer"
+                      >
+                        IG/TT
+                      </button>
+                    )}
                   </div>
 
                   {/* Crisp 2-Line Title + Neutral Metadata */}
@@ -1157,7 +1192,7 @@ export const HomeView = memo(function HomeView({
                   <div className="flex-1 min-w-0 flex flex-col">
                     <div
                       onClick={() => onOpenArticle(article, 'deep')}
-                      className="aspect-video w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.06] cursor-pointer shrink-0"
+                      className="relative aspect-video w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.06] cursor-pointer shrink-0"
                     >
                       <MediaFrame
                         src={article.imageUrl}
@@ -1170,6 +1205,21 @@ export const HomeView = memo(function HomeView({
                         className="w-full h-full"
                         imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                       />
+                      {isAdminAuthenticated && onOpenSocialPack && (
+                        <button
+                          type="button"
+                          data-testid="card-admin-social-pack-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSocialPack(article);
+                          }}
+                          aria-label={`Paczka IG / TT: ${displayTitle}`}
+                          title="Paczka IG / TT"
+                          className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+                        >
+                          IG/TT
+                        </button>
+                      )}
                     </div>
 
                     <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 min-w-0 flex-1 flex flex-col">
@@ -1495,6 +1545,21 @@ export const HomeView = memo(function HomeView({
 
                   {/* Minimalist Quick Bookmark + Chevron */}
                   <div className="flex items-center gap-1 shrink-0">
+                    {isAdminAuthenticated && onOpenSocialPack && (
+                      <button
+                        type="button"
+                        data-testid="list-admin-social-pack-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSocialPack(article);
+                        }}
+                        aria-label={`Paczka IG / TT: ${displayTitle}`}
+                        title="Paczka IG / TT"
+                        className="px-2 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/20 text-[10px] font-extrabold tracking-wide text-white shadow-sm transition-all active:scale-95 cursor-pointer shrink-0"
+                      >
+                        IG/TT
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="card-bookmark-btn"

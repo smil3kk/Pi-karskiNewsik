@@ -9,7 +9,7 @@ import {
   publishInstagramCarousel,
   type RoundupStoryInput,
 } from '../_lib/instagram.js';
-import { ensurePolish, truncateWords } from '../_lib/translatePl.js';
+import { ensurePolish, fitCleanText, truncateWords } from '../_lib/translatePl.js';
 
 export const maxDuration = 60;
 
@@ -32,6 +32,7 @@ interface CandidateStory {
   badge: string;
   club: string;
   img?: string;
+  articleUrl?: string;
   sourceName: string;
   score: number;
 }
@@ -205,6 +206,15 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
           const titleRaw = rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
           const descRaw =
             rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] || '';
+          const linkRaw =
+            rawItem.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1] ||
+            rawItem.match(/<link[^>]+href=["']([^"']+)["']/i)?.[1] ||
+            '';
+          const cleanedLink = decodeXmlEntities(linkRaw);
+          const articleUrl =
+            /^https?:\/\//i.test(cleanedLink) && cleanedLink.length <= 450
+              ? cleanedLink
+              : undefined;
           const mediaUrl = extractBestImageUrl(rawItem);
 
           const title = decodeXmlEntities(titleRaw);
@@ -218,7 +228,7 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
           const isTransfer = TRANSFER_RE.test(combined);
           const club = detectClub(combined);
           const clubBoost = club !== 'Piłka Europejska' ? 22 : 0;
-          const imgBoost = mediaUrl ? 18 : 0;
+          const imgBoost = mediaUrl ? 18 : articleUrl ? 6 : 0;
           const transferBoost = isTransfer ? 6 : 0;
 
           items.push({
@@ -227,6 +237,7 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
             badge: isTransfer ? 'TRANSFERY' : 'PILNE · NEWS',
             club,
             img: mediaUrl,
+            articleUrl,
             sourceName: feed.name,
             score: feed.priority * 10 + clubBoost + imgBoost + transferBoost,
           });
@@ -426,24 +437,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    // Translate every selected headline & summary into clean Polish BEFORE building OG URLs & caption
+    // Translate every selected headline & full description into clean Polish BEFORE building OG URLs & caption
     const translatedStories = await Promise.all(
       selected.map(async (item): Promise<RoundupStoryInput> => {
         const [plTitleRaw, plSubRaw] = await Promise.all([
           ensurePolish(item.title),
           item.subtitle ? ensurePolish(item.subtitle) : Promise.resolve(''),
         ]);
-        const title = truncateWords(plTitleRaw || item.title, 108);
-        const subtitle = truncateWords(
-          plSubRaw || `Najważniejsze szczegóły i reakcje znajdziesz na VeloGoal.`,
-          135
+        const title = fitCleanText(plTitleRaw || item.title, 110);
+        const description = fitCleanText(
+          plSubRaw || 'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.',
+          220
         );
+        const subtitle = fitCleanText(description, 150);
         return {
           title,
           subtitle,
-          club: truncateWords(item.club, 34),
-          badge: truncateWords(item.badge, 26),
+          description,
+          club: truncateWords(item.club, 32),
+          badge: truncateWords(item.badge, 24),
           img: item.img,
+          articleUrl: item.articleUrl,
           sourceName: item.sourceName,
         };
       })

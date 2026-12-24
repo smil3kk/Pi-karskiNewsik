@@ -194,7 +194,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         'Cache-Control',
         force || result.status !== 200
           ? 'no-store'
-          : 'public, s-maxage=120, stale-while-revalidate=300'
+          : 'public, s-maxage=900, stale-while-revalidate=1800'
       );
       res.status(result.status).json(result.payload);
       return;

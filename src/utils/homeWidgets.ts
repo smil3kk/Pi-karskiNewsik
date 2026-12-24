@@ -388,14 +388,25 @@ export function articleMatchesTrendingTopic(
   return topic.matchTerms.some((term) => buildWordRegex(term).test(haystack));
 }
 
-const HIT_LEAGUE_SCORE: Record<Exclude<LeagueId, 'all'>, number> = {
+const HIT_LEAGUE_SCORE: Partial<Record<Exclude<LeagueId, 'all'>, number>> = {
   ucl: 75,
+  'fifa-world': 72,
+  'uefa-euro': 68,
+  'uefa-super-cup': 62,
+  'fifa-cwc': 54,
   'premier-league': 48,
   'la-liga': 48,
+  'uefa-nations': 44,
   bundesliga: 42,
   'serie-a': 42,
+  'eng-fa': 38,
+  'esp-copa-del-rey': 38,
+  'esp-super-cup': 38,
+  'ger-dfb-pokal': 34,
+  'ita-coppa-italia': 34,
   'ligue-1': 34,
   'europa-league': 32,
+  'eng-league-cup': 30,
   ekstraklasa: 30,
   'conference-league': 24,
   eredivisie: 20,

@@ -7,6 +7,7 @@ import type {
   MatchPick,
   NewsArticle,
   ProfileSheetTab,
+  SocialPackInput,
   StudioItem,
   TabId,
   ThemeMode,
@@ -88,6 +89,11 @@ import {
 } from '../services/directFeeds';
 import {
   articleNeedsTranslation,
+  getArticleDisplayBody,
+  getArticleDisplaySummary,
+  getArticleDisplayTitle,
+  getTransferDisplaySummary,
+  getTransferDisplayTitle,
   purgeLegacyTranslationAndFeedCaches,
   translateArticlesBatchFree,
   translateTransfersBatchFree,
@@ -188,6 +194,9 @@ const SocialStudioModal = lazy(() =>
 const AdminStudioModal = lazy(() =>
   import('./components/AdminStudioModal').then((m) => ({ default: m.AdminStudioModal }))
 );
+const SocialPackModal = lazy(() =>
+  import('./components/SocialPackModal').then((m) => ({ default: m.SocialPackModal }))
+);
 
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) and Dark Titanium mode on initial load
@@ -211,6 +220,7 @@ export default function App() {
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isAdminStudioOpen, setIsAdminStudioOpen] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [socialPackItem, setSocialPackItem] = useState<SocialPackInput | null>(null);
   const [slipLegs, setSlipLegs] = useState<SlipLeg[]>(() => readSlipDraft());
   const [isSlipDrawerOpen, setIsSlipDrawerOpen] = useState(false);
   const [journalSlips, setJournalSlips] = useState<JournalSlip[]>(() =>
@@ -393,6 +403,9 @@ export default function App() {
       const custom = event as CustomEvent<{ authenticated?: boolean }>;
       if (typeof custom.detail?.authenticated === 'boolean') {
         setIsAdminAuthenticated(custom.detail.authenticated);
+        if (!custom.detail.authenticated) {
+          setSocialPackItem(null);
+        }
       } else {
         void checkSession();
       }
@@ -404,6 +417,76 @@ export default function App() {
       window.removeEventListener('vg-admin-auth-change', onAuthChange);
     };
   }, []);
+
+  const handleOpenSocialPackForArticle = useCallback(
+    (article: NewsArticle) => {
+      if (!isAdminAuthenticated) return;
+      const primaryClub = article.clubIds[0] ? CLUBS_BY_ID[article.clubIds[0]] : undefined;
+      const title = getArticleDisplayTitle(article, 'pl');
+      const description =
+        getArticleDisplayBody(article, 'pl') ||
+        getArticleDisplaySummary(article, 'pl') ||
+        title;
+      setSocialPackItem({
+        id: `news:${article.id}`,
+        title,
+        description,
+        summary: getArticleDisplaySummary(article, 'pl'),
+        image: article.imageUrl || '',
+        url: article.sourceUrl || '',
+        club: primaryClub?.name || article.sourceName || 'Piłka europejska',
+        clubId: primaryClub?.id || article.clubIds[0],
+        accentHex: primaryClub?.primaryColor,
+        source: article.sourceName,
+        category: 'news',
+        badge: article.isBreaking ? 'PILNE · WIADOMOŚĆ' : 'WIADOMOŚĆ DNIA',
+      });
+    },
+    [isAdminAuthenticated]
+  );
+
+  const handleOpenSocialPackForTransfer = useCallback(
+    (transfer: TransferRumor) => {
+      if (!isAdminAuthenticated) return;
+      const clubId = transfer.toClubId || transfer.fromClubId;
+      const club = clubId ? CLUBS_BY_ID[clubId] : undefined;
+      const title = getTransferDisplayTitle(transfer, 'pl');
+      const summary = getTransferDisplaySummary(transfer, 'pl');
+      const description = [
+        summary || title,
+        transfer.fee?.pl ? `Kwota / status: ${transfer.fee.pl}.` : null,
+        `Ocena wiarygodności: ${transfer.reliability}/10.`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      setSocialPackItem({
+        id: `transfer:${transfer.id}`,
+        title,
+        description,
+        summary,
+        image: transfer.imageUrl || '',
+        url: transfer.sourceUrl || '',
+        club: club?.name || transfer.toClub || transfer.fromClub || 'Transfery',
+        clubId: club?.id || clubId,
+        accentHex: '#FFB340',
+        source: transfer.sourceName,
+        category: 'transfer',
+        badge:
+          transfer.status === 'confirmed'
+            ? 'OFICJALNIE · TRANSFER'
+            : 'GORĄCY TRANSFER',
+      });
+    },
+    [isAdminAuthenticated]
+  );
+
+  const handleOpenSocialPackDirect = useCallback(
+    (item: SocialPackInput) => {
+      if (!isAdminAuthenticated) return;
+      setSocialPackItem(item);
+    },
+    [isAdminAuthenticated]
+  );
 
   useEffect(() => {
     const applyLiveTabTitle = () => {
@@ -2003,6 +2086,8 @@ export default function App() {
               onToggleNewsBookmark={handleToggleNewsBookmark}
               onToggleTransferBookmark={handleToggleTransferBookmark}
               onCopyArticleShare={handleCopyArticleShare}
+              isAdminAuthenticated={isAdminAuthenticated}
+              onOpenSocialPack={handleOpenSocialPackForArticle}
             />
           )}
 
@@ -2027,6 +2112,8 @@ export default function App() {
               bookmarks={bookmarks}
               onToggleTransferBookmark={handleToggleTransferBookmark}
               onNotify={showToast}
+              isAdminAuthenticated={isAdminAuthenticated}
+              onOpenSocialPackTransfer={handleOpenSocialPackForTransfer}
             />
           )}
 
@@ -2119,9 +2206,11 @@ export default function App() {
         isBookmarked={Boolean(
           activeArticle && isBookmarked(bookmarks, 'news', activeArticle.id)
         )}
+        isAdminAuthenticated={isAdminAuthenticated}
         onToggleBookmark={handleToggleNewsBookmark}
         onCopyArticleShare={handleCopyArticleShare}
         onCopyDirectLink={handleCopyDirectArticleLink}
+        onOpenSocialPack={handleOpenSocialPackForArticle}
         onClose={handleCloseArticle}
         onOpenStudio={setStudioItem}
         onArticleEnhanced={handleArticleEnhanced}
@@ -2134,8 +2223,10 @@ export default function App() {
         isBookmarked={Boolean(
           activeTransfer && isBookmarked(bookmarks, 'transfer', activeTransfer.id)
         )}
+        isAdminAuthenticated={isAdminAuthenticated}
         onToggleBookmark={handleToggleTransferBookmark}
         onOpenStudio={setStudioItem}
+        onOpenSocialPack={handleOpenSocialPackForTransfer}
         onClose={() => setActiveTransfer(null)}
       />
 
@@ -2171,6 +2262,21 @@ export default function App() {
               }
             }}
             onNotify={showToast}
+            onOpenSocialPack={handleOpenSocialPackDirect}
+          />
+        </Suspense>
+      )}
+
+      {isAdminAuthenticated && socialPackItem && (
+        <Suspense fallback={null}>
+          <SocialPackModal
+            item={socialPackItem}
+            onClose={() => setSocialPackItem(null)}
+            onNotify={showToast}
+            onUnauthorized={() => {
+              setIsAdminAuthenticated(false);
+              setSocialPackItem(null);
+            }}
           />
         </Suspense>
       )}

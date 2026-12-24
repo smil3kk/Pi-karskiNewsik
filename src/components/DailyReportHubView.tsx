@@ -36,6 +36,8 @@ interface DailyReportHubViewProps {
   bookmarks: SavedBookmarkItem[];
   onToggleTransferBookmark: (transfer: TransferRumor) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
+  isAdminAuthenticated?: boolean;
+  onOpenSocialPackTransfer?: (transfer: TransferRumor) => void;
 }
 
 export const DailyReportHubView = memo(function DailyReportHubView({
@@ -58,6 +60,8 @@ export const DailyReportHubView = memo(function DailyReportHubView({
   bookmarks,
   onToggleTransferBookmark,
   onNotify,
+  isAdminAuthenticated = false,
+  onOpenSocialPackTransfer,
 }: DailyReportHubViewProps) {
   const t = TRANSLATIONS[lang];
 
@@ -164,6 +168,8 @@ export const DailyReportHubView = memo(function DailyReportHubView({
             onManageClubs={onManageClubs}
             bookmarks={bookmarks}
             onToggleTransferBookmark={onToggleTransferBookmark}
+            isAdminAuthenticated={isAdminAuthenticated}
+            onOpenSocialPack={onOpenSocialPackTransfer}
             embedded
           />
         )}

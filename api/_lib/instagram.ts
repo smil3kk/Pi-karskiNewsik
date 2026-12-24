@@ -1,4 +1,4 @@
-import { truncateWords } from './translatePl.js';
+import { fitCleanText, truncateWords } from './translatePl.js';
 
 const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v23.0').trim() || 'v23.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
@@ -11,11 +11,15 @@ export interface OgParams {
   slide?: 1 | 2 | 3;
   title: string;
   subtitle?: string;
+  description?: string;
   points?: string[];
   question?: string;
   badge?: string;
   club?: string;
+  sourceName?: string;
+  accent?: string;
   img?: string;
+  articleUrl?: string;
   type?: 'news' | 'transfer' | 'match' | 'pick';
   handle?: string;
 }
@@ -55,27 +59,33 @@ export function buildOgImageUrl(params: OgParams): string {
   const base = getAppBaseUrl();
   const qs = new URLSearchParams();
   qs.set('slide', String(params.slide || 1));
-  qs.set('title', params.title.trim().slice(0, 115));
-  if (params.subtitle?.trim()) qs.set('subtitle', params.subtitle.trim().slice(0, 170));
-  if (params.points && params.points.length > 0) {
-    const joined = params.points
-      .map((p) => p.replace(/\|/g, ' ').trim().slice(0, 115))
-      .filter(Boolean)
-      .slice(0, 3)
-      .join('|');
-    if (joined) qs.set('points', joined);
+  qs.set('title', fitCleanText(params.title.trim(), 125));
+  const fullDesc = (params.description || params.subtitle || '').trim();
+  if (fullDesc) {
+    qs.set('description', fitCleanText(fullDesc, 450));
   }
   if (params.question?.trim()) {
-    qs.set('question', params.question.trim().slice(0, 140));
+    qs.set('question', fitCleanText(params.question.trim(), 130));
   }
-  if (params.badge?.trim()) qs.set('badge', params.badge.trim().slice(0, 28));
-  if (params.club?.trim()) qs.set('club', params.club.trim().slice(0, 36));
+  if (params.badge?.trim()) qs.set('badge', truncateWords(params.badge.trim(), 24));
+  if (params.club?.trim()) qs.set('club', truncateWords(params.club.trim(), 32));
+  if (params.sourceName?.trim()) qs.set('source', truncateWords(params.sourceName.trim(), 44));
+  if (params.accent?.trim() && /^#[0-9a-f]{6}$/i.test(params.accent.trim())) {
+    qs.set('accent', params.accent.trim());
+  }
   if (
     params.img?.trim() &&
     /^https?:\/\//i.test(params.img.trim()) &&
     params.img.trim().length <= 450
   ) {
     qs.set('img', params.img.trim());
+  }
+  if (
+    params.articleUrl?.trim() &&
+    /^https?:\/\//i.test(params.articleUrl.trim()) &&
+    params.articleUrl.trim().length <= 450
+  ) {
+    qs.set('articleUrl', params.articleUrl.trim());
   }
   qs.set('type', params.type || 'news');
   qs.set('handle', (params.handle || '@velogoal3k').trim());
@@ -85,9 +95,11 @@ export function buildOgImageUrl(params: OgParams): string {
 export interface RoundupStoryInput {
   title: string;
   subtitle: string;
+  description?: string;
   club: string;
   badge: string;
   img?: string;
+  articleUrl?: string;
   sourceName?: string;
 }
 
@@ -108,7 +120,7 @@ export function buildRoundupOgImageUrls(input: {
   const handle = (input.handle || '@velogoal3k').trim();
   const [story1, story2, story3] = input.stories;
 
-  const sanitizeImg = (raw?: string): string => {
+  const sanitizeUrl = (raw?: string): string => {
     const trimmed = (raw || '').trim();
     return trimmed && /^https?:\/\//i.test(trimmed) && trimmed.length <= 450 ? trimmed : '';
   };
@@ -118,10 +130,15 @@ export function buildRoundupOgImageUrls(input: {
   coverQs.set('mode', 'roundup');
   coverQs.set('slide', 'cover');
   coverQs.set('date', input.dateLabel.trim());
-  coverQs.set('title', truncateWords(story1.title, 95));
+  coverQs.set('title', fitCleanText(story1.title, 95));
   coverQs.set('handle', handle);
-  const coverImg = sanitizeImg(story1.img) || sanitizeImg(story2.img) || sanitizeImg(story3.img);
+  const coverImg = sanitizeUrl(story1.img) || sanitizeUrl(story2.img) || sanitizeUrl(story3.img);
+  const coverArticleUrl =
+    sanitizeUrl(story1.articleUrl) ||
+    sanitizeUrl(story2.articleUrl) ||
+    sanitizeUrl(story3.articleUrl);
   if (coverImg) coverQs.set('img', coverImg);
+  if (coverArticleUrl) coverQs.set('articleUrl', coverArticleUrl);
 
   // Slides 2..4: Individual Polish news slides (2/5, 3/5, 4/5)
   const buildStoryUrl = (story: RoundupStoryInput, slideNum: 2 | 3 | 4): string => {
@@ -130,13 +147,17 @@ export function buildRoundupOgImageUrls(input: {
     qs.set('slide', 'news');
     qs.set('num', String(slideNum));
     qs.set('total', '5');
-    qs.set('title', truncateWords(story.title, 108));
-    if (story.subtitle.trim()) qs.set('subtitle', truncateWords(story.subtitle, 135));
-    if (story.club.trim()) qs.set('club', truncateWords(story.club, 34));
-    if (story.badge.trim()) qs.set('badge', truncateWords(story.badge, 26));
+    qs.set('title', fitCleanText(story.title, 110));
+    const desc = (story.description || story.subtitle || '').trim();
+    if (desc) qs.set('description', fitCleanText(desc, 220));
+    if (story.club.trim()) qs.set('club', truncateWords(story.club, 32));
+    if (story.badge.trim()) qs.set('badge', truncateWords(story.badge, 24));
+    if (story.sourceName?.trim()) qs.set('source', truncateWords(story.sourceName, 44));
     qs.set('handle', handle);
-    const imgUrl = sanitizeImg(story.img);
+    const imgUrl = sanitizeUrl(story.img);
     if (imgUrl) qs.set('img', imgUrl);
+    const artUrl = sanitizeUrl(story.articleUrl);
+    if (artUrl) qs.set('articleUrl', artUrl);
     return `${base}/api/og?${qs.toString()}`;
   };
 

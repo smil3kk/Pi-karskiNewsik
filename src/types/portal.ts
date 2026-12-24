@@ -1,3 +1,5 @@
+import type { CompetitionId } from '../../config/competitions';
+
 export type Language = 'pl' | 'en';
 
 export type TabId = 'home' | 'report' | 'stats';
@@ -15,19 +17,7 @@ export type ClubDirectoryGroupId =
   | 'ligue1-europe'
   | 'national-teams';
 
-export type LeagueId =
-  | 'all'
-  | 'premier-league'
-  | 'la-liga'
-  | 'bundesliga'
-  | 'serie-a'
-  | 'ligue-1'
-  | 'ekstraklasa'
-  | 'ucl'
-  | 'europa-league'
-  | 'conference-league'
-  | 'eredivisie'
-  | 'liga-portugal';
+export type LeagueId = 'all' | CompetitionId;
 
 export interface LocalizedText {
   pl: string;
@@ -176,6 +166,10 @@ export interface MatchPick {
   awayLogoUrl?: string;
   homeScore?: string;
   awayScore?: string;
+  homeShootoutScore?: string;
+  awayShootoutScore?: string;
+  isExtraTime?: boolean;
+  isPenalties?: boolean;
   matchState?: 'pre' | 'in' | 'post';
   liveClock?: string;
   statusDetail?: string;
@@ -487,6 +481,11 @@ export interface StandingRow {
   liveOpponentName?: string;
 }
 
+export interface StandingConferenceGroup {
+  name: string;
+  entries: StandingRow[];
+}
+
 export interface LeagueStandings {
   leagueId: Exclude<LeagueId, 'all'>;
   leagueLogoUrl?: string;
@@ -494,6 +493,7 @@ export interface LeagueStandings {
   title: string;
   fetchedAt: string;
   entries: StandingRow[];
+  groups?: StandingConferenceGroup[];
 }
 
 export type LeagueLeaderCategory = 'goals' | 'assists' | 'ga' | 'cards';
@@ -527,8 +527,13 @@ export interface LeagueLeadersData {
   leagueId: Exclude<LeagueId, 'all'>;
   slug: string;
   seasonYear: number;
+  seasonLabel?: string;
   fetchedAt: string;
   players: LeagueLeaderPlayer[];
+  scorers?: LeagueLeaderPlayer[];
+  assists?: LeagueLeaderPlayer[];
+  canadian?: LeagueLeaderPlayer[];
+  cards?: LeagueLeaderPlayer[];
 }
 
 export type StudioFormat = '4:5' | '9:16';
@@ -624,4 +629,19 @@ export interface MatchKeyEvent {
   detail?: string;
 }
 
-
+export interface SocialPackInput {
+  id?: string;
+  title: string;
+  description?: string;
+  summary?: string;
+  image?: string;
+  url?: string;
+  club?: string;
+  clubId?: string;
+  accentHex?: string;
+  source?: string;
+  category: 'news' | 'transfer' | 'match';
+  badge?: string;
+  publishedAt?: string;
+  question?: string;
+}

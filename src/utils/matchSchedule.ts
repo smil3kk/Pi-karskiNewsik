@@ -1,4 +1,8 @@
 import type { Language, LeagueId, MatchPick } from '../types/portal';
+import {
+  getCompetitionCategory,
+  getCompetitionSortOrder,
+} from '../../config/competitions';
 
 export const POLAND_TIMEZONE = 'Europe/Warsaw';
 
@@ -417,17 +421,18 @@ export function isMarqueeMatch(
   if (leagueId === 'ucl') return true;
   const homeBig = MARQUEE_TEAM_PATTERNS.some((re) => re.test(homeTeamName));
   const awayBig = MARQUEE_TEAM_PATTERNS.some((re) => re.test(awayTeamName));
-  // Both giants OR a giant in a Top-5 / European competition
+  // Both giants OR a giant in a Top-5 / European / National Cup competition
   if (homeBig && awayBig) return true;
+  const category = getCompetitionCategory(leagueId);
   if (
     (homeBig || awayBig) &&
-    (leagueId === 'premier-league' ||
+    (category === 'europe' ||
+      category === 'cup' ||
+      leagueId === 'premier-league' ||
       leagueId === 'la-liga' ||
       leagueId === 'bundesliga' ||
       leagueId === 'serie-a' ||
-      leagueId === 'ligue-1' ||
-      leagueId === 'europa-league' ||
-      leagueId === 'conference-league')
+      leagueId === 'ligue-1')
   ) {
     return true;
   }
@@ -472,23 +477,10 @@ export interface LeagueMatchGroup {
   liveCount: number;
 }
 
-const LEAGUE_BROADCAST_PRIORITY: Record<Exclude<LeagueId, 'all'>, number> = {
-  ucl: 1,
-  'europa-league': 2,
-  'conference-league': 3,
-  'premier-league': 4,
-  'la-liga': 5,
-  bundesliga: 6,
-  'serie-a': 7,
-  'ligue-1': 8,
-  ekstraklasa: 9,
-  eredivisie: 10,
-  'liga-portugal': 11,
-};
-
 /**
  * Groups already-sorted matches cleanly by competition while preserving intra-league order.
- * Competitions with active LIVE games automatically float to the top, followed by flagship priority.
+ * Competitions with active LIVE games automatically float to the top, followed by
+ * centralized priority order (European Cups -> Top Leagues -> National Cups -> Friendlies).
  */
 export function groupMatchesByLeague(picks: MatchPick[]): LeagueMatchGroup[] {
   const map = new Map<Exclude<LeagueId, 'all'>, LeagueMatchGroup>();
@@ -517,8 +509,8 @@ export function groupMatchesByLeague(picks: MatchPick[]): LeagueMatchGroup[] {
     if (a.liveCount !== b.liveCount) {
       return b.liveCount - a.liveCount;
     }
-    const prioA = LEAGUE_BROADCAST_PRIORITY[a.leagueId] ?? 99;
-    const prioB = LEAGUE_BROADCAST_PRIORITY[b.leagueId] ?? 99;
+    const prioA = getCompetitionSortOrder(a.leagueId, a.picks[0]?.espnLeagueSlug);
+    const prioB = getCompetitionSortOrder(b.leagueId, b.picks[0]?.espnLeagueSlug);
     return prioA - prioB;
   });
 }

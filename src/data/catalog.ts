@@ -5,6 +5,7 @@ import type {
   LeagueMeta,
   LocalizedText,
 } from '../types/portal.ts';
+import { COMPETITIONS } from '../../config/competitions.ts';
 
 export const IMG_HERO_UCL = '/src/assets/images/hero_ucl_stadium_1797364848307.jpg';
 export const IMG_PREMIER = '/src/assets/images/news_premier_duel_1797364849033.jpg';
@@ -13,7 +14,7 @@ export const IMG_BUNDESLIGA = '/src/assets/images/news_bundesliga_wall_179736485
 export const IMG_SERIEA = '/src/assets/images/news_seriea_tactics_1797364850348.jpg';
 export const IMG_EKSTRAKLASA = '/src/assets/images/news_ekstraklasa_night_1797364850070.jpg';
 
-export const LEAGUE_EDITORIAL_IMAGES: Record<Exclude<LeagueId, 'all'>, string | undefined> = {
+export const LEAGUE_EDITORIAL_IMAGES: Partial<Record<Exclude<LeagueId, 'all'>, string | undefined>> = {
   ucl: IMG_HERO_UCL,
   'europa-league': IMG_HERO_UCL,
   'conference-league': IMG_HERO_UCL,
@@ -121,9 +122,26 @@ export const EXTRA_MATCH_LEAGUES: LeagueMeta[] = [
   },
 ];
 
+const CORE_COMPETITION_IDS = new Set<string>([
+  ...LEAGUES.map((l) => l.id),
+  ...EXTRA_MATCH_LEAGUES.map((l) => l.id),
+]);
+
+const ADDITIONAL_REGISTRY_COMPETITIONS: LeagueMeta[] = COMPETITIONS.filter(
+  (c) => !CORE_COMPETITION_IDS.has(c.id)
+).map((c) => ({
+  id: c.id,
+  name: { pl: c.namePl, en: c.nameEn },
+  country: { pl: c.countryPl, en: c.countryEn },
+  accentColor: c.accentColor,
+  shortCode: c.shortCode,
+  espnSlug: c.slug,
+}));
+
 export const ALL_COMPETITIONS: LeagueMeta[] = [
   ...LEAGUES,
   ...EXTRA_MATCH_LEAGUES,
+  ...ADDITIONAL_REGISTRY_COMPETITIONS,
 ];
 
 export const STANDINGS_LEAGUES: LeagueMeta[] = [
@@ -133,6 +151,10 @@ export const STANDINGS_LEAGUES: LeagueMeta[] = [
   LEAGUES[3], // Serie A
   LEAGUES[4], // Ligue 1
   LEAGUES[6], // Champions League
+  LEAGUES[5], // Ekstraklasa
+  ...ADDITIONAL_REGISTRY_COMPETITIONS.filter(
+    (c) => c.id === 'saudi-pro-league' || c.id === 'mls'
+  ),
   EXTRA_MATCH_LEAGUES[0], // Europa League
   EXTRA_MATCH_LEAGUES[1], // Conference League
   EXTRA_MATCH_LEAGUES[2], // Eredivisie
