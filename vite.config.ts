@@ -24,6 +24,7 @@ export default defineConfig(() => {
         manifestFilename: 'manifest.json',
         includeAssets: [
           'icon.svg',
+          'velogoal-icon.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',

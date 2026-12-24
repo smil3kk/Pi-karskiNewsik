@@ -10,25 +10,55 @@
     <meta name="apple-mobile-web-app-title" content="VeloGoal" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/velogoal-icon.png" />
-    <link rel="apple-touch-icon" href="/velogoal-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="canonical" href="https://velogoal.vercel.app/" />
     <title>VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki</title>
     <meta
       name="description"
       content="VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy i statystyki meczowe."
     />
+    <meta property="og:url" content="https://velogoal.vercel.app/" />
     <meta property="og:title" content="VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki" />
     <meta
       property="og:description"
       content="VeloGoal — piłka nożna na żywo, Raport Dnia, transfery, tabele ligowe i statystyki meczowe."
     />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://velogoal.vercel.app/pwa-512x512.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://velogoal.vercel.app/pwa-512x512.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "VeloGoal",
+            "url": "https://velogoal.vercel.app/",
+            "inLanguage": "pl",
+            "description": "VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy i statystyki meczowe."
+          },
+          {
+            "@type": "SportsOrganization",
+            "name": "VeloGoal",
+            "url": "https://velogoal.vercel.app/",
+            "sport": "Football",
+            "logo": "https://velogoal.vercel.app/pwa-512x512.png"
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      window.__VG_BOOTSTRAP__ = fetch('/api/feeds/bootstrap')
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .catch(function(){ return null; });
+    </script>
   </head>
   <body class="bg-[#F5F5F7] dark:bg-[#050507] text-[#1D1D1F] dark:text-[#F5F5F7] antialiased selection:bg-[#0A84FF] selection:text-white transition-colors duration-200">
     <div id="root"></div>
