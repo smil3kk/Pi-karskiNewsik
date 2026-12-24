@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   DailyReportSubView,
   Language,
@@ -74,11 +74,16 @@ import {
 } from './utils/qolUtilities';
 import type { GroundedSource } from './utils/liveDataParser';
 import {
+  clearInstantSnapshot,
   fetchDirectFootballFeeds,
   fetchEspnMatches,
+  hydrateBootstrapToBundle,
   readDirectFeedsCache,
+  readInstantSnapshot,
   selectTopStories,
   writeDirectFeedsCache,
+  writeInstantSnapshot,
+  type BootstrapFeedResponse,
   type DirectFeedBundle,
 } from '../services/directFeeds';
 import {
@@ -141,29 +146,48 @@ import { Navbar } from './components/Navbar';
 import { LivePulseDrawer } from './components/layout/LivePulseDrawer';
 import { HomeView } from './components/HomeView';
 import { DailyReportHubView } from './components/DailyReportHubView';
-import { StatsPicksView } from './components/StatsPicksView';
 import {
   ArticleReaderModal,
   type ReaderMode,
 } from './components/modals/ArticleReaderModal';
-import {
-  MatchAnalyticsModal,
-  type MatchSheetTab,
-} from './components/modals/MatchAnalyticsModal';
+import type { MatchSheetTab } from './components/modals/MatchAnalyticsModal';
 import { TransferDetailModal } from './components/modals/TransferDetailModal';
-import { ProfilePreferencesSheet } from './components/modals/ProfilePreferencesSheet';
 import { SpotlightSearchModal } from './components/modals/SpotlightSearchModal';
 import { SlipSimulatorDrawer } from './components/modals/SlipSimulatorDrawer';
 import { HitRateJournalModal } from './components/modals/HitRateJournalModal';
 import { ValueCalculatorPopover } from './components/modals/ValueCalculatorPopover';
 import { VideoTheaterModal } from './components/modals/VideoTheaterModal';
-import { SocialStudioModal } from './components/SocialStudioModal';
-import { AdminStudioModal } from './components/AdminStudioModal';
 import { SocialLinksBar } from './components/SocialLinksBar';
 import { LiveSyncBar } from './components/LiveDataState';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
 import { BackToTopButton } from './components/BackToTopButton';
+
+declare global {
+  interface Window {
+    __VG_BOOTSTRAP__?: Promise<BootstrapFeedResponse | null>;
+  }
+}
+
+const StatsPicksView = lazy(() =>
+  import('./components/StatsPicksView').then((m) => ({ default: m.StatsPicksView }))
+);
+const MatchAnalyticsModal = lazy(() =>
+  import('./components/modals/MatchAnalyticsModal').then((m) => ({
+    default: m.MatchAnalyticsModal,
+  }))
+);
+const ProfilePreferencesSheet = lazy(() =>
+  import('./components/modals/ProfilePreferencesSheet').then((m) => ({
+    default: m.ProfilePreferencesSheet,
+  }))
+);
+const SocialStudioModal = lazy(() =>
+  import('./components/SocialStudioModal').then((m) => ({ default: m.SocialStudioModal }))
+);
+const AdminStudioModal = lazy(() =>
+  import('./components/AdminStudioModal').then((m) => ({ default: m.AdminStudioModal }))
+);
 
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) and Dark Titanium mode on initial load
@@ -200,31 +224,44 @@ export default function App() {
   const matchRemindersRef = useRef<MatchReminder[]>(matchReminders);
   matchRemindersRef.current = matchReminders;
 
-  // Immediately wipe broken legacy cache keys on startup, then hydrate from v4 cache (ZERO Gemini tokens)
+  // Immediately hydrate synchronously at 0ms from vg_instant_snapshot_v1 (<24h) or v9 direct cache
+  const [instantSnapshot] = useState(() => readInstantSnapshot());
   const [initialCache] = useState<DirectFeedBundle | null>(() => {
     purgeLegacyTranslationAndFeedCaches();
     return readDirectFeedsCache();
   });
 
-  const [rssArticles, setRssArticles] = useState<NewsArticle[]>(
-    () => initialCache?.articles ?? []
+  const [rssArticles, setRssArticles] = useState<NewsArticle[]>(() =>
+    initialCache?.articles.length
+      ? initialCache.articles
+      : instantSnapshot?.news ?? []
   );
-  const [rssTransfers, setRssTransfers] = useState<TransferRumor[]>(
-    () => initialCache?.transfers ?? []
+  const [rssTransfers, setRssTransfers] = useState<TransferRumor[]>(() =>
+    initialCache?.transfers.length
+      ? initialCache.transfers
+      : instantSnapshot?.transfers ?? []
   );
-  const [matchPicks, setMatchPicks] = useState<MatchPick[]>(
-    () => initialCache?.picks ?? []
+  const [matchPicks, setMatchPicks] = useState<MatchPick[]>(() =>
+    initialCache?.picks.length
+      ? initialCache.picks
+      : instantSnapshot?.matches ?? []
   );
-  const [fetchedAt, setFetchedAt] = useState<string | null>(
-    () => initialCache?.fetchedAt ?? null
+  const [fetchedAt, setFetchedAt] = useState<string | null>(() =>
+    initialCache?.fetchedAt ??
+    (instantSnapshot?.ts ? new Date(instantSnapshot.ts).toISOString() : null)
   );
   const [groundedSources, setGroundedSources] = useState<GroundedSource[]>(
     () => initialCache?.groundedSources ?? []
   );
 
-  const [isLoadingLive, setIsLoadingLive] = useState(() => !initialCache);
+  const hasInitialInstantData = Boolean(
+    (initialCache?.articles.length ?? 0) > 0 || (instantSnapshot?.news.length ?? 0) > 0
+  );
+  const [isLoadingLive, setIsLoadingLive] = useState(() => !hasInitialInstantData);
   const [isLoadingMatches, setIsLoadingMatches] = useState(
-    () => !initialCache || initialCache.picks.length === 0
+    () =>
+      (initialCache?.picks.length ?? 0) === 0 &&
+      (instantSnapshot?.matches.length ?? 0) === 0
   );
   const [isTranslatingFeed, setIsTranslatingFeed] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -608,8 +645,14 @@ export default function App() {
   // Direct RSS + ESPN live fetch (FREE, NO API KEY)
   const loadDirectFeeds = useCallback(
     async (forceRefresh = false, silent = false) => {
-      setIsLoadingLive(true);
-      setIsLoadingMatches(true);
+      const hasVisibleNews = translationStateRef.current.rssArticles.length > 0;
+      const hasVisibleMatches = translationStateRef.current.matchPicks.length > 0;
+      if (!silent || !hasVisibleNews) {
+        setIsLoadingLive(true);
+      }
+      if (!silent || !hasVisibleMatches) {
+        setIsLoadingMatches(true);
+      }
       setLiveError(null);
       setMatchesError(null);
       try {
@@ -621,14 +664,29 @@ export default function App() {
             setIsLoadingMatches(false);
           },
         });
-        // Always REPLACE state cleanly (never append) with strictly filtered & 4-layer deduplicated feeds
-        setRssArticles(deduplicateNewsArticles(bundle.articles));
-        setRssTransfers(
-          deduplicateTransfers(filterGenuineTransfers(bundle.transfers))
+        // Silently merge/update state cleanly with strictly filtered & 4-layer deduplicated feeds
+        const nextArticles = deduplicateNewsArticles(bundle.articles);
+        const nextTransfers = deduplicateTransfers(
+          filterGenuineTransfers(bundle.transfers)
         );
-        setMatchPicks(bundle.picks);
+        if (nextArticles.length > 0 || !silent) {
+          setRssArticles(nextArticles);
+        }
+        if (nextTransfers.length > 0 || !silent) {
+          setRssTransfers(nextTransfers);
+        }
+        if (bundle.picks.length > 0 || !silent) {
+          setMatchPicks(bundle.picks);
+        }
         setFetchedAt(bundle.fetchedAt);
         setGroundedSources(bundle.groundedSources);
+        writeInstantSnapshot({
+          news: nextArticles.length > 0 ? nextArticles : translationStateRef.current.rssArticles,
+          transfers:
+            nextTransfers.length > 0 ? nextTransfers : translationStateRef.current.rssTransfers,
+          matches:
+            bundle.picks.length > 0 ? bundle.picks : translationStateRef.current.matchPicks,
+        });
 
         if (bundle.picks.length > 0) {
           setMatchesError(null);
@@ -661,8 +719,13 @@ export default function App() {
           err instanceof Error
             ? err.message
             : 'Unable to reach live RSS or ESPN feeds.';
-        setLiveError(message);
-        setMatchesError(message);
+        // Keep already-rendered instant/cached news visible on silent background refresh hiccups
+        if (!silent || translationStateRef.current.rssArticles.length === 0) {
+          setLiveError(message);
+        }
+        if (!silent || translationStateRef.current.matchPicks.length === 0) {
+          setMatchesError(message);
+        }
         if (!silent) {
           showToast(
             lang === 'pl'
@@ -682,12 +745,14 @@ export default function App() {
   // Dedicated fast ESPN match hydration (used on mount when RSS cache exists with 0 cached matches)
   const hydrateEspnMatchesOnly = useCallback(
     async (forceRefresh = false, silent = false) => {
-      setIsLoadingMatches(true);
+      if (!silent || translationStateRef.current.matchPicks.length === 0) {
+        setIsLoadingMatches(true);
+      }
       setMatchesError(null);
       try {
         const espnResult = await fetchEspnMatches(forceRefresh);
-        setMatchPicks(espnResult.picks);
         if (espnResult.picks.length > 0) {
+          setMatchPicks(espnResult.picks);
           setMatchesError(null);
           const nowIso = new Date().toISOString();
           setFetchedAt((prev) => prev ?? nowIso);
@@ -702,6 +767,11 @@ export default function App() {
               ),
               ...espnResult.sources.slice(0, 2),
             ],
+          });
+          writeInstantSnapshot({
+            news: translationStateRef.current.rssArticles,
+            transfers: translationStateRef.current.rssTransfers,
+            matches: espnResult.picks,
           });
           if (!silent) {
             showToast(
@@ -746,15 +816,72 @@ export default function App() {
     [lang, showToast]
   );
 
-  // Auto-load direct RSS + ESPN on initial page load (and always hydrate ESPN if cached picks were empty!)
+  // Instant first-visit hydration from pre-React window.__VG_BOOTSTRAP__ (Edge CDN ~100ms),
+  // followed by silent background enrichment via full client RSS + ESPN feeds.
   useEffect(() => {
     if (didInitFetchRef.current) return;
     didInitFetchRef.current = true;
-    if (!initialCache) {
-      void loadDirectFeeds(false, true);
-    } else if (initialCache.picks.length === 0) {
-      void hydrateEspnMatchesOnly(true, true);
-    }
+
+    let cancelled = false;
+
+    const runInstantHydration = async () => {
+      // Step 1: Consume early pre-React Edge CDN bootstrap payload immediately if available
+      if (!initialCache) {
+        try {
+          const bootPromise =
+            typeof window !== 'undefined' && window.__VG_BOOTSTRAP__
+              ? window.__VG_BOOTSTRAP__
+              : fetch('/api/feeds/bootstrap')
+                  .then((r) => (r.ok ? (r.json() as Promise<BootstrapFeedResponse>) : null))
+                  .catch(() => null);
+
+          const bootPayload = await bootPromise;
+          if (!cancelled && bootPayload) {
+            const bootBundle = hydrateBootstrapToBundle(bootPayload);
+            if (bootBundle) {
+              const bootNews = deduplicateNewsArticles(bootBundle.articles);
+              const bootTransfers = deduplicateTransfers(
+                filterGenuineTransfers(bootBundle.transfers)
+              );
+              if (bootNews.length > 0) {
+                setRssArticles(bootNews);
+                setIsLoadingLive(false);
+              }
+              if (bootTransfers.length > 0) {
+                setRssTransfers(bootTransfers);
+              }
+              if (bootBundle.picks.length > 0) {
+                setMatchPicks(bootBundle.picks);
+                setIsLoadingMatches(false);
+              }
+              setFetchedAt(bootBundle.fetchedAt);
+              if (bootBundle.groundedSources.length > 0) {
+                setGroundedSources(bootBundle.groundedSources);
+              }
+              writeInstantSnapshot({
+                news: bootNews,
+                transfers: bootTransfers,
+                matches: bootBundle.picks,
+              });
+            }
+          }
+        } catch {
+          // Fall through cleanly to direct client feeds
+        }
+
+        // Step 2: Enrich silently in the background with full RSS + ESPN feeds
+        if (!cancelled) {
+          void loadDirectFeeds(false, true);
+        }
+      } else if (initialCache.picks.length === 0) {
+        void hydrateEspnMatchesOnly(true, true);
+      }
+    };
+
+    void runInstantHydration();
+    return () => {
+      cancelled = true;
+    };
   }, [initialCache, loadDirectFeeds, hydrateEspnMatchesOnly]);
 
   // Free 3-layer client-side translator (Google gtx -> MyMemory -> AllOrigins Google; ZERO Gemini tokens):
@@ -802,6 +929,11 @@ export default function App() {
       latestArticles: NewsArticle[],
       latestTransfers: TransferRumor[]
     ) => {
+      writeInstantSnapshot({
+        news: latestArticles,
+        transfers: latestTransfers,
+        matches: translationStateRef.current.matchPicks,
+      });
       if (!fetchedAt) return;
       writeDirectFeedsCache({
         articles: latestArticles,
@@ -1028,13 +1160,59 @@ export default function App() {
     return Array.from(map.values()).slice(0, 8);
   }, [groundedSources]);
 
+  const didConsumeInitialArticleParamRef = useRef(false);
+
+  const syncArticleUrlParam = useCallback((articleId: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (articleId) {
+        url.searchParams.set('article', articleId);
+      } else {
+        url.searchParams.delete('article');
+      }
+      const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState(null, '', nextRelative);
+    } catch {
+      // Ignore history API errors in restricted contexts
+    }
+  }, []);
+
   const handleOpenArticle = useCallback(
     (article: NewsArticle, mode: ReaderMode = 'deep') => {
       setReaderInitialMode(mode);
       setActiveArticle(article);
+      syncArticleUrlParam(article.id);
     },
-    []
+    [syncArticleUrlParam]
   );
+
+  const handleCloseArticle = useCallback(() => {
+    setActiveArticle(null);
+    syncArticleUrlParam(null);
+  }, [syncArticleUrlParam]);
+
+  // Auto-open ArticleReaderModal on page load when ?article=<id> is present and feeds hydrate
+  useEffect(() => {
+    if (didConsumeInitialArticleParamRef.current || typeof window === 'undefined') {
+      return;
+    }
+    const targetId = new URLSearchParams(window.location.search).get('article')?.trim();
+    if (!targetId) {
+      didConsumeInitialArticleParamRef.current = true;
+      return;
+    }
+    if (articles.length === 0 && rssArticles.length === 0) return;
+
+    const match =
+      articles.find((a) => a.id === targetId) ??
+      rssArticles.find((a) => a.id === targetId);
+    if (match) {
+      didConsumeInitialArticleParamRef.current = true;
+      setReaderInitialMode('summary');
+      setActiveArticle(match);
+    }
+  }, [articles, rssArticles]);
 
   // Persist on-demand Gemini article translation/summary into state & cache
   const handleArticleEnhanced = useCallback(
@@ -1490,7 +1668,29 @@ export default function App() {
     [lang, showToast]
   );
 
-  // Shared zero-Gemini mathematical analytics cache + top-8 ESPN background prefetch
+  const handleCopyDirectArticleLink = useCallback(
+    async (article: NewsArticle): Promise<boolean> => {
+      const directUrl =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}${window.location.pathname}?article=${encodeURIComponent(
+              article.id
+            )}`
+          : `?article=${encodeURIComponent(article.id)}`;
+      const ok = await copyTextToClipboard(directUrl);
+      showToast(
+        ok
+          ? lang === 'pl'
+            ? 'Skopiowano link do artykułu!'
+            : 'Article link copied!'
+          : TRANSLATIONS[lang].shareCopy.copyFailedToast,
+        ok ? 'sapphire' : 'gold'
+      );
+      return ok;
+    },
+    [lang, showToast]
+  );
+
+  // Shared zero-Gemini mathematical analytics cache + delayed top-3 ESPN background prefetch
   useEffect(() => {
     if (matchPicks.length === 0) return;
     let cancelled = false;
@@ -1506,17 +1706,39 @@ export default function App() {
       setDeepAnalyticsMap((prev) => ({ ...cachedInitial, ...prev }));
     }
 
-    void prefetchTopMatchesAnalytics(
-      matchPicks,
-      (matchId, analytics) => {
-        if (cancelled) return;
-        setDeepAnalyticsMap((prev) => ({ ...prev, [matchId]: analytics }));
-      },
-      14
-    );
+    let idleId: number | null = null;
+    const runPrefetch = () => {
+      if (cancelled) return;
+      void prefetchTopMatchesAnalytics(
+        matchPicks,
+        (matchId, analytics) => {
+          if (cancelled) return;
+          setDeepAnalyticsMap((prev) => ({ ...prev, [matchId]: analytics }));
+        },
+        3
+      );
+    };
+
+    const delayTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(runPrefetch, { timeout: 2000 });
+      } else {
+        runPrefetch();
+      }
+    }, 2500);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(delayTimer);
+      if (idleId !== null) {
+        const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+        win.cancelIdleCallback?.(idleId);
+      }
     };
   }, [matchPicks]);
 
@@ -1737,6 +1959,7 @@ export default function App() {
             }}
             onClearAllCache={() => {
               clearAllPortalCaches();
+              clearInstantSnapshot();
               lastTranslationRunKeyRef.current = '';
               setDeepAnalyticsMap({});
               showToast(t.cachePopover.clearedAllToast, 'gold');
@@ -1808,35 +2031,43 @@ export default function App() {
           )}
 
           {activeTab === 'stats' && (
-            <StatsPicksView
-              lang={lang}
-              picks={mensMatchPicks}
-              isLoading={isLoadingLive || isLoadingMatches}
-              error={matchesError ?? liveError}
-              onFetchLive={() => void loadDirectFeeds(true, false)}
-              onOpenStudio={setStudioItem}
-              sharedAnalyticsMap={analyticsByMatchId}
-              onOpenMatchSheet={handleOpenMatchSheet}
-              myClubsOnly={myClubsOnly}
-              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-              followedClubIds={followedClubIds}
-              trackedKeywords={trackedKeywords}
-              slipLegs={slipLegs}
-              onToggleSlipLeg={handleToggleSlipLeg}
-              journalCount={journalSlips.length}
-              onOpenJournal={() => setIsJournalOpen(true)}
-              onOpenValueCalc={() => setIsValueCalcOpen(true)}
-              matchReminders={matchReminders}
-              onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
-              onCopyTopMatches={handleCopyTopMatches}
-              onToggleFollowClub={handleToggleFollowClub}
-              videoHighlights={videoHighlights}
-              isLoadingHighlights={isLoadingHighlights}
-              onPlayVideo={setActiveTheaterVideo}
-              onRefreshHighlights={() => void loadVideoHighlights(true)}
-              onOpenVideoSettings={() => openProfileSheet('video')}
-              customGoalSiteUrl={customGoalSiteUrl}
-            />
+            <Suspense
+              fallback={
+                <div className="py-12 text-center text-sm text-white/50">
+                  Ładowanie...
+                </div>
+              }
+            >
+              <StatsPicksView
+                lang={lang}
+                picks={mensMatchPicks}
+                isLoading={isLoadingLive || isLoadingMatches}
+                error={matchesError ?? liveError}
+                onFetchLive={() => void loadDirectFeeds(true, false)}
+                onOpenStudio={setStudioItem}
+                sharedAnalyticsMap={analyticsByMatchId}
+                onOpenMatchSheet={handleOpenMatchSheet}
+                myClubsOnly={myClubsOnly}
+                onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                followedClubIds={followedClubIds}
+                trackedKeywords={trackedKeywords}
+                slipLegs={slipLegs}
+                onToggleSlipLeg={handleToggleSlipLeg}
+                journalCount={journalSlips.length}
+                onOpenJournal={() => setIsJournalOpen(true)}
+                onOpenValueCalc={() => setIsValueCalcOpen(true)}
+                matchReminders={matchReminders}
+                onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
+                onCopyTopMatches={handleCopyTopMatches}
+                onToggleFollowClub={handleToggleFollowClub}
+                videoHighlights={videoHighlights}
+                isLoadingHighlights={isLoadingHighlights}
+                onPlayVideo={setActiveTheaterVideo}
+                onRefreshHighlights={() => void loadVideoHighlights(true)}
+                onOpenVideoSettings={() => openProfileSheet('video')}
+                customGoalSiteUrl={customGoalSiteUrl}
+              />
+            </Suspense>
           )}
         </div>
       </main>
@@ -1890,7 +2121,8 @@ export default function App() {
         )}
         onToggleBookmark={handleToggleNewsBookmark}
         onCopyArticleShare={handleCopyArticleShare}
-        onClose={() => setActiveArticle(null)}
+        onCopyDirectLink={handleCopyDirectArticleLink}
+        onClose={handleCloseArticle}
         onOpenStudio={setStudioItem}
         onArticleEnhanced={handleArticleEnhanced}
       />
@@ -1907,33 +2139,41 @@ export default function App() {
         onClose={() => setActiveTransfer(null)}
       />
 
-      <SocialStudioModal
-        item={studioItem}
-        appLang={lang}
-        matchAnalytics={
-          studioItem?.type === 'pick'
-            ? analyticsByMatchId[studioItem.data.id]
-            : undefined
-        }
-        onClose={() => setStudioItem(null)}
-        onNotify={showToast}
-      />
+      {studioItem && (
+        <Suspense fallback={null}>
+          <SocialStudioModal
+            item={studioItem}
+            appLang={lang}
+            matchAnalytics={
+              studioItem.type === 'pick'
+                ? analyticsByMatchId[studioItem.data.id]
+                : undefined
+            }
+            onClose={() => setStudioItem(null)}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
-      <AdminStudioModal
-        isOpen={isAdminStudioOpen}
-        lang={lang}
-        articles={articles}
-        transfers={transfers}
-        matches={mensMatchPicks}
-        initialAuthenticated={isAdminAuthenticated}
-        onClose={() => {
-          setIsAdminStudioOpen(false);
-          if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
-            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-          }
-        }}
-        onNotify={showToast}
-      />
+      {isAdminStudioOpen && (
+        <Suspense fallback={null}>
+          <AdminStudioModal
+            isOpen={isAdminStudioOpen}
+            lang={lang}
+            articles={articles}
+            transfers={transfers}
+            matches={mensMatchPicks}
+            initialAuthenticated={isAdminAuthenticated}
+            onClose={() => {
+              setIsAdminStudioOpen(false);
+              if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
+                window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+              }
+            }}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* Collapsible 24h Live Pulse Drawer */}
       <LivePulseDrawer
@@ -1952,59 +2192,65 @@ export default function App() {
       />
 
       {/* Apple Liquid Glass Profile & Preferences Sheet (Moje Kluby · Czarna lista · Zapisane) */}
-      <ProfilePreferencesSheet
-        isOpen={isProfileOpen}
-        activeTab={profileSheetTab}
-        onSelectTab={setProfileSheetTab}
-        onClose={() => setIsProfileOpen(false)}
-        lang={lang}
-        clubs={CLUBS}
-        followedClubIds={followedClubIds}
-        onToggleFollowClub={handleToggleFollowClub}
-        trackedKeywords={trackedKeywords}
-        onAddKeyword={handleAddKeyword}
-        onRemoveKeyword={handleRemoveKeyword}
-        blacklistKeywords={blacklistKeywords}
-        blacklistHiddenCount={blacklistHiddenCount}
-        onAddBlacklistWord={handleAddBlacklistWord}
-        onRemoveBlacklistWord={handleRemoveBlacklistWord}
-        onResetBlacklistWords={handleResetBlacklistWords}
-        bookmarks={bookmarks}
-        onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
-        onOpenTransfer={(tr) => {
-          setIsProfileOpen(false);
-          setActiveTransfer(tr);
-        }}
-        onOpenStudio={setStudioItem}
-        onRemoveBookmark={handleRemoveBookmark}
-        onClearAllBookmarks={handleClearAllBookmarks}
-        customGoalSiteUrl={customGoalSiteUrl}
-        onSaveCustomGoalSiteUrl={handleSaveCustomGoalSiteUrl}
-        customYouTubeChannels={customYouTubeChannels}
-        onAddYouTubeChannel={handleAddYouTubeChannel}
-        onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
-      />
+      {isProfileOpen && (
+        <Suspense fallback={null}>
+          <ProfilePreferencesSheet
+            isOpen={isProfileOpen}
+            activeTab={profileSheetTab}
+            onSelectTab={setProfileSheetTab}
+            onClose={() => setIsProfileOpen(false)}
+            lang={lang}
+            clubs={CLUBS}
+            followedClubIds={followedClubIds}
+            onToggleFollowClub={handleToggleFollowClub}
+            trackedKeywords={trackedKeywords}
+            onAddKeyword={handleAddKeyword}
+            onRemoveKeyword={handleRemoveKeyword}
+            blacklistKeywords={blacklistKeywords}
+            blacklistHiddenCount={blacklistHiddenCount}
+            onAddBlacklistWord={handleAddBlacklistWord}
+            onRemoveBlacklistWord={handleRemoveBlacklistWord}
+            onResetBlacklistWords={handleResetBlacklistWords}
+            bookmarks={bookmarks}
+            onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
+            onOpenTransfer={(tr) => {
+              setIsProfileOpen(false);
+              setActiveTransfer(tr);
+            }}
+            onOpenStudio={setStudioItem}
+            onRemoveBookmark={handleRemoveBookmark}
+            onClearAllBookmarks={handleClearAllBookmarks}
+            customGoalSiteUrl={customGoalSiteUrl}
+            onSaveCustomGoalSiteUrl={handleSaveCustomGoalSiteUrl}
+            customYouTubeChannels={customYouTubeChannels}
+            onAddYouTubeChannel={handleAddYouTubeChannel}
+            onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
+          />
+        </Suspense>
+      )}
 
       {/* Global On-Demand Apple Match Sheet (Accessible from Ticker, Island, Pulse Drawer & Matches Tab) */}
-      <MatchAnalyticsModal
-        pick={activeSheetPick}
-        analytics={activeSheetAnalytics}
-        isLoadingDeep={Boolean(
-          activeSheetPick && loadingDeepMatchId === activeSheetPick.id
-        )}
-        lang={lang}
-        nowMs={nowMs}
-        initialTab={activeSheetInitialTab}
-        onClose={() => setActiveSheetMatchId(null)}
-        onRefreshDeep={(p) => void loadDeepForMatch(p, true)}
-        onOpenStudio={setStudioItem}
-        slipLegs={slipLegs}
-        onToggleSlipLeg={handleToggleSlipLeg}
-        videoHighlights={videoHighlights}
-        customGoalSiteUrl={customGoalSiteUrl}
-        onPlayVideo={setActiveTheaterVideo}
-        onNotify={showToast}
-      />
+      {activeSheetPick && (
+        <Suspense fallback={null}>
+          <MatchAnalyticsModal
+            pick={activeSheetPick}
+            analytics={activeSheetAnalytics}
+            isLoadingDeep={loadingDeepMatchId === activeSheetPick.id}
+            lang={lang}
+            nowMs={nowMs}
+            initialTab={activeSheetInitialTab}
+            onClose={() => setActiveSheetMatchId(null)}
+            onRefreshDeep={(p) => void loadDeepForMatch(p, true)}
+            onOpenStudio={setStudioItem}
+            slipLegs={slipLegs}
+            onToggleSlipLeg={handleToggleSlipLeg}
+            videoHighlights={videoHighlights}
+            customGoalSiteUrl={customGoalSiteUrl}
+            onPlayVideo={setActiveTheaterVideo}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* Portaled 60 FPS On-Demand Dark Theater Video Player (YouTube No-Cookie Embed / ESPN HD MP4) */}
       <VideoTheaterModal

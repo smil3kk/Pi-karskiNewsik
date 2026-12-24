@@ -2911,12 +2911,12 @@ export async function fetchMatchMathAnalytics(
 
 /**
  * Cleanly prefetches deep mathematical analytics for the top featured fixtures
- * with a strict concurrency cap of 3 so the UI stays instant and lightweight.
+ * with a strict cap of 3 headline fixtures so initial news loading keeps full bandwidth.
  */
 export async function prefetchTopMatchesAnalytics(
   picks: MatchPick[],
   onResult: (matchId: string, analytics: MatchMathAnalytics) => void,
-  limit = 14
+  limit = 3
 ): Promise<void> {
   // Prioritize upcoming/live marquee & top-pick fixtures first
   const candidates = picks
@@ -2926,6 +2926,9 @@ export async function prefetchTopMatchesAnalytics(
       const aPost = a.matchState === 'post' ? 1 : 0;
       const bPost = b.matchState === 'post' ? 1 : 0;
       if (aPost !== bPost) return aPost - bPost;
+      const aLive = a.matchState === 'in' ? 3 : 0;
+      const bLive = b.matchState === 'in' ? 3 : 0;
+      if (aLive !== bLive) return bLive - aLive;
       const aTop = (a.isTopPick ? 2 : 0) + (a.isMarquee ? 1 : 0);
       const bTop = (b.isTopPick ? 2 : 0) + (b.isMarquee ? 1 : 0);
       return bTop - aTop;
@@ -2943,7 +2946,7 @@ export async function prefetchTopMatchesAnalytics(
     }
   }
 
-  // Concurrency-limited worker pool (max 4 simultaneous ESPN bundles)
+  // Concurrency-limited worker pool (max 2 simultaneous ESPN bundles)
   let cursor = 0;
   const worker = async () => {
     while (cursor < toFetch.length) {
@@ -2955,5 +2958,5 @@ export async function prefetchTopMatchesAnalytics(
     }
   };
 
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  await Promise.all([worker(), worker()]);
 }

@@ -2556,3 +2556,336 @@ export async function fetchDirectFootballFeeds(options?: {
 
   return bundle;
 }
+
+export const INSTANT_SNAPSHOT_KEY = 'vg_instant_snapshot_v1';
+const INSTANT_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export interface InstantPortalSnapshot {
+  ts: number;
+  news: NewsArticle[];
+  transfers: TransferRumor[];
+  matches: MatchPick[];
+}
+
+export interface BootstrapStoryPayload {
+  id: string;
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl: string;
+  imageUrl?: string;
+  publishedAt: string;
+  lang: 'pl' | 'en';
+  category: 'news' | 'transfer';
+  impactScore?: number;
+}
+
+export interface BootstrapMatchPayload {
+  id: string;
+  leagueId: string;
+  leagueSlug: string;
+  leagueName: string;
+  kickoffIso: string;
+  state: 'pre' | 'in' | 'post';
+  statusDetail?: string;
+  homeTeam: { id: string; name: string; shortName: string; logo?: string; score?: string };
+  awayTeam: { id: string; name: string; shortName: string; logo?: string; score?: string };
+  priority?: number;
+}
+
+export interface BootstrapFeedResponse {
+  generatedAt: string;
+  news?: BootstrapStoryPayload[];
+  transfers?: BootstrapStoryPayload[];
+  matches?: BootstrapMatchPayload[];
+}
+
+export function readInstantSnapshot(): InstantPortalSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(INSTANT_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<InstantPortalSnapshot>;
+    if (
+      typeof parsed?.ts !== 'number' ||
+      Date.now() - parsed.ts > INSTANT_SNAPSHOT_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    const news = Array.isArray(parsed.news) ? parsed.news : [];
+    const transfers = Array.isArray(parsed.transfers) ? parsed.transfers : [];
+    const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+    if (news.length === 0 && transfers.length === 0 && matches.length === 0) {
+      return null;
+    }
+    return { ts: parsed.ts, news, transfers, matches };
+  } catch {
+    return null;
+  }
+}
+
+export function writeInstantSnapshot(input: {
+  news: NewsArticle[];
+  transfers: TransferRumor[];
+  matches: MatchPick[];
+}): void {
+  if (typeof window === 'undefined') return;
+  if (
+    input.news.length === 0 &&
+    input.transfers.length === 0 &&
+    input.matches.length === 0
+  ) {
+    return;
+  }
+  try {
+    const payload: InstantPortalSnapshot = {
+      ts: Date.now(),
+      news: input.news.slice(0, 40),
+      transfers: input.transfers.slice(0, 25),
+      matches: input.matches.slice(0, 30),
+    };
+    window.localStorage.setItem(INSTANT_SNAPSHOT_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearInstantSnapshot(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(INSTANT_SNAPSHOT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatAgoFromMinutes(mins: number): { pl: string; en: string } {
+  if (mins < 60) {
+    return { pl: `${mins} min temu`, en: `${mins}m ago` };
+  }
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) {
+    return { pl: `${hrs} godz. temu`, en: `${hrs}h ago` };
+  }
+  const days = Math.max(1, Math.round(hrs / 24));
+  return { pl: `${days} dni temu`, en: `${days}d ago` };
+}
+
+function toWarsawDateKeyClient(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Warsaw',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const yy = parts.find((p) => p.type === 'year')?.value;
+  const mm = parts.find((p) => p.type === 'month')?.value;
+  const dd = parts.find((p) => p.type === 'day')?.value;
+  return yy && mm && dd ? `${yy}-${mm}-${dd}` : undefined;
+}
+
+const VALID_LEAGUE_IDS = new Set<Exclude<LeagueId, 'all'>>([
+  'premier-league',
+  'la-liga',
+  'bundesliga',
+  'serie-a',
+  'ligue-1',
+  'ekstraklasa',
+  'ucl',
+  'europa-league',
+  'conference-league',
+  'eredivisie',
+  'liga-portugal',
+]);
+
+export function hydrateBootstrapToBundle(
+  payload: BootstrapFeedResponse | null | undefined
+): DirectFeedBundle | null {
+  if (!payload || typeof payload !== 'object') return null;
+
+  const rawNews = Array.isArray(payload.news) ? payload.news : [];
+  const rawTransfers = Array.isArray(payload.transfers) ? payload.transfers : [];
+  const rawMatches = Array.isArray(payload.matches) ? payload.matches : [];
+
+  if (rawNews.length === 0 && rawTransfers.length === 0 && rawMatches.length === 0) {
+    return null;
+  }
+
+  const articles: NewsArticle[] = rawNews
+    .filter((item) => Boolean(item?.title))
+    .map((item, idx): NewsArticle => {
+      const textBlob = `${item.title} ${item.summary}`;
+      const clubIds = detectClubIdsFromText(textBlob);
+      const isPl = item.lang === 'pl';
+      const leagueId = detectLeagueFromText(
+        textBlob,
+        clubIds,
+        isPl ? 'pl' : 'en',
+        item.sourceName || ''
+      );
+      const minutesAgo = parseMinutesAgo(item.publishedAt || '');
+      const ago = formatAgoFromMinutes(minutesAgo);
+      const cleanSummary = (item.summary || item.title).trim();
+
+      return {
+        id: item.id || makeStableId('boot-news', item.sourceUrl || item.title),
+        leagueId,
+        clubIds,
+        keywords: extractKeywordsFromText(item.title, clubIds),
+        isHero: idx === 0,
+        isBreaking: minutesAgo <= 90,
+        imageUrl: item.imageUrl ? upgradeThumbnailResolution(item.imageUrl) : undefined,
+        imageAlt: { pl: item.title, en: item.title },
+        publishedAgo: ago,
+        minutesAgo,
+        title: { pl: item.title, en: item.title },
+        highlightWord: { pl: pickHighlightWord(item.title), en: pickHighlightWord(item.title) },
+        teaser: { pl: cleanSummary, en: cleanSummary },
+        summary: { pl: cleanSummary, en: cleanSummary },
+        takeaways: {
+          pl: [cleanSummary],
+          en: [cleanSummary],
+        },
+        sourceName: item.sourceName || 'VeloGoal',
+        sourceUrl: item.sourceUrl || '',
+        sourceType: 'PORTAL',
+        sourceTier: 2,
+        originalLang: isPl ? 'pl' : 'en',
+        translatedLangs: isPl ? { pl: true } : { en: true },
+        titlePl: isPl ? item.title : undefined,
+        summaryPl: isPl ? cleanSummary : undefined,
+        readingMinutes: estimateReadingMinutes(cleanSummary),
+        topScore: item.impactScore ?? 80,
+      };
+    });
+
+  const transfers: TransferRumor[] = rawTransfers
+    .filter((item) => Boolean(item?.title))
+    .map((item, idx): TransferRumor => {
+      const textBlob = `${item.title} ${item.summary}`;
+      const clubIds = detectClubIdsFromText(textBlob);
+      const fromClubId = clubIds[1] || clubIds[0] || 'real-madrid';
+      const toClubId = clubIds[0] || 'barcelona';
+      const minutesAgo = parseMinutesAgo(item.publishedAt || '');
+      const ago = formatAgoFromMinutes(minutesAgo);
+      const isPl = item.lang === 'pl';
+      const isConfirmed = /\b(oficjalnie|official|confirmed|signed|joins|done deal)\b/i.test(
+        textBlob
+      );
+      const cleanSummary = (item.summary || item.title).trim();
+
+      return {
+        id: item.id || makeStableId('boot-tr', item.sourceUrl || item.title),
+        playerName: item.title.slice(0, 80),
+        position: 'FWD',
+        status: isConfirmed ? 'confirmed' : 'rumor',
+        reliabilityTier: isConfirmed ? 'confirmed' : 'reliable',
+        fromClubId,
+        toClubId,
+        fromClub: CLUBS_BY_ID[fromClubId]?.name,
+        toClub: CLUBS_BY_ID[toClubId]?.name,
+        fee: {
+          pl: isConfirmed ? 'Potwierdzony' : 'Negocjacje',
+          en: isConfirmed ? 'Confirmed' : 'Negotiations',
+        },
+        reliability: isConfirmed ? 9 : 7,
+        sourceNote: { pl: cleanSummary, en: cleanSummary },
+        sourceName: item.sourceName || 'Transfery',
+        sourceUrl: item.sourceUrl || undefined,
+        sourceTier: 2,
+        imageUrl: item.imageUrl ? upgradeThumbnailResolution(item.imageUrl) : undefined,
+        updatedAgo: ago,
+        updatedAt: item.publishedAt,
+        isSpotlight: idx === 0,
+        keywords: extractKeywordsFromText(item.title, clubIds),
+        originalLang: isPl ? 'pl' : 'en',
+        translatedLangs: isPl ? { pl: true } : { en: true },
+        titlePl: isPl ? item.title : undefined,
+        summaryPl: isPl ? cleanSummary : undefined,
+        headline: { pl: item.title, en: item.title },
+      };
+    });
+
+  const picks: MatchPick[] = rawMatches
+    .filter((m) => Boolean(m?.id && m?.homeTeam?.name && m?.awayTeam?.name))
+    .map((m, idx): MatchPick => {
+      const leagueId: Exclude<LeagueId, 'all'> = VALID_LEAGUE_IDS.has(
+        m.leagueId as Exclude<LeagueId, 'all'>
+      )
+        ? (m.leagueId as Exclude<LeagueId, 'all'>)
+        : 'premier-league';
+      const homeIds = detectClubIdsFromText(m.homeTeam.name);
+      const awayIds = detectClubIdsFromText(m.awayTeam.name);
+      const kickoffDate = m.kickoffIso ? new Date(m.kickoffIso) : null;
+      const kickoffTime =
+        kickoffDate && !Number.isNaN(kickoffDate.getTime())
+          ? kickoffDate.toLocaleTimeString('pl-PL', {
+              hour: '2-digit',
+              minute: '2-digit',
+              timeZone: 'Europe/Warsaw',
+            })
+          : m.statusDetail || 'Dziś';
+
+      return {
+        id: `espn-${m.id}`,
+        matchExternalId: m.id,
+        leagueId,
+        espnLeagueSlug: m.leagueSlug,
+        homeClubId: homeIds[0] || m.homeTeam.id || 'home',
+        awayClubId: awayIds[0] || m.awayTeam.id || 'away',
+        homeTeamEspnId: m.homeTeam.id || undefined,
+        awayTeamEspnId: m.awayTeam.id || undefined,
+        homeTeamName: m.homeTeam.name,
+        awayTeamName: m.awayTeam.name,
+        homeLogoUrl: m.homeTeam.logo,
+        awayLogoUrl: m.awayTeam.logo,
+        homeScore: m.homeTeam.score,
+        awayScore: m.awayTeam.score,
+        matchState: m.state,
+        statusDetail: m.statusDetail,
+        kickoff: { pl: kickoffTime, en: kickoffTime },
+        kickoffIso: m.kickoffIso,
+        dateKey: toWarsawDateKeyClient(m.kickoffIso),
+        isMarquee: idx < 4,
+        homeForm: ['W', 'D', 'W', 'L', 'W'],
+        awayForm: ['D', 'W', 'L', 'W', 'D'],
+        probabilities: { home: 42, draw: 27, away: 31 },
+        odds: { home: '2.25', draw: '3.30', away: '3.05', over25: '1.88' },
+        oddsAvailable: false,
+        keyStats: {
+          pl: [m.leagueName, `Start: ${kickoffTime}`],
+          en: [m.leagueName, `Kickoff: ${kickoffTime}`],
+        },
+        recommendedPick: {
+          pl: `${m.homeTeam.name} (1X)`,
+          en: `${m.homeTeam.name} (1X)`,
+        },
+        confidence: 3,
+        rationale: {
+          pl: `${m.leagueName}: szybki podgląd spotkania ${m.homeTeam.name} vs ${m.awayTeam.name}.`,
+          en: `${m.leagueName}: instant fixture preview for ${m.homeTeam.name} vs ${m.awayTeam.name}.`,
+        },
+        isTopPick: idx < 3,
+        isPickOfDay: idx === 0,
+      };
+    });
+
+  const groundedSources: GroundedSource[] = Array.from(
+    new Map(
+      [...articles, ...transfers]
+        .filter((x) => Boolean(x.sourceUrl))
+        .map((x) => [x.sourceName, { title: x.sourceName, url: x.sourceUrl || '' }] as const)
+    ).values()
+  ).slice(0, 8);
+
+  return {
+    articles,
+    transfers,
+    picks,
+    fetchedAt: payload.generatedAt || new Date().toISOString(),
+    groundedSources,
+  };
+}

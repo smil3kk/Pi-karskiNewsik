@@ -10,6 +10,7 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  Link2,
   Loader2,
   Moon,
   RefreshCw,
@@ -55,6 +56,7 @@ export interface ArticleReaderModalProps {
   isBookmarked?: boolean;
   onToggleBookmark?: (article: NewsArticle) => void;
   onCopyArticleShare?: (article: NewsArticle) => Promise<boolean> | void;
+  onCopyDirectLink?: (article: NewsArticle) => Promise<boolean> | void;
   onClose: () => void;
   onOpenStudio: (item: StudioItem) => void;
   onArticleEnhanced?: (updated: NewsArticle) => void;
@@ -68,6 +70,7 @@ export function ArticleReaderModal({
   isBookmarked = false,
   onToggleBookmark,
   onCopyArticleShare,
+  onCopyDirectLink,
   onClose,
   onOpenStudio,
 }: ArticleReaderModalProps) {
@@ -84,6 +87,7 @@ export function ArticleReaderModal({
   const [deepError, setDeepError] = useState<string | null>(null);
   const [loadedFromCache, setLoadedFromCache] = useState(false);
   const [justCopied, setJustCopied] = useState(false);
+  const [justCopiedLink, setJustCopiedLink] = useState(false);
 
   const league = article ? LEAGUES_BY_ID[article.leagueId] : undefined;
 
@@ -145,6 +149,7 @@ export function ArticleReaderModal({
     setReadProgress(0);
     setDeepError(null);
     setJustCopied(false);
+    setJustCopiedLink(false);
 
     const cached = readDeepArticleCache(article.id, lang);
     setDeepExpansion(cached);
@@ -382,6 +387,47 @@ export function ArticleReaderModal({
                     )}
                     <span className="hidden sm:inline">{t.articleModal.nightModeLabel}</span>
                   </button>
+
+                  {/* One-Click Direct "?article=" Link Copy Button */}
+                  {onCopyDirectLink && (
+                    <button
+                      type="button"
+                      data-testid="reader-copy-link-btn"
+                      aria-label={lang === 'pl' ? 'Kopiuj link' : 'Copy link'}
+                      title={lang === 'pl' ? 'Kopiuj link' : 'Copy link'}
+                      onClick={() => {
+                        void Promise.resolve(onCopyDirectLink(article)).then(() => {
+                          setJustCopiedLink(true);
+                          window.setTimeout(() => setJustCopiedLink(false), 1800);
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-semibold border transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
+                        justCopiedLink
+                          ? 'bg-[#30D158]/20 border-[#30D158]/50 text-[#1C8D3E] dark:text-[#30D158]'
+                          : nightMode
+                            ? 'bg-[#E6DFD3]/[0.07] hover:bg-[#E6DFD3]/[0.13] border-[#E6DFD3]/[0.12] text-[#E6DFD3]'
+                            : 'bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.14] border-black/[0.06] dark:border-white/[0.10] text-[#1D1D1F] dark:text-[#F5F5F7]'
+                      }`}
+                    >
+                      {justCopiedLink ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Link2
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            nightMode ? 'text-[#E6C792]' : 'text-[#0A84FF]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="hidden md:inline">
+                        {justCopiedLink
+                          ? t.shareCopy.copiedShort
+                          : lang === 'pl'
+                            ? 'Kopiuj link'
+                            : 'Copy link'}
+                      </span>
+                    </button>
+                  )}
 
                   {/* One-Click "Kopiuj skrót i link" Share Pill */}
                   {onCopyArticleShare && (
