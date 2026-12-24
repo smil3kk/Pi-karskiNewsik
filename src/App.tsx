@@ -186,6 +186,7 @@ export default function App() {
   );
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isAdminStudioOpen, setIsAdminStudioOpen] = useState(false);
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [slipLegs, setSlipLegs] = useState<SlipLeg[]>(() => readSlipDraft());
   const [isSlipDrawerOpen, setIsSlipDrawerOpen] = useState(false);
   const [journalSlips, setJournalSlips] = useState<JournalSlip[]>(() =>
@@ -325,6 +326,45 @@ export default function App() {
       window.removeEventListener('popstate', checkAdminUrl);
       window.removeEventListener('pageshow', checkAdminUrl);
       window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  // Verify existing server-side admin session on mount and stay in sync via vg-admin-auth-change
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+
+    const checkSession = async () => {
+      try {
+        const res = await fetch('/api/admin-auth', {
+          method: 'GET',
+          credentials: 'include',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { authenticated?: boolean };
+        if (!cancelled) {
+          setIsAdminAuthenticated(Boolean(data.authenticated));
+        }
+      } catch {
+        // Ignore transient session check errors
+      }
+    };
+
+    void checkSession();
+
+    const onAuthChange = (event: Event) => {
+      const custom = event as CustomEvent<{ authenticated?: boolean }>;
+      if (typeof custom.detail?.authenticated === 'boolean') {
+        setIsAdminAuthenticated(custom.detail.authenticated);
+      } else {
+        void checkSession();
+      }
+    };
+
+    window.addEventListener('vg-admin-auth-change', onAuthChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('vg-admin-auth-change', onAuthChange);
     };
   }, []);
 
@@ -1885,6 +1925,7 @@ export default function App() {
         articles={articles}
         transfers={transfers}
         matches={mensMatchPicks}
+        initialAuthenticated={isAdminAuthenticated}
         onClose={() => {
           setIsAdminStudioOpen(false);
           if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {

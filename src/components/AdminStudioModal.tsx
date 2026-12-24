@@ -37,8 +37,12 @@ import {
   translateTransferFree,
 } from '../../services/translator';
 
-const ADMIN_SESSION_STORAGE_KEY = 'velogoal_admin_session_v3';
-const LEGACY_ADMIN_KEYS = ['velogoal_admin_pin_v1', 'velogoal_admin_session_v2'];
+const LEGACY_ADMIN_KEYS = [
+  'velogoal_admin_pin_v1',
+  'velogoal_admin_session_v2',
+  'velogoal_admin_session_v3',
+];
+const ADMIN_AUTH_CHANGE_EVENT = 'vg-admin-auth-change';
 
 const IG_HANDLE = '@velogoal3k';
 const TIKTOK_HANDLE_PLAIN = 'velogoal6';
@@ -53,6 +57,7 @@ interface AdminStudioModalProps {
   articles: NewsArticle[];
   transfers: TransferRumor[];
   matches?: MatchPick[];
+  initialAuthenticated?: boolean;
   onClose: () => void;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
 }
@@ -76,38 +81,21 @@ interface PublishStatus {
   message?: string;
 }
 
-function verifyPasswordLocal(candidate: string): boolean {
-  return candidate.trim() === '1346';
-}
-
-function readPersistedSession(): string | null {
+function purgeLegacyLocalAdminStorage(): void {
   try {
     for (const oldKey of LEGACY_ADMIN_KEYS) {
       window.localStorage.removeItem(oldKey);
     }
-    const saved = window.localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
-    if (saved && verifyPasswordLocal(saved)) return saved.trim();
-    window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function savePersistedSession(secret: string): void {
-  try {
-    window.localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, secret);
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function clearPersistedSession(): void {
-  try {
-    window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
+}
+
+function broadcastAdminAuthChange(authenticated: boolean): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent(ADMIN_AUTH_CHANGE_EVENT, { detail: { authenticated } })
+  );
 }
 
 function toHashtag(raw: string): string {
@@ -630,13 +618,13 @@ async function renderSlideToCanvas(
 function DailyPostCard({
   item,
   mode,
-  adminPassword,
   onNotify,
+  onUnauthorized,
 }: {
   item: DailyPostItem;
   mode: ExportMode;
-  adminPassword: string;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
+  onUnauthorized?: () => void;
 }) {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [activeSlide, setActiveSlide] = useState<SlideNum>(1);
@@ -861,9 +849,9 @@ function DailyPostCard({
 
       const res = await fetch('/api/publish-ig', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'x-admin-password': adminPassword,
         },
         body: JSON.stringify({
           title,
@@ -895,6 +883,10 @@ function DailyPostCard({
         } catch {
           data = { error: rawText.replace(/\s+/g, ' ').trim().slice(0, 220) };
         }
+      }
+
+      if (res.status === 401) {
+        onUnauthorized?.();
       }
 
       if (!res.ok || !data.ok) {
@@ -1117,14 +1109,14 @@ export function AdminStudioModal({
   articles,
   transfers,
   matches = [],
+  initialAuthenticated = false,
   onClose,
   onNotify,
 }: AdminStudioModalProps) {
-  const [sessionPassword, setSessionPassword] = useState<string | null>(() =>
-    readPersistedSession()
-  );
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(initialAuthenticated);
   const [passwordInput, setPasswordInput] = useState('');
-  const [authError, setAuthError] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
   const [exportMode, setExportMode] = useState<ExportMode>('instagram');
   const [showManualPicker, setShowManualPicker] = useState(false);
   const [manualItemId, setManualItemId] = useState('');
@@ -1141,7 +1133,45 @@ export function AdminStudioModal({
     titles?: string[];
   }>({ state: 'idle' });
 
-  const isUnlocked = Boolean(sessionPassword);
+  useEffect(() => {
+    setIsUnlocked(initialAuthenticated);
+  }, [initialAuthenticated]);
+
+  // Verify existing server-side session on mount and remove any legacy localStorage secrets
+  useEffect(() => {
+    purgeLegacyLocalAdminStorage();
+    let cancelled = false;
+
+    const verifySession = async () => {
+      try {
+        const res = await fetch('/api/admin-auth', {
+          method: 'GET',
+          credentials: 'include',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { authenticated?: boolean };
+        if (!cancelled) {
+          setIsUnlocked(Boolean(data.authenticated));
+        }
+      } catch {
+        // Keep current auth state on transient network error
+      }
+    };
+
+    void verifySession();
+
+    const onAuthChange = (event: Event) => {
+      const custom = event as CustomEvent<{ authenticated?: boolean }>;
+      if (typeof custom.detail?.authenticated === 'boolean') {
+        setIsUnlocked(custom.detail.authenticated);
+      }
+    };
+    window.addEventListener(ADMIN_AUTH_CHANGE_EVENT, onAuthChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ADMIN_AUTH_CHANGE_EVENT, onAuthChange);
+    };
+  }, []);
 
   const rankedArticles = useMemo(() => {
     return [...articles].sort((a, b) => {
@@ -1393,28 +1423,72 @@ export function AdminStudioModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const handleSessionExpired = useCallback(() => {
+    setIsUnlocked(false);
+    broadcastAdminAuthChange(false);
+  }, []);
+
   const handlePasswordSubmit = useCallback(
-    (e: React.FormEvent) => {
+    async (e: React.FormEvent) => {
       e.preventDefault();
+      if (isSubmittingAuth) return;
       const entered = passwordInput.trim();
-      if (verifyPasswordLocal(entered)) {
-        savePersistedSession(entered);
-        setSessionPassword(entered);
-        setAuthError(false);
-        setPasswordInput('');
-      } else {
-        setAuthError(true);
+      if (!entered) {
+        setAuthError('Nieprawidłowe hasło.');
+        return;
+      }
+
+      setIsSubmittingAuth(true);
+      setAuthError(null);
+      try {
+        const res = await fetch('/api/admin-auth', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ password: entered }),
+        });
+
+        let data: { ok?: boolean; error?: string } = {};
+        try {
+          data = (await res.json()) as { ok?: boolean; error?: string };
+        } catch {
+          data = {};
+        }
+
+        if (res.ok && data.ok) {
+          setIsUnlocked(true);
+          setAuthError(null);
+          setPasswordInput('');
+          broadcastAdminAuthChange(true);
+        } else {
+          setAuthError(data.error || 'Nieprawidłowe hasło.');
+        }
+      } catch {
+        setAuthError('Błąd połączenia z serwerem autoryzacji.');
+      } finally {
+        setIsSubmittingAuth(false);
       }
     },
-    [passwordInput]
+    [isSubmittingAuth, passwordInput]
   );
 
-  const handleLogout = useCallback(() => {
-    clearPersistedSession();
-    setSessionPassword(null);
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch('/api/admin-auth', {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+    } catch {
+      // Proceed with local UI logout even on transient network error
+    }
+    purgeLegacyLocalAdminStorage();
+    setIsUnlocked(false);
     setPasswordInput('');
-    setAuthError(false);
+    setAuthError(null);
     setRoundupStatus({ state: 'idle' });
+    broadcastAdminAuthChange(false);
     onNotify?.('Wylogowano z Admin Studio', 'sapphire');
   }, [onNotify]);
 
@@ -1428,9 +1502,7 @@ export function AdminStudioModal({
     try {
       const res = await fetch('/api/cron/publish-ig?force=1', {
         method: 'POST',
-        headers: {
-          'x-admin-password': sessionPassword || '',
-        },
+        credentials: 'include',
       });
 
       const rawText = await res.text();
@@ -1449,6 +1521,10 @@ export function AdminStudioModal({
           ok: false,
           error: rawText.trim().slice(0, 260) || `HTTP ${res.status}`,
         };
+      }
+
+      if (res.status === 401) {
+        handleSessionExpired();
       }
 
       if (!res.ok || !data.ok) {
@@ -1486,7 +1562,7 @@ export function AdminStudioModal({
       setRoundupStatus({ state: 'error', message: msg });
       onNotify?.(msg, 'gold');
     }
-  }, [onNotify, roundupStatus.state, sessionPassword]);
+  }, [handleSessionExpired, onNotify, roundupStatus.state]);
 
   if (!isOpen) return null;
 
@@ -1544,22 +1620,23 @@ export function AdminStudioModal({
                 value={passwordInput}
                 onChange={(e) => {
                   setPasswordInput(e.target.value);
-                  setAuthError(false);
+                  setAuthError(null);
                 }}
                 placeholder="Wpisz hasło"
                 className="w-full min-h-[46px] px-4 py-3 rounded-2xl bg-white/[0.06] border border-white/[0.12] focus:border-[#0A84FF] outline-none text-sm text-white placeholder:text-slate-500"
               />
               {authError && (
                 <p className="text-xs font-semibold text-[#FF6482]">
-                  Nieprawidłowe hasło.
+                  {authError}
                 </p>
               )}
             </div>
 
             <button
               type="submit"
+              disabled={isSubmittingAuth}
               data-testid="admin-password-submit"
-              className="w-full min-h-[46px] py-3 rounded-2xl bg-[#0A84FF] hover:bg-[#2997FF] font-semibold text-sm text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
+              className="w-full min-h-[46px] py-3 rounded-2xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 font-semibold text-sm text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
             >
               <Unlock className="w-4 h-4" />
               <span>Zaloguj się</span>
@@ -1591,7 +1668,7 @@ export function AdminStudioModal({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleLogout}
+                onClick={() => void handleLogout()}
                 className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -1620,7 +1697,7 @@ export function AdminStudioModal({
                       Karuzela 5 slajdów · PL
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      Codzienny automat (17:00) + ręczny start
+                      Codzienny automat (15:00 UTC (16:00 zimą / 17:00 latem)) + ręczny start
                     </span>
                   </div>
                   <h3 className="mt-1.5 text-sm sm:text-base font-bold text-white">
@@ -1738,8 +1815,8 @@ export function AdminStudioModal({
                     key={item.id}
                     item={item}
                     mode={exportMode}
-                    adminPassword={sessionPassword || ''}
                     onNotify={onNotify}
+                    onUnauthorized={handleSessionExpired}
                   />
                 ))}
               </div>
@@ -1788,8 +1865,8 @@ export function AdminStudioModal({
                       <DailyPostCard
                         item={selectedManualItem}
                         mode={exportMode}
-                        adminPassword={sessionPassword || ''}
                         onNotify={onNotify}
+                        onUnauthorized={handleSessionExpired}
                       />
                     )}
                   </div>

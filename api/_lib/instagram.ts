@@ -1,7 +1,9 @@
 import { truncateWords } from './translatePl.js';
 
-const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
+const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v23.0').trim() || 'v23.0';
+const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const DEFAULT_APP_URL = 'https://velogoal.vercel.app';
+const META_FETCH_TIMEOUT_MS = 12000;
 
 export type IgPostCategory = 'news' | 'transfer' | 'match';
 
@@ -174,12 +176,10 @@ async function verifyImageUrlPreflight(imageUrl: string): Promise<{
   bodyPreview?: string;
   error?: string;
 }> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(imageUrl, {
       method: 'GET',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
       headers: {
         Accept: 'image/jpeg,image/png,*/*;q=0.8',
         'User-Agent': 'VeloGoalPreflight/1.0',
@@ -225,8 +225,6 @@ async function verifyImageUrlPreflight(imageUrl: string): Promise<{
         err instanceof Error ? err.message : 'Błąd sieci'
       }`,
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -242,7 +240,9 @@ async function pollContainerUntilFinished(
     const pollUrl = `${GRAPH_BASE}/${encodeURIComponent(
       containerId
     )}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`;
-    const pollRes = await fetch(pollUrl);
+    const pollRes = await fetch(pollUrl, {
+      signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+    });
     const pollJson = await safeJson(pollRes);
     const statusCode =
       typeof pollJson.status_code === 'string' ? pollJson.status_code.toUpperCase() : '';
@@ -298,6 +298,7 @@ export async function publishToInstagram(input: {
 
   const createRes = await fetch(`${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media`, {
     method: 'POST',
+    signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: createBody.toString(),
   });
@@ -348,6 +349,7 @@ export async function publishToInstagram(input: {
     `${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media_publish`,
     {
       method: 'POST',
+      signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: publishBody.toString(),
     }
@@ -447,6 +449,7 @@ export async function publishInstagramCarousel(input: {
         });
         const childRes = await fetch(`${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media`, {
           method: 'POST',
+          signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: childBody.toString(),
         });
@@ -497,6 +500,7 @@ export async function publishInstagramCarousel(input: {
     });
     const parentRes = await fetch(`${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media`, {
       method: 'POST',
+      signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: parentBody.toString(),
     });
@@ -531,6 +535,7 @@ export async function publishInstagramCarousel(input: {
       `${GRAPH_BASE}/${encodeURIComponent(cfg.userId)}/media_publish`,
       {
         method: 'POST',
+        signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: publishBody.toString(),
       }
@@ -591,7 +596,9 @@ export async function fetchRecentInstagramPosts(limit = 10): Promise<RecentIgPos
       Math.max(limit, 1),
       25
     )}&access_token=${encodeURIComponent(cfg.accessToken)}`;
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) return [];
     const json = (await res.json()) as {
       data?: Array<{ id?: string; caption?: string; timestamp?: string }>;
@@ -722,8 +729,6 @@ export async function maybePolishCaptionWithGemini(
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return deterministicCaption;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const prompt = [
       'Wygładź poniższy krótki post na Instagrama o męskiej piłce nożnej po polsku (maks. 650 znaków).',
@@ -744,7 +749,7 @@ export async function maybePolishCaptionWithGemini(
       )}`,
       {
         method: 'POST',
-        signal: controller.signal,
+        signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
@@ -768,7 +773,5 @@ export async function maybePolishCaptionWithGemini(
     return polished;
   } catch {
     return deterministicCaption;
-  } finally {
-    clearTimeout(timeout);
   }
 }

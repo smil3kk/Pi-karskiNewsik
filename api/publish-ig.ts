@@ -1,3 +1,4 @@
+import { verifyAdminRequest } from './_lib/adminAuth.js';
 import {
   buildCarouselOgImageUrls,
   buildPolishCaption,
@@ -23,15 +24,6 @@ interface ApiResponse {
   json: (payload: unknown) => void;
   setHeader: (name: string, value: string) => void;
   end: () => void;
-}
-
-function readHeader(
-  headers: Record<string, string | string[] | undefined>,
-  name: string
-): string {
-  const direct = headers[name] ?? headers[name.toLowerCase()];
-  if (Array.isArray(direct)) return (direct[0] || '').trim();
-  return typeof direct === 'string' ? direct.trim() : '';
 }
 
 function parseBody(raw: unknown): Record<string, unknown> {
@@ -60,14 +52,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const providedPassword =
-      readHeader(req.headers, 'x-admin-password') ||
-      readHeader(req.headers, 'x-admin-pin');
-    const expectedPassword = (process.env.ADMIN_PASSWORD || '1346').trim();
-    if (!providedPassword || providedPassword !== expectedPassword) {
-      res.status(401).json({
+    const auth = verifyAdminRequest(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({
         ok: false,
-        error: 'Nieprawidłowe hasło autoryzacji.',
+        error:
+          auth.status === 503
+            ? auth.error || 'Admin auth not configured'
+            : 'Nieautoryzowane żądanie. Zaloguj się ponownie w Admin Studio.',
       });
       return;
     }

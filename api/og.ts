@@ -1,3 +1,4 @@
+import { safeFetchBuffer } from './_lib/ssrfGuard.js';
 import { buildCleanSlidePoints, truncateWords } from './_lib/translatePl.js';
 
 const WIDTH = 1080;
@@ -120,28 +121,16 @@ async function fetchRealPhotoDataUri(
   const trimmed = rawUrl.trim();
   if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
   try {
-    const res = await fetch(trimmed, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
+    const fetched = await safeFetchBuffer(trimmed, {
+      timeoutMs: 3500,
+      maxBytes: 5 * 1024 * 1024,
+      expectImage: true,
     });
-    if (!res.ok) return null;
+    if (!fetched) return null;
 
-    const contentType = (res.headers.get('content-type') || '')
-      .toLowerCase()
-      .split(';')[0]
-      .trim();
-    if (!contentType.startsWith('image/')) return null;
-
-    const rawBuf = Buffer.from(await res.arrayBuffer());
-    if (rawBuf.length < 400 || rawBuf.length > 6_000_000) return null;
+    const { buffer: rawBuf, contentType } = fetched;
+    if (rawBuf.length < 400) return null;
 
     // Normalize any format (WebP/AVIF/PNG/CMYK JPEG) via sharp into crisp 1080x1350 sRGB JPEG
     if (sharpModule) {
@@ -166,8 +155,6 @@ async function fetchRealPhotoDataUri(
     return `data:${normalizedMime};base64,${rawBuf.toString('base64')}`;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

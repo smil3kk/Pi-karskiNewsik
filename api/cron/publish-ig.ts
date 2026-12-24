@@ -1,4 +1,8 @@
 import {
+  timingSafeStringEqual,
+  verifyAdminRequest,
+} from '../_lib/adminAuth.js';
+import {
   buildRoundupCaption,
   buildRoundupOgImageUrls,
   fetchRecentInstagramPosts,
@@ -359,26 +363,30 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const isForce = parsedUrl.searchParams.get('force') === '1';
 
     if (isForce) {
-      const expectedPassword = (process.env.ADMIN_PASSWORD || '1346').trim();
-      const providedPassword = (
-        getHeader(req.headers, 'x-admin-password') ||
-        getHeader(req.headers, 'x-admin-pin')
-      ).trim();
-      if (!providedPassword || providedPassword !== expectedPassword) {
-        res.status(401).json({
+      const auth = verifyAdminRequest(req);
+      if (!auth.ok) {
+        res.status(auth.status).json({
           ok: false,
-          error: 'Nieprawidłowe hasło administratora.',
+          error:
+            auth.status === 503
+              ? auth.error || 'Admin auth not configured'
+              : 'Nieautoryzowane żądanie administratora.',
         });
         return;
       }
     } else {
       const cronSecret = (process.env.CRON_SECRET || '').trim();
-      if (cronSecret) {
-        const authValue = getHeader(req.headers, 'authorization');
-        if (authValue !== `Bearer ${cronSecret}`) {
-          res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
-          return;
-        }
+      if (!cronSecret) {
+        res.status(503).json({
+          ok: false,
+          error: 'CRON_SECRET not configured',
+        });
+        return;
+      }
+      const authValue = getHeader(req.headers, 'authorization');
+      if (!timingSafeStringEqual(authValue, `Bearer ${cronSecret}`)) {
+        res.status(401).json({ ok: false, error: 'Unauthorized cron request' });
+        return;
       }
     }
 
