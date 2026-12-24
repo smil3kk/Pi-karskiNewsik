@@ -260,6 +260,7 @@ export const SocialStudioModal: React.FC<SocialStudioModalProps> = ({
 
       const res = await fetch('/api/ai/social', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: item.type,

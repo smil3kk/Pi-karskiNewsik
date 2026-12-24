@@ -9,6 +9,20 @@
       "maxDuration": 60
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/intelligence/news",
+      "destination": "/api/feeds/intelligence-news"
+    },
+    {
+      "source": "/api/translate",
+      "destination": "/api/feeds/translate"
+    },
+    {
+      "source": "/api/image-proxy",
+      "destination": "/api/feeds/image-proxy"
+    }
+  ],
   "crons": [
     {
       "path": "/api/cron/publish-ig",
