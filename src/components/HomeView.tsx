@@ -3,6 +3,7 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Clock,
@@ -43,11 +44,7 @@ import { LeagueLogo } from './LeagueLogo';
 import { LiveEmptyState } from './LiveDataState';
 import { MediaFrame } from './MediaFrame';
 import { EmptyFilterState } from './ui/EmptyFilterState';
-import {
-  HeroBentoSkeleton,
-  NewsGridSkeleton,
-  NewsListSkeleton,
-} from './ui/Skeletons';
+import { Shimmer } from './ui/Skeletons';
 import type { FreeInsiderRadarItem } from '../../services/insiderRadar';
 import { isFreshArticle } from '../../services/ambientTheme';
 import { selectTopStories } from '../../services/directFeeds';
@@ -74,6 +71,15 @@ import {
   isOptaArticle,
   selectTodayHitMatch,
 } from '../utils/homeWidgets';
+import {
+  NEWS_CATEGORY_PILLS,
+  NEWS_PAGE_SIZE,
+  estimateArticleReadingMinutes,
+  filterArticlesByNewsCategory,
+  formatNewsCountLabel,
+  formatReadingTimeTag,
+  type NewsCategoryFilterId,
+} from '../utils/newsUx';
 import { HitCountdownPill } from './widgets/HitCountdownPill';
 import { TrendingTopicsBar } from './widgets/TrendingTopicsBar';
 
@@ -237,6 +243,9 @@ export const HomeView = memo(function HomeView({
   const [layoutMode, setLayoutMode] = useState<NewsLayoutMode>(() =>
     readStoredNewsViewMode()
   );
+  const [activeCategory, setActiveCategory] =
+    useState<NewsCategoryFilterId>('all');
+  const [visibleCount, setVisibleCount] = useState<number>(NEWS_PAGE_SIZE);
   const [activeTrendId, setActiveTrendId] = useState<string | null>(null);
   const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
 
@@ -244,11 +253,38 @@ export const HomeView = memo(function HomeView({
     writeStoredNewsViewMode(layoutMode);
   }, [layoutMode]);
 
+  useEffect(() => {
+    setVisibleCount(NEWS_PAGE_SIZE);
+  }, [activeCategory, selectedLeague, myClubsOnly, activeTrendId, newsView]);
+
   const handleSelectLayoutMode = (mode: NewsLayoutMode) => {
     if (mode === layoutMode) return;
     triggerHaptic(10);
     setLayoutMode(mode);
   };
+
+  const handleSelectCategory = useCallback((category: NewsCategoryFilterId) => {
+    triggerHaptic(8);
+    setActiveCategory(category);
+  }, []);
+
+  const handleLoadMore = useCallback(() => {
+    triggerHaptic(10);
+    setVisibleCount((prev) => prev + NEWS_PAGE_SIZE);
+  }, []);
+
+  const handleOpenArticle = useCallback(
+    (article: NewsArticle, mode: ReaderMode = 'deep') => {
+      const computedMinutes = estimateArticleReadingMinutes(article, lang);
+      onOpenArticle(
+        article.readingMinutes === computedMinutes
+          ? article
+          : { ...article, readingMinutes: computedMinutes },
+        mode
+      );
+    },
+    [lang, onOpenArticle]
+  );
 
   const handleJumpToDailyReport = () => {
     triggerHaptic(10);
@@ -365,24 +401,32 @@ export const HomeView = memo(function HomeView({
     setActiveTrendId((curr) => (curr === topicId ? null : topicId));
   };
 
-  // Avoid repeating Bento secondary cards in the unfiltered stream below; keep ALL articles searchable when a filter/trend is active
+  // Avoid repeating Bento secondary cards in the unfiltered stream below; keep ALL articles searchable when a category/filter/trend is active
   const filteredArticles = useMemo(() => {
+    const isCategoryFiltered = activeCategory !== 'all';
     const isStreamFiltered =
-      selectedLeague !== 'all' || myClubsOnly || Boolean(activeTrend);
+      selectedLeague !== 'all' ||
+      myClubsOnly ||
+      Boolean(activeTrend) ||
+      isCategoryFiltered;
     const secondaryIds = new Set(secondaryStories.map((s) => s.id));
     const streamBaseArticles = activeTrend
       ? articles.filter((a) => articleMatchesTrendingTopic(a, activeTrend))
-      : isStreamFiltered
-        ? nonHeroArticles
-        : nonHeroArticles.filter((a) => !secondaryIds.has(a.id));
+      : isCategoryFiltered
+        ? articles
+        : isStreamFiltered
+          ? nonHeroArticles
+          : nonHeroArticles.filter((a) => !secondaryIds.has(a.id));
 
-    return filterNewsArticles(
+    const leagueAndClubFiltered = filterNewsArticles(
       streamBaseArticles,
       selectedLeague,
       myClubsOnly,
       followedClubIds,
       trackedKeywords
     );
+
+    return filterArticlesByNewsCategory(leagueAndClubFiltered, activeCategory);
   }, [
     articles,
     nonHeroArticles,
@@ -390,18 +434,38 @@ export const HomeView = memo(function HomeView({
     selectedLeague,
     myClubsOnly,
     activeTrend,
+    activeCategory,
     followedClubIds,
     trackedKeywords,
   ]);
 
   const topScoredArticles = useMemo(
-    () => selectTopStories(filteredArticles, activeTrend ? 24 : 9),
-    [filteredArticles, activeTrend]
+    () =>
+      selectTopStories(
+        filteredArticles,
+        Math.max(filteredArticles.length, NEWS_PAGE_SIZE)
+      ),
+    [filteredArticles]
   );
 
   const chronologicalArticles = useMemo(
     () => [...filteredArticles].sort((a, b) => a.minutesAgo - b.minutesAgo),
     [filteredArticles]
+  );
+
+  const activeStreamArticles = useMemo(
+    () => (newsView === 'top' ? topScoredArticles : chronologicalArticles),
+    [newsView, topScoredArticles, chronologicalArticles]
+  );
+
+  const visibleStreamArticles = useMemo(
+    () => activeStreamArticles.slice(0, visibleCount),
+    [activeStreamArticles, visibleCount]
+  );
+
+  const remainingStreamCount = Math.max(
+    0,
+    activeStreamArticles.length - visibleStreamArticles.length
   );
 
   const leagueFilters = useMemo<{ id: LeagueId; label: string }[]>(
@@ -423,16 +487,7 @@ export const HomeView = memo(function HomeView({
   );
 
   if (isLoading && articles.length === 0) {
-    return (
-      <div className="space-y-12 sm:space-y-14">
-        <HeroBentoSkeleton />
-        {layoutMode === 'list' ? (
-          <NewsListSkeleton count={6} />
-        ) : (
-          <NewsGridSkeleton count={6} />
-        )}
-      </div>
-    );
+    return <HomeNewsLoadingSkeleton layoutMode={layoutMode} />;
   }
 
   if (articles.length === 0 || !heroStory) {
@@ -447,14 +502,11 @@ export const HomeView = memo(function HomeView({
     );
   }
 
-  const activeStreamArticles =
-    newsView === 'top' ? topScoredArticles : chronologicalArticles;
-
   const heroLeague = LEAGUES_BY_ID[heroStory.leagueId];
   const heroPrimaryClub = CLUBS_BY_ID[heroStory.clubIds[0]];
   const heroTitle = getArticleDisplayTitle(heroStory, lang);
   const heroLead = getArticleDisplaySummary(heroStory, lang);
-  const heroReadMins = heroStory.readingMinutes ?? 2;
+  const heroReadMins = estimateArticleReadingMinutes(heroStory, lang);
   const heroPendingPl =
     lang === 'pl' && isTranslating && articleNeedsTranslation(heroStory, 'pl');
   const heroSaved = bookmarkedNewsIds.has(heroStory.id);
@@ -605,7 +657,7 @@ export const HomeView = memo(function HomeView({
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
             {/* Hero Media Frame (60% desktop / aspect-[16/10] mobile) — STRICTLY priority / fetchPriority="high" + loading="eager" */}
             <div
-              onClick={() => onOpenArticle(heroStory, 'deep')}
+              onClick={() => handleOpenArticle(heroStory, 'deep')}
               className="relative lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[430px] xl:min-h-[468px] overflow-hidden bg-[#050507] cursor-pointer"
             >
               <MediaFrame
@@ -753,7 +805,7 @@ export const HomeView = memo(function HomeView({
 
                 {/* Bold High-Contrast Editorial Headline */}
                 <h1
-                  onClick={() => onOpenArticle(heroStory, 'deep')}
+                  onClick={() => handleOpenArticle(heroStory, 'deep')}
                   className="font-display font-bold text-[24px] sm:text-[30px] lg:text-[31px] xl:text-[35px] leading-[1.12] tracking-tight text-white text-balance line-clamp-3 cursor-pointer group-hover:text-white/95 transition-colors"
                 >
                   {renderHighlightedTitle(heroTitle, heroStory.highlightWord[lang])}
@@ -779,8 +831,12 @@ export const HomeView = memo(function HomeView({
                   <span className="text-white/30" aria-hidden="true">
                     ·
                   </span>
-                  <span className="font-mono-num tabular-nums shrink-0">
-                    {heroReadMins} {t.home.readingTimeSuffix}
+                  <span
+                    data-testid="card-reading-time"
+                    className="inline-flex items-center gap-1 font-mono-num tabular-nums shrink-0 whitespace-nowrap"
+                  >
+                    <Clock className="w-3 h-3 text-white/50" aria-hidden="true" />
+                    <span>{formatReadingTimeTag(heroReadMins)}</span>
                   </span>
                 </div>
 
@@ -788,7 +844,7 @@ export const HomeView = memo(function HomeView({
                   <button
                     type="button"
                     data-testid="hero-full-story-btn"
-                    onClick={() => onOpenArticle(heroStory, 'deep')}
+                    onClick={() => handleOpenArticle(heroStory, 'deep')}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#2997FF] active:scale-[0.98] text-white text-xs sm:text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shadow-[0_10px_24px_-8px_rgba(10,132,255,0.75)]"
                   >
                     <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -862,7 +918,7 @@ export const HomeView = memo(function HomeView({
               const sClub = CLUBS_BY_ID[story.clubIds[0]];
               const sTitle = getArticleDisplayTitle(story, lang);
               const sLead = getArticleDisplaySummary(story, lang);
-              const sReadMins = story.readingMinutes ?? 1;
+              const sReadMins = estimateArticleReadingMinutes(story, lang);
               const sSaved = bookmarkedNewsIds.has(story.id);
               const sPendingPl =
                 lang === 'pl' &&
@@ -879,7 +935,7 @@ export const HomeView = memo(function HomeView({
                 <article
                   key={story.id}
                   data-testid="bento-secondary-card"
-                  onClick={() => onOpenArticle(story, 'deep')}
+                  onClick={() => handleOpenArticle(story, 'deep')}
                   onMouseMove={handleClubSpotlightMouseMove}
                   style={
                     {
@@ -1019,11 +1075,14 @@ export const HomeView = memo(function HomeView({
                         <span className="font-mono-num tabular-nums shrink-0 whitespace-nowrap">
                           {story.publishedAgo[lang]}
                         </span>
-                        <span className="hidden sm:inline" aria-hidden="true">
+                        <span className="opacity-50 shrink-0" aria-hidden="true">
                           ·
                         </span>
-                        <span className="hidden sm:inline font-mono-num tabular-nums shrink-0 whitespace-nowrap">
-                          {sReadMins} min
+                        <span
+                          data-testid="card-reading-time"
+                          className="font-mono-num tabular-nums shrink-0 whitespace-nowrap text-slate-500/90 dark:text-slate-400/90"
+                        >
+                          {formatReadingTimeTag(sReadMins)}
                         </span>
                         {sPendingPl && (
                           <span className="text-slate-400 animate-pulse shrink-0">
@@ -1250,7 +1309,7 @@ export const HomeView = memo(function HomeView({
               <button
                 type="button"
                 data-testid="favorite-club-latest-news"
-                onClick={() => onOpenArticle(latestPinnedClubArticle, 'deep')}
+                onClick={() => handleOpenArticle(latestPinnedClubArticle, 'deep')}
                 className="group/clubnews inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.045] dark:hover:bg-white/[0.08] border border-black/[0.05] dark:border-white/[0.07] text-left min-w-0 max-w-full lg:max-w-[380px] transition-colors cursor-pointer"
               >
                 <Newspaper
@@ -1341,7 +1400,7 @@ export const HomeView = memo(function HomeView({
           isTranslating={isTranslating}
           lastUpdatedLabel={lastUpdatedLabel}
           onRefresh={onFetchLive}
-          onSelectArticle={(article) => onOpenArticle(article, 'summary')}
+          onSelectArticle={(article) => handleOpenArticle(article, 'summary')}
           onOpenTransfersTab={() => onOpenReportTab('transfers')}
         />
       )}
@@ -1554,6 +1613,67 @@ export const HomeView = memo(function HomeView({
           </div>
         </div>
 
+        {/* Sleek Horizontal Instant Category Filter Pills + Live Counter directly above the News Feed */}
+        <div
+          data-testid="news-category-bar"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="relative -mx-4 px-4 sm:mx-0 sm:px-0 min-w-0 flex-1">
+            <div
+              role="group"
+              data-testid="news-category-pills"
+              aria-label={lang === 'pl' ? 'Kategorie newsów' : 'News categories'}
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth scroll-fade-x scroll-px-4 py-1 pr-6"
+            >
+              {NEWS_CATEGORY_PILLS.map((pill) => {
+                const active = activeCategory === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    data-testid={`news-category-pill-${pill.id}`}
+                    aria-pressed={active}
+                    onClick={() => handleSelectCategory(pill.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border ${
+                      active
+                        ? 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_8px_20px_-8px_rgba(10,132,255,0.78)]'
+                        : 'bg-white/85 dark:bg-[#12131A]/82 text-[#515154] dark:text-[#CBD5E1] border-black/[0.08] dark:border-white/[0.10] hover:border-black/[0.16] dark:hover:border-white/[0.2] hover:text-[#1D1D1F] dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{pill.label[lang]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+            <span
+              data-testid="news-live-counter"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full apple-meta-tag font-mono-num tabular-nums text-[11.5px] font-semibold whitespace-nowrap shrink-0"
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-[#0A84FF] shrink-0"
+                aria-hidden="true"
+              />
+              <span>{formatNewsCountLabel(activeStreamArticles.length, lang)}</span>
+            </span>
+
+            {activeCategory !== 'all' && (
+              <button
+                type="button"
+                data-testid="news-category-quick-reset"
+                onClick={() => handleSelectCategory('all')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-[11px] font-semibold text-[#515154] dark:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>{lang === 'pl' ? 'Reset' : 'Reset'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* REMAINING NEWS STREAM: SIATKA (3-COL VISUAL CARDS) vs LISTA (COMPACT SPORTS-WIRE) */}
         {activeStreamArticles.length === 0 ? (
           <EmptyFilterState
@@ -1565,54 +1685,83 @@ export const HomeView = memo(function HomeView({
             resetLabel={lang === 'pl' ? 'Wyczyść filtry' : 'Clear filters'}
             resetTestId="home-reset-filters"
             onReset={() => {
+              setActiveCategory('all');
               setActiveTrendId(null);
               onSelectLeague('all');
               if (myClubsOnly) onToggleMyClubsOnly();
             }}
           />
-        ) : layoutMode === 'grid' ? (
-          /* SIATKA: Crisp 3-Column Editorial Cards on Desktop, Thumb-Friendly Compact Cards on Mobile */
-          <div
-            data-testid="news-grid"
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6"
-          >
-            {activeStreamArticles.map((article) => (
-              <HomeNewsGridCard
-                key={article.id}
-                article={article}
-                lang={lang}
-                isTranslating={isTranslating}
-                saved={bookmarkedNewsIds.has(article.id)}
-                isCopied={copiedArticleId === article.id}
-                hasCopyHandler={Boolean(onCopyArticleShare)}
-                isAdminAuthenticated={isAdminAuthenticated}
-                onOpenArticle={onOpenArticle}
-                onCopyShare={handleCopyShare}
-                onToggleNewsBookmark={onToggleNewsBookmark}
-                onOpenStudio={onOpenStudio}
-                onOpenSocialPack={onOpenSocialPack}
-              />
-            ))}
-          </div>
         ) : (
-          /* LISTA: Ultra-Fast Scannable Sports-Wire Compact Stream */
-          <div
-            data-testid="news-compact-list"
-            className="rounded-[24px] glass-card border border-black/[0.08] dark:border-white/[0.08] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
-          >
-            {activeStreamArticles.map((article) => (
-              <HomeNewsCompactRow
-                key={article.id}
-                article={article}
-                lang={lang}
-                isTranslating={isTranslating}
-                saved={bookmarkedNewsIds.has(article.id)}
-                isAdminAuthenticated={isAdminAuthenticated}
-                onOpenArticle={onOpenArticle}
-                onToggleNewsBookmark={onToggleNewsBookmark}
-                onOpenSocialPack={onOpenSocialPack}
-              />
-            ))}
+          <div className="space-y-6">
+            {layoutMode === 'grid' ? (
+              /* SIATKA: Crisp 3-Column Editorial Cards on Desktop, Thumb-Friendly Compact Cards on Mobile */
+              <div
+                data-testid="news-grid"
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6"
+              >
+                {visibleStreamArticles.map((article) => (
+                  <HomeNewsGridCard
+                    key={article.id}
+                    article={article}
+                    lang={lang}
+                    isTranslating={isTranslating}
+                    saved={bookmarkedNewsIds.has(article.id)}
+                    isCopied={copiedArticleId === article.id}
+                    hasCopyHandler={Boolean(onCopyArticleShare)}
+                    isAdminAuthenticated={isAdminAuthenticated}
+                    onOpenArticle={handleOpenArticle}
+                    onCopyShare={handleCopyShare}
+                    onToggleNewsBookmark={onToggleNewsBookmark}
+                    onOpenStudio={onOpenStudio}
+                    onOpenSocialPack={onOpenSocialPack}
+                  />
+                ))}
+              </div>
+            ) : (
+              /* LISTA: Ultra-Fast Scannable Sports-Wire Compact Stream */
+              <div
+                data-testid="news-compact-list"
+                className="rounded-[24px] glass-card border border-black/[0.08] dark:border-white/[0.08] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
+              >
+                {visibleStreamArticles.map((article) => (
+                  <HomeNewsCompactRow
+                    key={article.id}
+                    article={article}
+                    lang={lang}
+                    isTranslating={isTranslating}
+                    saved={bookmarkedNewsIds.has(article.id)}
+                    isAdminAuthenticated={isAdminAuthenticated}
+                    onOpenArticle={handleOpenArticle}
+                    onToggleNewsBookmark={onToggleNewsBookmark}
+                    onOpenSocialPack={onOpenSocialPack}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Smooth "Pokaż więcej" Pagination Button (renders first 15 immediately for blazing mobile DOM speed) */}
+            {remainingStreamCount > 0 && (
+              <div className="flex flex-col items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  data-testid="load-more-news-btn"
+                  onClick={handleLoadMore}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full glass-card border border-black/[0.09] dark:border-white/[0.12] hover:border-[#0A84FF]/50 dark:hover:border-[#0A84FF]/55 text-xs sm:text-[13px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] shadow-[0_10px_28px_-16px_rgba(15,23,42,0.22)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_32px_-18px_rgba(0,0,0,0.85)] transition-all duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                >
+                  <span>
+                    {lang === 'pl'
+                      ? `Załaduj starsze newsy (+${remainingStreamCount})`
+                      : `Load older stories (+${remainingStreamCount})`}
+                  </span>
+                  <ChevronDown className="w-4 h-4 shrink-0 opacity-80" aria-hidden="true" />
+                </button>
+                <span className="text-[11px] font-mono-num tabular-nums text-slate-500 dark:text-slate-400">
+                  {lang === 'pl'
+                    ? `Wyświetlono ${visibleStreamArticles.length} z ${activeStreamArticles.length}`
+                    : `Showing ${visibleStreamArticles.length} of ${activeStreamArticles.length}`}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -1654,6 +1803,7 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
   const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
   const displayTitle = getArticleDisplayTitle(article, lang);
   const displayLead = getArticleDisplaySummary(article, lang);
+  const readMins = estimateArticleReadingMinutes(article, lang);
   const pendingPl =
     lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
   const cardAccentHex = resolveClubAccentHex(
@@ -1834,6 +1984,15 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
           <span className="font-mono-num tabular-nums shrink-0 whitespace-nowrap">
             {article.publishedAgo[lang]}
           </span>
+          <span className="opacity-50 shrink-0" aria-hidden="true">
+            ·
+          </span>
+          <span
+            data-testid="card-reading-time"
+            className="font-mono-num tabular-nums shrink-0 whitespace-nowrap text-slate-500/90 dark:text-slate-400/90"
+          >
+            {formatReadingTimeTag(readMins)}
+          </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -1928,7 +2087,7 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
   const t = TRANSLATIONS[lang];
   const league = LEAGUES_BY_ID[article.leagueId];
   const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
-  const readMins = article.readingMinutes ?? 1;
+  const readMins = estimateArticleReadingMinutes(article, lang);
   const displayTitle = getArticleDisplayTitle(article, lang);
   const pendingPl =
     lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
@@ -2006,8 +2165,15 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
             <span>{article.publishedAgo[lang]}</span>
           </span>
 
-          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag truncate max-w-[180px]">
-            {article.sourceName} · {readMins} min
+          <span
+            data-testid="card-reading-time"
+            className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag font-mono-num tabular-nums whitespace-nowrap"
+          >
+            {formatReadingTimeTag(readMins)}
+          </span>
+
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag truncate max-w-[160px]">
+            {article.sourceName}
           </span>
 
           {isOptaArticle(article) && (
@@ -2088,4 +2254,158 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
     </article>
   );
 });
+
+/**
+ * Zero-CLS Dark-Glass Shimmering Skeletons matching the exact aspect ratios of:
+ * - 1 Flagship Hero Spread (aspect-[16/10] mobile, 7/5 split min-h-[430px] desktop)
+ * - Horizontal Category Filter Pill Bar + Live Counter
+ * - 6 Editorial News Cards (104x86px mobile thumbnail / 16:10 desktop media header) or 6 Compact Rows
+ */
+const HomeNewsLoadingSkeleton = memo(function HomeNewsLoadingSkeleton({
+  layoutMode,
+}: {
+  layoutMode: NewsLayoutMode;
+}) {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading football news"
+      data-testid="home-news-skeleton"
+      className="space-y-8 sm:space-y-12"
+    >
+      {/* 1. Flagship Hero Skeleton (exact 7/5 desktop split & aspect-[16/10] mobile ratio) */}
+      <section
+        data-testid="hero-bento-skeleton"
+        className="relative w-full rounded-[26px] sm:rounded-[28px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#07080D]/95 dark:bg-[#07080D] shadow-[0_24px_56px_-26px_rgba(0,0,0,0.48)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_26px_60px_-26px_rgba(0,0,0,0.88)]"
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          <div className="relative lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[430px] xl:min-h-[468px] overflow-hidden bg-[#0B0D14]">
+            <Shimmer className="w-full h-full rounded-none !bg-white/[0.05]" />
+            <div className="absolute top-4 left-4 sm:top-6 sm:left-6 flex items-center gap-2">
+              <Shimmer className="h-6 w-28 rounded-full !bg-white/[0.10]" />
+              <Shimmer className="h-6 w-24 rounded-full !bg-white/[0.08]" />
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 p-5 sm:p-7 lg:p-8 xl:p-9 flex flex-col justify-between gap-5 bg-gradient-to-b from-[#07080D] via-[#090B12] to-[#0B0D16]">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <Shimmer className="h-7 w-32 rounded-full !bg-white/[0.08]" />
+                <Shimmer className="h-4 w-16 rounded-full !bg-white/[0.07]" />
+              </div>
+              <div className="space-y-2.5">
+                <Shimmer className="h-7 sm:h-8 w-full !bg-white/[0.09]" />
+                <Shimmer className="h-7 sm:h-8 w-11/12 !bg-white/[0.09]" />
+                <Shimmer className="h-7 sm:h-8 w-2/3 !bg-white/[0.08]" />
+              </div>
+              <div className="space-y-2 pt-1">
+                <Shimmer className="h-4 w-full !bg-white/[0.06]" />
+                <Shimmer className="h-4 w-4/5 !bg-white/[0.06]" />
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-white/[0.1] space-y-3.5">
+              <div className="flex items-center gap-2">
+                <Shimmer className="h-4 w-28 rounded-full !bg-white/[0.08]" />
+                <Shimmer className="h-4 w-14 rounded-full !bg-white/[0.07]" />
+              </div>
+              <div className="flex items-center gap-2">
+                <Shimmer className="h-9 w-36 rounded-full !bg-white/[0.11]" />
+                <Shimmer className="h-9 w-24 rounded-full !bg-white/[0.08]" />
+                <Shimmer className="h-9 w-9 rounded-full !bg-white/[0.08]" />
+                <Shimmer className="h-9 w-9 rounded-full !bg-white/[0.08]" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Category Pill Bar + 6 Card Skeletons */}
+      <section className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 overflow-hidden py-1">
+            {['w-24', 'w-24', 'w-32', 'w-20', 'w-24'].map((widthClass, idx) => (
+              <Shimmer
+                key={idx}
+                className={`h-9 ${widthClass} rounded-full shrink-0`}
+              />
+            ))}
+          </div>
+          <Shimmer className="h-7 w-24 rounded-full shrink-0" />
+        </div>
+
+        {layoutMode === 'list' ? (
+          <div
+            data-testid="news-list-skeleton"
+            className="rounded-[24px] glass-card border border-black/[0.08] dark:border-white/[0.08] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
+          >
+            {Array.from({ length: 6 }, (_, idx) => (
+              <div
+                key={idx}
+                className="px-3.5 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3 sm:gap-4"
+              >
+                <Shimmer className="w-16 h-16 sm:w-[76px] sm:h-[60px] rounded-[14px] shrink-0" />
+                <div className="flex-1 min-w-0 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <Shimmer className="h-4 w-full max-w-xl" />
+                    <Shimmer className="h-4 w-3/4 max-w-md" />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Shimmer className="h-5 w-24 rounded-full" />
+                    <Shimmer className="h-5 w-16 rounded-full" />
+                    <Shimmer className="h-5 w-14 rounded-full" />
+                  </div>
+                </div>
+                <Shimmer className="w-8 h-8 rounded-full shrink-0" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            data-testid="news-grid-skeleton"
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6"
+          >
+            {Array.from({ length: 6 }, (_, idx) => (
+              <div
+                key={idx}
+                className="h-full min-w-0 rounded-[22px] sm:rounded-[24px] glass-card border border-black/[0.08] dark:border-white/[0.08] overflow-hidden flex flex-col"
+              >
+                <div className="flex-1 min-w-0 flex flex-row sm:flex-col items-start sm:items-stretch gap-3.5 sm:gap-0 p-3.5 sm:p-0">
+                  <Shimmer className="w-[104px] h-[86px] rounded-[14px] sm:w-full sm:h-auto sm:aspect-[16/10] sm:rounded-none shrink-0" />
+                  <div className="flex-1 min-w-0 sm:p-5 flex flex-col gap-2 sm:gap-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Shimmer className="h-5 w-24 rounded-full" />
+                      <Shimmer className="h-5 w-12 rounded-full" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Shimmer className="h-4 sm:h-5 w-full" />
+                      <Shimmer className="h-4 sm:h-5 w-4/5" />
+                    </div>
+                    <div className="space-y-1.5 pt-0.5">
+                      <Shimmer className="h-3.5 w-full" />
+                      <Shimmer className="h-3.5 w-5/6" />
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-auto px-3.5 sm:px-5 py-2.5 sm:py-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Shimmer className="h-3.5 w-20 rounded-full" />
+                    <Shimmer className="h-3.5 w-12 rounded-full" />
+                    <Shimmer className="h-3.5 w-10 rounded-full" />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Shimmer className="w-7 h-7 sm:w-8 sm:h-8 rounded-full" />
+                    <Shimmer className="w-7 h-7 sm:w-8 sm:h-8 rounded-full" />
+                    <Shimmer className="w-7 h-7 sm:w-8 sm:h-8 rounded-full" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+});
+
 

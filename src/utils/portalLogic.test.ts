@@ -656,5 +656,143 @@ test('fetchJsonResilient retries once on 5xx/network drop, never retries 401/403
   assert.equal(callsTimeout, 2);
 });
 
+test('newsUx filters Transfery, Liga Mistrzów, Polacy, Hity dnia accurately and computes word-count reading time & plural labels', async () => {
+  const {
+    NEWS_CATEGORY_PILLS,
+    NEWS_PAGE_SIZE,
+    estimateArticleReadingMinutes,
+    filterArticlesByNewsCategory,
+    formatNewsCountLabel,
+    formatReadingTimeTag,
+  } = await import('./newsUx.ts');
 
+  assert.equal(NEWS_PAGE_SIZE, 15);
+  assert.deepEqual(
+    NEWS_CATEGORY_PILLS.map((p) => p.label.pl),
+    ['Wszystkie', 'Transfery', 'Liga Mistrzów', 'Polacy', 'Hity dnia']
+  );
 
+  const makeArticle = (overrides: Partial<NewsArticle>): NewsArticle => ({
+    id: overrides.id ?? 'a1',
+    leagueId: overrides.leagueId ?? 'premier-league',
+    clubIds: overrides.clubIds ?? [],
+    keywords: overrides.keywords ?? [],
+    imageAlt: { pl: '', en: '' },
+    publishedAgo: { pl: '15 min temu', en: '15m ago' },
+    minutesAgo: overrides.minutesAgo ?? 15,
+    title: overrides.title ?? { pl: 'Tytuł testowy', en: 'Test title' },
+    highlightWord: { pl: '', en: '' },
+    teaser: overrides.teaser ?? { pl: 'Krótki opis', en: 'Short lead' },
+    summary: overrides.summary ?? { pl: 'Krótki opis', en: 'Short lead' },
+    takeaways: overrides.takeaways ?? { pl: [], en: [] },
+    sourceName: overrides.sourceName ?? 'BBC Sport',
+    sourceUrl: overrides.sourceUrl ?? 'https://example.com/a1',
+    ...overrides,
+  });
+
+  const transferStory = makeArticle({
+    id: 'tr1',
+    title: {
+      pl: 'Arsenal składa ofertę transferową i uruchamia klauzulę wykupu',
+      en: 'Arsenal make cash offer to trigger release clause',
+    },
+    clubIds: ['arsenal'],
+    sourceTier: 1,
+    minutesAgo: 20,
+  });
+
+  const uclStory = makeArticle({
+    id: 'ucl1',
+    leagueId: 'ucl',
+    title: {
+      pl: 'Real Madryt wygrywa hit Ligi Mistrzów na Bernabeu',
+      en: 'Real Madrid win Champions League clash at Bernabeu',
+    },
+    clubIds: ['real-madrid'],
+    topScore: 78,
+  });
+
+  const polishStory = makeArticle({
+    id: 'pl1',
+    leagueId: 'la-liga',
+    title: {
+      pl: 'Robert Lewandowski z dubletem dla Barcelony, zachwyt w Hiszpanii',
+      en: 'Robert Lewandowski scores brace for Barcelona',
+    },
+    clubIds: ['barcelona'],
+    sourceTier: 1,
+  });
+
+  const ekstraklasaStory = makeArticle({
+    id: 'ek1',
+    leagueId: 'ekstraklasa',
+    title: {
+      pl: 'Lech Poznań pewnie pokonał rywala przy Bułgarskiej',
+      en: 'Lech Poznan win at home',
+    },
+    clubIds: ['lech'],
+    sourceTier: 2,
+    minutesAgo: 900,
+  });
+
+  const minorStory = makeArticle({
+    id: 'min1',
+    leagueId: 'ligue-1',
+    title: {
+      pl: 'Remis w dolnej części tabeli Ligue 1 po spokojnym meczu',
+      en: 'Quiet draw in lower half of Ligue 1',
+    },
+    clubIds: [],
+    sourceTier: 3,
+    topScore: 18,
+    minutesAgo: 800,
+  });
+
+  const pool = [transferStory, uclStory, polishStory, ekstraklasaStory, minorStory];
+
+  assert.equal(filterArticlesByNewsCategory(pool, 'all').length, 5);
+  assert.deepEqual(
+    filterArticlesByNewsCategory(pool, 'transfers').map((a) => a.id),
+    ['tr1']
+  );
+  assert.deepEqual(
+    filterArticlesByNewsCategory(pool, 'ucl').map((a) => a.id),
+    ['ucl1']
+  );
+  // "cash offer" in transferStory must NOT false-match Matty Cash in Polacy
+  assert.deepEqual(
+    filterArticlesByNewsCategory(pool, 'polish').map((a) => a.id),
+    ['pl1', 'ek1']
+  );
+  // Hity dnia matches top-scored / major Tier-1 club stories, not minor low-score story
+  const hitsIds = filterArticlesByNewsCategory(pool, 'hits').map((a) => a.id);
+  assert.ok(hitsIds.includes('ucl1'));
+  assert.ok(hitsIds.includes('pl1'));
+  assert.ok(!hitsIds.includes('min1'));
+
+  // Reading time computed from real word count (~180 WPM)
+  const shortArticle = makeArticle({
+    title: { pl: 'Krótki news piłkarski', en: 'Short football news' },
+    summary: { pl: 'Krótka depesza z boiska.', en: 'Short pitch update.' },
+  });
+  const mediumWords = Array.from({ length: 210 }, (_, i) => `słowo${i}`).join(' ');
+  const mediumArticle = makeArticle({
+    title: { pl: 'Dłuższa analiza taktyczna meczu', en: 'Longer tactical analysis' },
+    summary: { pl: mediumWords, en: mediumWords },
+  });
+  assert.equal(estimateArticleReadingMinutes(shortArticle, 'pl'), 1);
+  assert.equal(formatReadingTimeTag(estimateArticleReadingMinutes(shortArticle, 'pl')), '1 min');
+  assert.equal(estimateArticleReadingMinutes(mediumArticle, 'pl'), 2);
+  assert.equal(formatReadingTimeTag(estimateArticleReadingMinutes(mediumArticle, 'pl')), '2 min');
+
+  // Polish & English live counter formatting
+  assert.equal(formatNewsCountLabel(0, 'pl'), '0 newsów');
+  assert.equal(formatNewsCountLabel(1, 'pl'), '1 news');
+  assert.equal(formatNewsCountLabel(2, 'pl'), '2 newsy');
+  assert.equal(formatNewsCountLabel(4, 'pl'), '4 newsy');
+  assert.equal(formatNewsCountLabel(5, 'pl'), '5 newsów');
+  assert.equal(formatNewsCountLabel(14, 'pl'), '14 newsów');
+  assert.equal(formatNewsCountLabel(22, 'pl'), '22 newsy');
+  assert.equal(formatNewsCountLabel(1, 'en'), '1 story');
+  assert.equal(formatNewsCountLabel(14, 'en'), '14 stories');
+});
