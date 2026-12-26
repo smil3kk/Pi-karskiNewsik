@@ -57,6 +57,7 @@ export type SourceTier = 1 | 2 | 3;
 
 export interface NewsArticle {
   id: string;
+  category?: 'news' | 'transfer';
   leagueId: Exclude<LeagueId, 'all'>;
   clubIds: string[];
   keywords: string[];

@@ -27,6 +27,7 @@ import {
 } from '../../../services/translator';
 import { TeamCrest } from '../TeamCrest';
 import { TransferCardPhoto } from '../TransferCardPhoto';
+import { QuickFanPoll } from '../ui/QuickFanPoll';
 
 interface TransferDetailModalProps {
   transfer: TransferRumor | null;
@@ -429,6 +430,32 @@ export function TransferDetailModal({
                 ))}
               </div>
             </div>
+
+            {/* 1-Click Fan Sentiment Poll */}
+            <QuickFanPoll
+              pollId={`transfer:${transfer.id}`}
+              title={
+                lang === 'pl'
+                  ? 'Co sądzisz o tym ruchu?'
+                  : 'What do you think of this move?'
+              }
+              lang={lang}
+              testId="transfer-detail-fan-poll"
+              options={[
+                {
+                  id: 'hit',
+                  label:
+                    lang === 'pl' ? '🔥 Hit transferowy' : '🔥 Transfer Hit',
+                  color: '#10B981',
+                },
+                {
+                  id: 'kit',
+                  label:
+                    lang === 'pl' ? '❄️ Kit / Ryzyko' : '❄️ Flop / Risk',
+                  color: '#F43F5E',
+                },
+              ]}
+            />
           </div>
         </div>
 

@@ -113,6 +113,63 @@ export function extractQuickSummaryBullets(
 }
 
 /**
+ * Extracts up to 3 crisp, deduplicated sentences from the article's displayed
+ * summary/body for the "W skrócie (15 sek.)" box above article paragraphs.
+ * Returns [] if the article has fewer than 2 distinct sentences so short blurbs
+ * are never duplicated.
+ */
+export function extractStrictTldrBullets(
+  article: NewsArticle,
+  lang: Language
+): string[] {
+  const combined = [
+    getArticleDisplayBody(article, lang),
+    getArticleDisplaySummary(article, lang),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const rawSentences = combined
+    .replace(/\r\n/g, '\n')
+    .split(/\n+|(?<=[.!?])\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ„"0-9])/)
+    .map((s) =>
+      s
+        .replace(/\s+/g, ' ')
+        .replace(/^[•\-–—*]+\s*/, '')
+        .trim()
+    )
+    .filter(Boolean);
+
+  const unique: string[] = [];
+  for (const raw of rawSentences) {
+    if (unique.length >= 3) break;
+    if (raw.length < 20) continue;
+    if (SOURCE_PREFIX_RE.test(raw) || CTA_NOISE_RE.test(raw)) continue;
+
+    // Never cut words in half if a single sentence is unusually long
+    let clean = raw;
+    if (clean.length > 210) {
+      const sliced = clean.slice(0, 207);
+      const lastSpace = sliced.lastIndexOf(' ');
+      clean = `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).replace(/[,;:\-–—]+$/, '').trim()}…`;
+    }
+
+    const norm = clean.toLowerCase();
+    const isDuplicate = unique.some(
+      (existing) =>
+        existing.toLowerCase() === norm ||
+        existing.toLowerCase().includes(norm) ||
+        norm.includes(existing.toLowerCase())
+    );
+    if (!isDuplicate) {
+      unique.push(clean);
+    }
+  }
+
+  return unique.length >= 2 ? unique : [];
+}
+
+/**
  * Formats translated RSS prose into crisp, airy editorial paragraphs
  * (2–3 sentences per paragraph if the source feed arrived as a single wall of text).
  */

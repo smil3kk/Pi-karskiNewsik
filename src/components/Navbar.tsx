@@ -204,9 +204,11 @@ export function Navbar({
               onClick={onOpenSpotlight}
               aria-label={t.nav.searchAria}
               title={t.nav.searchAria}
-              className="inline-flex items-center justify-center gap-1.5 w-[30px] h-[30px] sm:w-9 sm:h-9 xl:w-auto xl:px-3 rounded-full bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] text-[#515154] dark:text-[#D1D1D6] hover:text-[#1D1D1F] dark:hover:text-white transition-all active:scale-95 cursor-pointer shrink-0"
+              className="group min-w-[40px] min-h-[40px] -mx-[5px] sm:mx-0 sm:min-w-0 sm:min-h-0 flex sm:inline-flex items-center justify-center gap-1.5 sm:w-9 sm:h-9 xl:w-auto xl:px-3 rounded-full sm:bg-black/[0.045] sm:hover:bg-black/[0.09] sm:dark:bg-white/[0.07] sm:dark:hover:bg-white/[0.13] sm:border sm:border-black/[0.05] sm:dark:border-white/[0.09] text-[#515154] dark:text-[#D1D1D6] hover:text-[#1D1D1F] dark:hover:text-white transition-all active:scale-95 cursor-pointer shrink-0"
             >
-              <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0A84FF] shrink-0" aria-hidden="true" />
+              <span className="w-[30px] h-[30px] sm:w-auto sm:h-auto rounded-full flex items-center justify-center bg-black/[0.045] group-hover:bg-black/[0.09] dark:bg-white/[0.07] dark:group-hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] sm:bg-transparent sm:dark:bg-transparent sm:group-hover:bg-transparent sm:dark:group-hover:bg-transparent sm:border-0">
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0A84FF] shrink-0" aria-hidden="true" />
+              </span>
               <span className="hidden xl:inline text-xs font-medium">
                 {t.nav.searchPlaceholder}
               </span>
@@ -243,9 +245,11 @@ export function Navbar({
               onClick={() => onChangeLang(lang === 'pl' ? 'en' : 'pl')}
               aria-label={t.nav.languageLabel}
               title={t.nav.languageLabel}
-              className="sm:hidden w-[30px] h-[30px] rounded-full inline-flex items-center justify-center bg-[#0A84FF]/15 border border-[#0A84FF]/30 text-[#0071E3] dark:text-[#5AC8FA] font-mono-num text-[10px] font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+              className="group sm:hidden min-w-[40px] min-h-[40px] -mx-[5px] rounded-full flex items-center justify-center transition-all active:scale-95 cursor-pointer shrink-0"
             >
-              {lang.toUpperCase()}
+              <span className="w-[30px] h-[30px] rounded-full inline-flex items-center justify-center bg-[#0A84FF]/15 group-hover:bg-[#0A84FF]/25 border border-[#0A84FF]/30 text-[#0071E3] dark:text-[#5AC8FA] font-mono-num text-[10px] font-bold">
+                {lang.toUpperCase()}
+              </span>
             </button>
             <div
               role="group"
@@ -289,13 +293,15 @@ export function Navbar({
               title={
                 theme === 'dark' ? t.nav.switchToLight : t.nav.switchToDark
               }
-              className="w-[30px] h-[30px] sm:w-9 sm:h-9 rounded-full flex items-center justify-center bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-95 cursor-pointer shrink-0"
+              className="group min-w-[40px] min-h-[40px] -mx-[5px] sm:mx-0 sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-full flex items-center justify-center sm:bg-black/[0.045] sm:hover:bg-black/[0.09] sm:dark:bg-white/[0.07] sm:dark:hover:bg-white/[0.13] sm:border sm:border-black/[0.05] sm:dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-95 cursor-pointer shrink-0"
             >
-              {theme === 'dark' ? (
-                <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FFB340]" aria-hidden="true" />
-              ) : (
-                <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0A84FF]" aria-hidden="true" />
-              )}
+              <span className="w-[30px] h-[30px] sm:w-auto sm:h-auto rounded-full flex items-center justify-center bg-black/[0.045] group-hover:bg-black/[0.09] dark:bg-white/[0.07] dark:group-hover:bg-white/[0.13] border border-black/[0.05] dark:border-white/[0.09] sm:bg-transparent sm:dark:bg-transparent sm:group-hover:bg-transparent sm:dark:group-hover:bg-transparent sm:border-0">
+                {theme === 'dark' ? (
+                  <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FFB340]" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0A84FF]" aria-hidden="true" />
+                )}
+              </span>
             </button>
 
             {/* Clean Refresh Button (shown on sm+ since mobile already has LiveSyncBar Refresh right below) */}

@@ -1334,6 +1334,406 @@ function buildFallbackCardSvg(params: SlideRenderParams): string {
 </svg>`;
 }
 
+const STORY_HEIGHT = 1920;
+
+interface MatchStoryParams {
+  home: string;
+  away: string;
+  homeScore: string;
+  awayScore: string;
+  competition: string;
+  status: string;
+  isLive: boolean;
+  cupDetail: string;
+  homeColor: string;
+  awayColor: string;
+  dateLabel: string;
+}
+
+function getStoryTeamFontSize(name: string): number {
+  const len = name.trim().length;
+  if (len <= 14) return 60;
+  if (len <= 22) return 50;
+  return 42;
+}
+
+function buildMatchStoryVNode(p: MatchStoryParams): VNode {
+  const homeGlow = hexToRgba(p.homeColor, 0.28);
+  const awayGlow = hexToRgba(p.awayColor, 0.28);
+  const homeFontSize = getStoryTeamFontSize(p.home);
+  const awayFontSize = getStoryTeamFontSize(p.away);
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: '#05070D',
+      backgroundImage: `radial-gradient(circle at 18% 24%, ${homeGlow} 0%, rgba(5,7,13,0) 54%), radial-gradient(circle at 82% 74%, ${awayGlow} 0%, rgba(5,7,13,0) 54%), linear-gradient(170deg, #0D1426 0%, #060912 48%, #04050A 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+      padding: '150px 64px 150px 64px',
+    },
+    [
+      el('div', {
+        position: 'absolute',
+        top: 32,
+        left: 32,
+        right: 32,
+        bottom: 32,
+        borderRadius: 42,
+        border: '2px solid rgba(255,255,255,0.11)',
+        display: 'flex',
+      }),
+      // Top brand + competition pill
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 24,
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 16,
+            },
+            [
+              el('div', {
+                width: 12,
+                height: 44,
+                borderRadius: 6,
+                backgroundColor: '#0A84FF',
+                display: 'flex',
+              }),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 40,
+                  fontWeight: 900,
+                  letterSpacing: 3.4,
+                  color: '#FFFFFF',
+                },
+                'VELOGOAL'
+              ),
+            ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              padding: '14px 32px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(255,255,255,0.08)',
+              border: '2px solid rgba(255,255,255,0.16)',
+              fontSize: 26,
+              fontWeight: 800,
+              letterSpacing: 1.6,
+              color: '#E2E8F0',
+              textTransform: 'uppercase',
+            },
+            p.competition
+          ),
+        ]
+      ),
+      // Centerpiece Match Result Glass Card
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          padding: '64px 54px',
+          borderRadius: 44,
+          backgroundColor: 'rgba(10, 14, 24, 0.84)',
+          border: '2px solid rgba(255,255,255,0.14)',
+          overflow: 'hidden',
+        },
+        [
+          // Dual club-color top gradient hairline
+          el('div', {
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 8,
+            display: 'flex',
+            backgroundImage: `linear-gradient(90deg, ${p.homeColor} 0%, rgba(255,255,255,0.25) 50%, ${p.awayColor} 100%)`,
+          }),
+          // Status pill (KONIEC or NA ŻYWO)
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              padding: '12px 28px',
+              borderRadius: 999,
+              backgroundColor: p.isLive
+                ? 'rgba(255, 55, 95, 0.22)'
+                : 'rgba(255, 255, 255, 0.08)',
+              border: p.isLive
+                ? '2px solid rgba(255, 55, 95, 0.65)'
+                : '2px solid rgba(255, 255, 255, 0.16)',
+              fontSize: 24,
+              fontWeight: 800,
+              letterSpacing: 2,
+              color: p.isLive ? '#FF6482' : '#CBD5E1',
+              marginBottom: 48,
+            },
+            [
+              p.isLive
+                ? el('div', {
+                    width: 14,
+                    height: 14,
+                    borderRadius: 999,
+                    backgroundColor: '#FF375F',
+                    display: 'flex',
+                  })
+                : null,
+              el('span', { display: 'flex' }, p.status.toUpperCase()),
+            ]
+          ),
+          // Home team
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              marginBottom: 34,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: homeFontSize,
+                  fontWeight: 900,
+                  letterSpacing: -1,
+                  color: '#FFFFFF',
+                  textAlign: 'center',
+                  lineHeight: 1.15,
+                },
+                p.home
+              ),
+              el('div', {
+                width: 96,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: p.homeColor,
+                marginTop: 16,
+                display: 'flex',
+              }),
+            ]
+          ),
+          // Massive Crisp Score
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 34,
+              padding: '28px 64px',
+              borderRadius: 34,
+              backgroundColor: 'rgba(255,255,255,0.06)',
+              border: '2px solid rgba(255,255,255,0.12)',
+              marginBottom: p.cupDetail ? 22 : 34,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 152,
+                  fontWeight: 900,
+                  lineHeight: 1,
+                  letterSpacing: -4,
+                  color: '#FFFFFF',
+                },
+                p.homeScore
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 112,
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  color: 'rgba(255,255,255,0.42)',
+                },
+                ':'
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 152,
+                  fontWeight: 900,
+                  lineHeight: 1,
+                  letterSpacing: -4,
+                  color: '#FFFFFF',
+                },
+                p.awayScore
+              ),
+            ]
+          ),
+          p.cupDetail
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  padding: '8px 24px',
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(255, 179, 64, 0.18)',
+                  border: '1.5px solid rgba(255, 179, 64, 0.5)',
+                  fontSize: 24,
+                  fontWeight: 800,
+                  color: '#FFB340',
+                  marginBottom: 30,
+                },
+                p.cupDetail
+              )
+            : null,
+          // Away team
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              marginBottom: 40,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: awayFontSize,
+                  fontWeight: 900,
+                  letterSpacing: -1,
+                  color: '#FFFFFF',
+                  textAlign: 'center',
+                  lineHeight: 1.15,
+                },
+                p.away
+              ),
+              el('div', {
+                width: 96,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: p.awayColor,
+                marginTop: 16,
+                display: 'flex',
+              }),
+            ]
+          ),
+          // Subtle date footer inside card
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 23,
+              fontWeight: 600,
+              color: '#94A3B8',
+              letterSpacing: 0.6,
+            },
+            `WYNIK NA ŻYWO · ${p.dateLabel}`
+          ),
+        ]
+      ),
+      // Bottom Brand Footer
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '28px 38px',
+          borderRadius: 30,
+          backgroundColor: 'rgba(255,255,255,0.06)',
+          border: '1.5px solid rgba(255,255,255,0.14)',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 30,
+              fontWeight: 800,
+              color: '#FFFFFF',
+            },
+            '@velogoal3k'
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 26,
+              fontWeight: 700,
+              color: '#5AC8FA',
+            },
+            'velogoal.vercel.app'
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildMatchStoryFallbackSvg(p: MatchStoryParams): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${STORY_HEIGHT}" viewBox="0 0 ${WIDTH} ${STORY_HEIGHT}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#0D1426"/>
+      <stop offset="50%" stop-color="#060912"/>
+      <stop offset="100%" stop-color="#04050A"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="18%" cy="24%" r="52%">
+      <stop offset="0%" stop-color="${p.homeColor}" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="${p.homeColor}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="82%" cy="74%" r="52%">
+      <stop offset="0%" stop-color="${p.awayColor}" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="${p.awayColor}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="url(#bg)"/>
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="url(#g1)"/>
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="url(#g2)"/>
+  <rect x="32" y="32" width="${WIDTH - 64}" height="${STORY_HEIGHT - 64}" rx="42" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
+  <text x="540" y="210" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="3">VELOGOAL</text>
+  <text x="540" y="280" text-anchor="middle" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="700">${escapeXml(p.competition.toUpperCase())}</text>
+  <rect x="72" y="540" width="${WIDTH - 144}" height="820" rx="44" fill="rgba(10,14,24,0.86)" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
+  <text x="540" y="640" text-anchor="middle" fill="${p.isLive ? '#FF6482' : '#CBD5E1'}" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="800">${escapeXml(p.status.toUpperCase())}</text>
+  <text x="540" y="760" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="800">${escapeXml(p.home)}</text>
+  <text x="540" y="960" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="148" font-weight="900">${escapeXml(`${p.homeScore} : ${p.awayScore}`)}</text>
+  <text x="540" y="1120" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="800">${escapeXml(p.away)}</text>
+  <text x="540" y="1260" text-anchor="middle" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="600">${escapeXml(p.dateLabel)}</text>
+  <rect x="72" y="1670" width="${WIDTH - 144}" height="92" rx="30" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <text x="116" y="1726" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="800">@velogoal3k</text>
+  <text x="964" y="1726" text-anchor="end" fill="#5AC8FA" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="700">velogoal.vercel.app</text>
+</svg>`;
+}
+
 export default async function handler(
   req: NodeApiRequest,
   res: NodeApiResponse
@@ -1348,10 +1748,69 @@ export default async function handler(
       : hostHeader || 'velogoal.vercel.app';
     const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
 
-    const mode: RenderMode =
-      (searchParams.get('mode') || '').toLowerCase() === 'roundup'
-        ? 'roundup'
-        : 'standard';
+    const rawMode = (searchParams.get('mode') || '').toLowerCase();
+
+    // Lightweight 1080x1920px (9:16) Instagram Stories Match Result Card
+    if (rawMode === 'match-story') {
+      const validHex = (raw: string | null, fallback: string) =>
+        raw && /^#[0-9a-f]{6}$/i.test(raw.trim()) ? raw.trim() : fallback;
+      const statusRaw = fitCleanText(searchParams.get('status') || 'KONIEC', 24);
+      const isLive = /żywo|live|'|ht/i.test(statusRaw);
+      const storyParams: MatchStoryParams = {
+        home: fitCleanText(searchParams.get('home') || 'Gospodarze', 30),
+        away: fitCleanText(searchParams.get('away') || 'Goście', 30),
+        homeScore: (searchParams.get('homeScore') || '0').trim().slice(0, 4),
+        awayScore: (searchParams.get('awayScore') || '0').trim().slice(0, 4),
+        competition: fitCleanText(searchParams.get('competition') || 'MECZ DNIA', 34),
+        status: statusRaw,
+        isLive,
+        cupDetail: fitCleanText(searchParams.get('cupDetail') || '', 24),
+        homeColor: validHex(searchParams.get('homeColor'), '#0A84FF'),
+        awayColor: validHex(searchParams.get('awayColor'), '#FFB340'),
+        dateLabel: fitCleanText(searchParams.get('date') || getTodayPolishDate(), 20),
+      };
+
+      const storyCache = isLive
+        ? 'public, max-age=30, s-maxage=30, stale-while-revalidate=60'
+        : 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400';
+
+      try {
+        const { ImageResponse } = await import('@vercel/og');
+        const imageResponse = new ImageResponse(
+          buildMatchStoryVNode(storyParams) as never,
+          { width: WIDTH, height: STORY_HEIGHT }
+        );
+        const pngBuffer = Buffer.from(await imageResponse.arrayBuffer());
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Content-Length', String(pngBuffer.length));
+        res.setHeader('Cache-Control', storyCache);
+        res.status(200).send(pngBuffer);
+        return;
+      } catch (storyErr) {
+        console.error('[api/og] match-story @vercel/og fallback:', storyErr);
+      }
+
+      const svg = buildMatchStoryFallbackSvg(storyParams);
+      try {
+        const sharpModule = (await import('sharp')).default;
+        const pngBuffer = await sharpModule(Buffer.from(svg))
+          .resize(WIDTH, STORY_HEIGHT)
+          .png()
+          .toBuffer();
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Content-Length', String(pngBuffer.length));
+        res.setHeader('Cache-Control', storyCache);
+        res.status(200).send(pngBuffer);
+        return;
+      } catch {
+        res.setHeader('Content-Type', 'image/svg+xml');
+        res.setHeader('Cache-Control', storyCache);
+        res.status(200).send(svg);
+        return;
+      }
+    }
+
+    const mode: RenderMode = rawMode === 'roundup' ? 'roundup' : 'standard';
 
     const rawSlide = (searchParams.get('slide') || '1').toLowerCase();
     const slide: SlideNum = rawSlide === '2' ? 2 : rawSlide === '3' ? 3 : 1;

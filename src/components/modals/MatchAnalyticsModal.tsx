@@ -5,10 +5,12 @@ import {
   Check,
   ChevronDown,
   Flame,
+  Loader2,
   MapPin,
   Play,
   Plus,
   RefreshCw,
+  Share2,
   Sparkles,
   Target,
   UserCheck,
@@ -56,6 +58,7 @@ import {
   type SlipLeg,
 } from '../../utils/analyticalTools';
 import { ClubCrest } from '../ClubCrest';
+import { QuickFanPoll } from '../ui/QuickFanPoll';
 import { LeagueLogo } from '../LeagueLogo';
 import { MatchLineupsTab } from '../MatchLineupsTab';
 import { MatchTimelineTab } from '../MatchTimelineTab';
@@ -827,6 +830,7 @@ export function MatchAnalyticsModal({
   const [verifiedHighlight, setVerifiedHighlight] =
     useState<VerifiedMatchHighlight | null>(null);
   const [isHighlightPlayerOpen, setIsHighlightPlayerOpen] = useState(false);
+  const [isSharingStory, setIsSharingStory] = useState(false);
 
   // Fetch verified men's highlights ONLY for FINISHED ('post') matches
   const isFinishedMatch = (liveSummary?.matchState ?? pick?.matchState) === 'post';
@@ -1371,6 +1375,119 @@ export function MatchAnalyticsModal({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {isLiveOrFinished && (
+                <button
+                  type="button"
+                  data-testid="match-sheet-share-story-btn"
+                  disabled={isSharingStory}
+                  aria-label={
+                    lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
+                  }
+                  title={
+                    lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
+                  }
+                  onClick={() => {
+                    if (isSharingStory) return;
+                    setIsSharingStory(true);
+                    const cupDetail = formatCupScoreDetail({
+                      statusDetail: pick.statusDetail,
+                      homeShootoutScore: pick.homeShootoutScore,
+                      awayShootoutScore: pick.awayShootoutScore,
+                      isExtraTime: pick.isExtraTime,
+                      isPenalties: pick.isPenalties,
+                      lang: 'pl',
+                    });
+                    const storyStatus =
+                      effectiveMatchState === 'in'
+                        ? effectiveLiveClock && effectiveLiveClock !== "0'"
+                          ? `NA ŻYWO · ${effectiveLiveClock.trim()}`
+                          : 'NA ŻYWO'
+                        : 'KONIEC';
+                    const qs = new URLSearchParams({
+                      mode: 'match-story',
+                      home: home.name,
+                      away: away.name,
+                      homeScore: String(effectiveHomeScore ?? '0'),
+                      awayScore: String(effectiveAwayScore ?? '0'),
+                      competition: league?.name.pl ?? pick.leagueId,
+                      status: storyStatus,
+                      homeColor: homeBarColor,
+                      awayColor: awayBarColor,
+                      ...(cupDetail ? { cupDetail } : {}),
+                    });
+                    const ogUrl = `/api/og?${qs.toString()}`;
+
+                    void (async () => {
+                      try {
+                        const res = await fetch(ogUrl);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const blob = await res.blob();
+                        const file = new File([blob], 'velogoal-wynik.png', {
+                          type: blob.type || 'image/png',
+                        });
+
+                        if (
+                          typeof navigator !== 'undefined' &&
+                          typeof navigator.canShare === 'function' &&
+                          navigator.canShare({ files: [file] }) &&
+                          typeof navigator.share === 'function'
+                        ) {
+                          try {
+                            await navigator.share({
+                              files: [file],
+                              title: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name}`,
+                              text: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name} · velogoal.vercel.app`,
+                            });
+                            return;
+                          } catch (shareErr) {
+                            if (
+                              shareErr instanceof Error &&
+                              shareErr.name === 'AbortError'
+                            ) {
+                              return;
+                            }
+                            // Fall through to clean PNG download
+                          }
+                        }
+
+                        const blobUrl = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = blobUrl;
+                        a.download = 'velogoal-wynik.png';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+                        onNotify?.(
+                          lang === 'pl'
+                            ? 'Pobrano kartę wyniku na Story (velogoal-wynik.png)'
+                            : 'Story result card downloaded (velogoal-wynik.png)',
+                          'sapphire'
+                        );
+                      } catch {
+                        onNotify?.(
+                          lang === 'pl'
+                            ? 'Nie udało się wygenerować karty wyniku.'
+                            : 'Could not generate result Story card.',
+                          'gold'
+                        );
+                      } finally {
+                        setIsSharingStory(false);
+                      }
+                    })();
+                  }}
+                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full bg-black/[0.045] hover:bg-[#0A84FF] dark:bg-white/[0.07] dark:hover:bg-[#0A84FF] border border-black/[0.07] dark:border-white/[0.11] hover:border-transparent text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-white inline-flex items-center gap-1.5 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {isSharingStory ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}
+                  </span>
+                </button>
+              )}
               {isLiveOrFinished &&
                 (() => {
                   const headerGoalsHref = buildGoalSiteMatchUrl(
@@ -2189,6 +2306,39 @@ export function MatchAnalyticsModal({
           {/* TAB 3: TYPY (Dedicated Betting Tab ONLY for this specific match: Team Picks + Playerbetsy) */}
           {activeTab === 'picks' && (
             <div data-testid="sheet-panel-picks" className="space-y-6">
+              {/* 1-Click Fan Sentiment Poll (upcoming & live matches only) */}
+              {effectiveMatchState !== 'post' && (
+                <QuickFanPoll
+                  pollId={`match:${pick.id}`}
+                  title={lang === 'pl' ? 'Głos kibiców' : 'Fan Vote'}
+                  lang={lang}
+                  testId="match-fan-poll"
+                  options={[
+                    {
+                      id: 'home',
+                      label:
+                        lang === 'pl'
+                          ? `${home.name} wygra`
+                          : `${home.name} wins`,
+                      color: homeBarColor,
+                    },
+                    {
+                      id: 'draw',
+                      label: lang === 'pl' ? 'Remis' : 'Draw',
+                      color: '#94A3B8',
+                    },
+                    {
+                      id: 'away',
+                      label:
+                        lang === 'pl'
+                          ? `${away.name} wygra`
+                          : `${away.name} wins`,
+                      color: awayBarColor,
+                    },
+                  ]}
+                />
+              )}
+
               {/* Team Picks Section */}
               <section className="space-y-4">
                 <div>

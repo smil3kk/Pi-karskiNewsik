@@ -32,6 +32,7 @@ import {
 } from '../../../services/deepArticleEngine';
 import {
   extractQuickSummaryBullets,
+  extractStrictTldrBullets,
   readNightReadingPref,
   splitEditorialParagraphs,
   writeNightReadingPref,
@@ -42,8 +43,10 @@ import {
   getArticleDisplaySummary,
   getArticleDisplayTitle,
 } from '../../../services/translator';
+import { isTransferStoryText } from '../../../services/transferParser';
 import { ClubCrest } from '../ClubCrest';
 import { MediaFrame } from '../MediaFrame';
+import { QuickFanPoll } from '../ui/QuickFanPoll';
 import { Shimmer } from '../ui/Skeletons';
 
 export type ReaderMode = 'summary' | 'deep';
@@ -200,6 +203,7 @@ export function ArticleReaderModal({
 
         // Pure zero-token 3-bullet extraction from translated RSS text
         const summaryBullets = extractQuickSummaryBullets(article, lang);
+        const strictTldrBullets = extractStrictTldrBullets(article, lang);
         const fullTranslatedProse = (
           getArticleDisplayBody(article, lang) ||
           getArticleDisplaySummary(article, lang)
@@ -859,6 +863,58 @@ export function ArticleReaderModal({
                             data-testid="reader-full-translated-body"
                             className="space-y-5 max-w-[68ch]"
                           >
+                            {strictTldrBullets.length >= 2 && (
+                              <div
+                                data-testid="reader-tldr-15s-box"
+                                className={`rounded-[20px] border p-4 sm:p-5 space-y-3 backdrop-blur-xl ${cardSurfaceClasses}`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 font-display font-bold text-[11px] uppercase tracking-[0.08em] ${
+                                      nightMode
+                                        ? 'text-[#E6C792]'
+                                        : 'text-[#0066CC] dark:text-[#5AC8FA]'
+                                    }`}
+                                  >
+                                    <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>
+                                      {lang === 'pl' ? 'W skrócie (15 sek.)' : 'In brief (15 sec)'}
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={`font-mono-num text-[10px] font-semibold ${mutedTextClasses}`}
+                                  >
+                                    {strictTldrBullets.length}{' '}
+                                    {lang === 'pl'
+                                      ? strictTldrBullets.length === 2
+                                        ? 'punkty'
+                                        : 'punkty'
+                                      : 'points'}
+                                  </span>
+                                </div>
+                                <ul className="space-y-2.5">
+                                  {strictTldrBullets.map((bullet, bIdx) => (
+                                    <li
+                                      key={`tldr-${bIdx}-${bullet.slice(0, 20)}`}
+                                      className={`flex items-start gap-2.5 text-[13.5px] sm:text-[14px] leading-[1.55] ${
+                                        nightMode
+                                          ? 'text-[#E6DFD3]'
+                                          : 'text-[#1D1D1F] dark:text-[#E4E4E7]'
+                                      }`}
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${
+                                          nightMode ? 'bg-[#D9A760]' : 'bg-[#0A84FF]'
+                                        }`}
+                                      />
+                                      <span className="min-w-0 break-words">{bullet}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
                             {editorialParagraphs.map((paragraph, idx) => (
                               <p
                                 key={`${article.id}-p-${idx}`}
@@ -897,8 +953,47 @@ export function ArticleReaderModal({
                     </div>
                   )}
 
-                  {/* Bottom Editorial Action Zone: Verified Sources + ONE Optional On-Demand AI Journalistic Rewrite + Studio */}
+                  {/* Bottom Editorial Action Zone: Transfer Fan Poll + Verified Sources + ONE Optional On-Demand AI Journalistic Rewrite + Studio */}
                   <div className={`pt-6 border-t space-y-5 ${dividerClasses}`}>
+                    {/* 1-Click Fan Sentiment Poll — strictly for transfer articles */}
+                    {(article.category === 'transfer' ||
+                      isTransferStoryText(
+                        article.titlePl || article.title.pl || article.title.en,
+                        article.summaryPl || article.summary.pl || article.summary.en,
+                        article.sourceName,
+                        article.sourceUrl
+                      )) && (
+                      <QuickFanPoll
+                        pollId={`transfer:${article.id}`}
+                        title={
+                          lang === 'pl'
+                            ? 'Co sądzisz o tym ruchu?'
+                            : 'What do you think of this move?'
+                        }
+                        lang={lang}
+                        nightMode={nightMode}
+                        testId="article-transfer-fan-poll"
+                        options={[
+                          {
+                            id: 'hit',
+                            label:
+                              lang === 'pl'
+                                ? '🔥 Hit transferowy'
+                                : '🔥 Transfer Hit',
+                            color: '#10B981',
+                          },
+                          {
+                            id: 'kit',
+                            label:
+                              lang === 'pl'
+                                ? '❄️ Kit / Ryzyko'
+                                : '❄️ Flop / Risk',
+                            color: '#F43F5E',
+                          },
+                        ]}
+                      />
+                    )}
+
                     {/* ONE Optional On-Demand AI Rewrite Button (strictly user-triggered, cached in localStorage) */}
                     <div
                       className={`rounded-[20px] border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardSurfaceClasses}`}

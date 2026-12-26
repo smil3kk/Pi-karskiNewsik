@@ -2086,6 +2086,7 @@ export default function App() {
               onToggleNewsBookmark={handleToggleNewsBookmark}
               onToggleTransferBookmark={handleToggleTransferBookmark}
               onCopyArticleShare={handleCopyArticleShare}
+              onManageClubs={() => openProfileSheet('clubs')}
               isAdminAuthenticated={isAdminAuthenticated}
               onOpenSocialPack={handleOpenSocialPackForArticle}
             />
