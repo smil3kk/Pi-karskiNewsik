@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   FileText,
+  Gamepad2,
   Home,
   Moon,
   RefreshCw,
@@ -108,7 +109,7 @@ export function Navbar({
     }
   };
 
-  // Strictly 3 crisp main tabs: Główna, Raport Dnia, Mecze i Typy
+  // 4 balanced main tabs: Główna, Raport Dnia, Mecze i Typy, Gry
   const navItems: { id: TabId; label: string; mobileLabel: string; icon: typeof Home }[] = [
     {
       id: 'home',
@@ -127,6 +128,12 @@ export function Navbar({
       label: t.nav.stats,
       mobileLabel: lang === 'pl' ? 'Mecze' : 'Matches',
       icon: BarChart3,
+    },
+    {
+      id: 'games',
+      label: t.nav.games,
+      mobileLabel: t.nav.games,
+      icon: Gamepad2,
     },
   ];
 
@@ -160,7 +167,7 @@ export function Navbar({
             </span>
           </button>
 
-          {/* Center: 3 Crisp Frosted Apple Segmented Tabs (Desktop) */}
+          {/* Center: 4 Crisp Frosted Apple Segmented Tabs (Desktop) */}
           <nav
             aria-label="Main navigation"
             data-testid="desktop-main-nav"
@@ -168,6 +175,7 @@ export function Navbar({
           >
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
+              const Icon = item.icon;
               return (
                 <button
                   key={item.id}
@@ -175,7 +183,7 @@ export function Navbar({
                   data-testid={`nav-tab-${item.id}`}
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative px-4 lg:px-5 py-1.5 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 rounded-xl cursor-pointer flex items-center gap-1.5 ${
+                  className={`relative px-3.5 lg:px-4 py-1.5 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 rounded-xl cursor-pointer flex items-center gap-1.5 ${
                     isActive
                       ? 'text-white'
                       : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
@@ -186,6 +194,13 @@ export function Navbar({
                       layoutId="apple-segmented-pill"
                       transition={{ type: 'spring', stiffness: 460, damping: 36 }}
                       className="absolute inset-0 rounded-xl bg-[#0A84FF] shadow-[0_6px_16px_-6px_rgba(10,132,255,0.75),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {item.id === 'games' && (
+                    <Icon
+                      className="relative z-10 w-3.5 h-3.5 shrink-0"
+                      strokeWidth={2.1}
                       aria-hidden="true"
                     />
                   )}
@@ -363,13 +378,13 @@ export function Navbar({
         </header>
       </div>
 
-      {/* Floating iPhone-Style Apple Liquid Glass Pill Dock (Mobile Only — strictly 3 core tabs) */}
+      {/* Floating iPhone-Style Apple Liquid Glass Pill Dock (Mobile Only — 4 balanced tabs) */}
       <nav
         aria-label="Mobile navigation"
         data-testid="mobile-bottom-nav"
         className="md:hidden fixed bottom-4 left-4 right-4 max-w-md mx-auto z-40 rounded-full bg-white/86 dark:bg-[#14161F]/82 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl shadow-black/15 dark:shadow-[0_22px_50px_-10px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.14)] px-2 py-1.5"
       >
-        <div className="grid grid-cols-3 items-center gap-1">
+        <div className="grid grid-cols-4 items-center gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

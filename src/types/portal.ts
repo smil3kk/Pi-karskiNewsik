@@ -2,7 +2,7 @@ import type { CompetitionId } from '../../config/competitions';
 
 export type Language = 'pl' | 'en';
 
-export type TabId = 'home' | 'report' | 'stats';
+export type TabId = 'home' | 'report' | 'stats' | 'games';
 
 export type DailyReportSubView = 'digest' | 'transfers';
 

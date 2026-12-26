@@ -199,6 +199,7 @@ const AdminStudioModal = lazy(() =>
 const SocialPackModal = lazy(() =>
   import('./components/SocialPackModal').then((m) => ({ default: m.SocialPackModal }))
 );
+const GamesHubView = lazy(() => import('./components/games/GamesHubView'));
 
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) and Dark Titanium mode on initial load
@@ -2149,7 +2150,7 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 pb-mobile-nav-safe md:pb-20 space-y-7">
-        {hasLiveData && (
+        {hasLiveData && activeTab !== 'games' && (
           <LiveSyncBar
             lang={lang}
             fetchedAt={fetchedAt}
@@ -2286,6 +2287,23 @@ export default function App() {
                   onOpenVideoSettings={handleOpenVideoSettings}
                   customGoalSiteUrl={customGoalSiteUrl}
                 />
+              </Suspense>
+            </SectionErrorBoundary>
+          )}
+
+          {activeTab === 'games' && (
+            <SectionErrorBoundary
+              sectionName={lang === 'pl' ? 'Strefa Gier VeloGoal' : 'VeloGoal Games Hub'}
+              resetKey={activeTab}
+            >
+              <Suspense
+                fallback={
+                  <div className="py-16 text-center text-sm text-[#6E6E73] dark:text-white/55">
+                    {lang === 'pl' ? 'Ładowanie Strefy Gier…' : 'Loading Games Hub…'}
+                  </div>
+                }
+              >
+                <GamesHubView lang={lang} onNotify={showToast} />
               </Suspense>
             </SectionErrorBoundary>
           )}

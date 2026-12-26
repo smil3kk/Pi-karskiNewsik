@@ -33,6 +33,7 @@ export interface Translations {
     reportMobile: string;
     transfers: string;
     stats: string;
+    games: string;
     clubs: string;
     myClubs: string;
     studio: string;
@@ -641,6 +642,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reportMobile: 'Raport',
       transfers: 'Transfery',
       stats: 'Mecze i Typy',
+      games: 'Gry',
       clubs: 'Moje Kluby',
       myClubs: 'Moje Kluby',
       studio: 'Studio IG/TT',
@@ -1247,6 +1249,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reportMobile: 'Report',
       transfers: 'Transfers',
       stats: 'Matches & Picks',
+      games: 'Games',
       clubs: 'My Clubs',
       myClubs: 'My Clubs',
       studio: 'IG/TT Studio',

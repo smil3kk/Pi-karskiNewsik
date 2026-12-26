@@ -13,6 +13,7 @@ export type PartialStorageLike = Pick<Storage, 'getItem'> &
 
 const PROTECTED_VG_KEYS = new Set<string>([
   'vg_fan_polls_v1',
+  'vg_games_stats_v1',
 ]);
 
 const EVICTABLE_CACHE_PREFIXES = [
