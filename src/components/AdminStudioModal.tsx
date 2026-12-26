@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -19,7 +19,6 @@ import {
   Send,
   Share2,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Unlock,
   X,
@@ -50,6 +49,8 @@ import {
   translateArticleFree,
   translateTransferFree,
 } from '../../services/translator';
+
+const DailyStoriesStudio = lazy(() => import('./admin/DailyStoriesStudio'));
 
 const LEGACY_ADMIN_KEYS = [
   'velogoal_admin_pin_v1',
@@ -2050,151 +2051,6 @@ function formatAdminTimestamp(iso?: string | null): string {
   });
 }
 
-function Daily9x16TabContainer({
-  dailyPack,
-  newsCount,
-  transfersCount,
-  matchesCount,
-  onSwitchToInstagram,
-}: {
-  dailyPack: DailyPostItem[];
-  newsCount: number;
-  transfersCount: number;
-  matchesCount: number;
-  onSwitchToInstagram: () => void;
-}) {
-  return (
-    <div
-      role="tabpanel"
-      id="admin-tabpanel-daily-9x16"
-      aria-labelledby="admin-tab-daily-9x16"
-      data-testid="admin-panel-daily-9x16"
-      className="space-y-5"
-    >
-      {/* Hero Container Ready for Prompt 6 — Vertical 9:16 Daily Pack Studio */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0A84FF]/[0.14] via-[#131829]/90 to-[#10121A] border border-[#0A84FF]/30 p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <span className="w-11 h-11 rounded-2xl bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[#64D2FF] flex items-center justify-center shrink-0">
-              <Smartphone className="w-5 h-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-display font-bold text-base sm:text-lg text-white">
-                  VeloGoal Daily 9:16 Studio
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#30D158]/16 border border-[#30D158]/35 text-[10px] font-bold uppercase tracking-wider text-[#6EE7B7]">
-                  Gotowy kontener · 1080×1920
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
-                Pionowy generator dziennych paczek dla TikTok, Instagram Reels i Stories (9:16).
-                Pula aktualnych materiałów z dzisiejszego wydania jest gotowa do podpięcia w kolejnym kroku.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onSwitchToInstagram}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-          >
-            <Instagram className="w-3.5 h-3.5 text-[#64D2FF]" aria-hidden="true" />
-            <span>Otwórz Instagram 4:5</span>
-          </button>
-        </div>
-
-        {/* Live Pool Readiness KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Paczka 9:16
-            </p>
-            <p className="font-mono-num text-lg font-bold text-white mt-0.5">
-              {dailyPack.length} kart
-            </p>
-          </div>
-          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Newsy w puli
-            </p>
-            <p className="font-mono-num text-lg font-bold text-[#64D2FF] mt-0.5">
-              {newsCount}
-            </p>
-          </div>
-          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Transfery
-            </p>
-            <p className="font-mono-num text-lg font-bold text-[#FFB340] mt-0.5">
-              {transfersCount}
-            </p>
-          </div>
-          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Mecze
-            </p>
-            <p className="font-mono-num text-lg font-bold text-[#30D158] mt-0.5">
-              {matchesCount}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Curated Vertical Queue Preview */}
-      <section className="rounded-2xl bg-white/[0.025] border border-white/[0.08] p-4 sm:p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h4 className="text-sm font-bold text-white">
-              Kolejka tematów na dziś (9:16 Daily Pack)
-            </h4>
-            <p className="text-xs text-slate-400">
-              Automatycznie wyselekcjonowane karty gotowe pod eksport TikTok / Reels / Stories
-            </p>
-          </div>
-          <span className="font-mono-num text-xs font-semibold text-slate-400 shrink-0">
-            {dailyPack.length} / 5
-          </span>
-        </div>
-
-        {dailyPack.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {dailyPack.map((item, idx) => (
-              <div
-                key={item.id}
-                className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300 min-w-0">
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: item.accentHex }}
-                    />
-                    <span className="truncate">{item.badge}</span>
-                  </span>
-                  <span className="font-mono-num text-[10px] font-bold text-slate-500 shrink-0">
-                    #{idx + 1}
-                  </span>
-                </div>
-                <p className="text-xs font-semibold text-white line-clamp-2 leading-snug">
-                  {item.title}
-                </p>
-                <p className="text-[11px] text-slate-400 truncate">
-                  {item.clubName} · {item.sourceName}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-6 text-center text-xs text-slate-400">
-            Ładowanie aktualnej puli newsów, transferów i meczów…
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
 function AdminSystemStatusTab({
   articlesCount,
   transfersCount,
@@ -2626,7 +2482,7 @@ export function AdminStudioModal({
   onRefreshFeeds,
 }: AdminStudioModalProps) {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(initialAuthenticated);
-  const [activeAdminTab, setActiveAdminTab] = useState<AdminDashboardTab>('instagram-4x5');
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminDashboardTab>('daily-9x16');
   const tabRefs = useRef<Record<AdminDashboardTab, HTMLButtonElement | null>>({
     'daily-9x16': null,
     'instagram-4x5': null,
@@ -2788,6 +2644,16 @@ export function AdminStudioModal({
       cancelled = true;
     };
   }, [isOpen, isUnlocked, rankedArticles, rankedTransfers, translatedArticlesMap, translatedTransfersMap]);
+
+  const resolvedArticles = useMemo<NewsArticle[]>(
+    () => rankedArticles.map((rawArticle) => translatedArticlesMap[rawArticle.id] ?? rawArticle),
+    [rankedArticles, translatedArticlesMap]
+  );
+
+  const resolvedTransfers = useMemo<TransferRumor[]>(
+    () => rankedTransfers.map((rawTr) => translatedTransfersMap[rawTr.id] ?? rawTr),
+    [rankedTransfers, translatedTransfersMap]
+  );
 
   const newsItems = useMemo<DailyPostItem[]>(() => {
     return rankedArticles.slice(0, 20).map((rawArticle) => {
@@ -3396,15 +3262,34 @@ export function AdminStudioModal({
 
           {/* Smooth Scrollable Body with Safe-Area Bottom Padding */}
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 pb-10 space-y-5">
-            {/* TAB 1: VeloGoal Daily 9:16 (Ready Container for Prompt 6) */}
+            {/* TAB 1: VeloGoal Daily 9:16 Stories / TikTok / Reels Studio (Lazy-loaded) */}
             {activeAdminTab === 'daily-9x16' && (
-              <Daily9x16TabContainer
-                dailyPack={dailyPack}
-                newsCount={newsItems.length}
-                transfersCount={transferItems.length}
-                matchesCount={matchItems.length}
-                onSwitchToInstagram={() => handleSelectAdminTab('instagram-4x5')}
-              />
+              <div
+                role="tabpanel"
+                id="admin-tabpanel-daily-9x16"
+                aria-labelledby="admin-tab-daily-9x16"
+                data-testid="admin-panel-daily-9x16"
+                className="space-y-4"
+              >
+                <Suspense
+                  fallback={
+                    <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-8 flex flex-col items-center justify-center gap-3 text-slate-300">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#64D2FF]" aria-hidden="true" />
+                      <p className="text-xs font-medium text-slate-400">
+                        Ładowanie VeloGoal Daily 9:16 Studio…
+                      </p>
+                    </div>
+                  }
+                >
+                  <DailyStoriesStudio
+                    articles={resolvedArticles}
+                    transfers={resolvedTransfers}
+                    matches={matches}
+                    onNotify={onNotify}
+                    onUnauthorized={handleSessionExpired}
+                  />
+                </Suspense>
+              </div>
             )}
 
             {/* TAB 2: Instagram 4:5 (Existing 4-Slide Daily Roundup & Single-Article Publisher — Untouched Functionality) */}

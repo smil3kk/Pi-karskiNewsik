@@ -857,3 +857,206 @@ test('api/og mode=daily916 renders all 5 vertical 1080x1920 templates cleanly wi
   }
 });
 
+test('DailyStoriesStudio builds 6-slide vertical deck, reorders cleanly, encodes daily916 URLs, generates sanitized captions, and persists drafts via safeStorage', async () => {
+  const studio = await import('../components/admin/DailyStoriesStudio.tsx');
+  const {
+    DAILY_STORIES_DRAFT_STORAGE_KEY,
+    autoBuildDailyStoriesDeck,
+    buildDaily916SlideUrl,
+    buildDailyStoriesCaption,
+    loadDailyStoriesDraft,
+    moveSlideByOffset,
+    saveDailyStoriesDraft,
+  } = studio;
+
+  const sampleArticles: NewsArticle[] = [
+    {
+      id: 'a1',
+      leagueId: 'ucl',
+      clubIds: ['real-madrid'],
+      keywords: ['real'],
+      isHero: true,
+      isBreaking: true,
+      imageUrl: 'https://cdn.example.com/real.jpg',
+      imageAlt: { pl: 'Real', en: 'Real' },
+      publishedAgo: { pl: '10 min', en: '10m' },
+      minutesAgo: 10,
+      title: { pl: 'Real Madryt demoluje rywala w hicie Ligi Mistrzów', en: 'Real wins' },
+      highlightWord: { pl: 'Real', en: 'Real' },
+      teaser: { pl: 'Królewscy wygrywają 3:0.', en: 'Real wins 3-0.' },
+      summary: { pl: 'Królewscy dominowali od pierwszej minuty i wygrali 3:0.', en: 'Real won 3-0.' },
+      takeaways: { pl: ['3 gole', 'Awans'], en: ['3 goals'] },
+      sourceName: 'Meczyki.pl',
+      sourceUrl: 'https://meczyki.pl/a1',
+    },
+    {
+      id: 'a2',
+      leagueId: 'premier-league',
+      clubIds: ['arsenal'],
+      keywords: ['arsenal'],
+      imageUrl: 'https://cdn.example.com/arsenal.jpg',
+      imageAlt: { pl: 'Arsenal', en: 'Arsenal' },
+      publishedAgo: { pl: '25 min', en: '25m' },
+      minutesAgo: 25,
+      title: { pl: 'Arsenal odwraca losy derbów Londynu w końcówce', en: 'Arsenal comeback' },
+      highlightWord: { pl: 'Arsenal', en: 'Arsenal' },
+      teaser: { pl: 'Dwa gole w końcówce.', en: 'Late goals.' },
+      summary: { pl: 'Kanonierzy zdobyli dwie bramki w ostatnich minutach.', en: 'Gunners scored twice.' },
+      takeaways: { pl: ['Lider tabeli'], en: ['Top of table'] },
+      sourceName: 'BBC Sport',
+      sourceUrl: 'https://bbc.co.uk/a2',
+    },
+    {
+      id: 'a3',
+      leagueId: 'ekstraklasa',
+      clubIds: ['lech-poznan'],
+      keywords: ['lech'],
+      imageUrl: 'https://cdn.example.com/lech.jpg',
+      imageAlt: { pl: 'Lech', en: 'Lech' },
+      publishedAgo: { pl: '40 min', en: '40m' },
+      minutesAgo: 40,
+      title: { pl: 'Lech Poznań wzmacnia pozycję lidera Ekstraklasy', en: 'Lech leads' },
+      highlightWord: { pl: 'Lech', en: 'Lech' },
+      teaser: { pl: 'Pewne zwycięstwo w Poznaniu.', en: 'Solid win.' },
+      summary: { pl: 'Kolejorz wygrał przed własną publicznością 2:0.', en: 'Lech won 2-0.' },
+      takeaways: { pl: ['Czyste konto'], en: ['Clean sheet'] },
+      sourceName: 'Weszło',
+      sourceUrl: 'https://weszlo.com/a3',
+    },
+  ];
+
+  const sampleTransfers = [
+    {
+      id: 'tr1',
+      playerName: 'Florian Wirtz',
+      position: 'CAM',
+      status: 'confirmed' as const,
+      fromClubId: 'bayer-leverkusen',
+      toClubId: 'real-madrid',
+      fromClub: 'Bayer Leverkusen',
+      toClub: 'Real Madryt',
+      fee: { pl: '110 MLN €', en: '€110M' },
+      reliability: 9,
+      sourceNote: { pl: 'Oficjalne porozumienie między klubami.', en: 'Official deal.' },
+      sourceName: 'Fabrizio Romano',
+      sourceUrl: 'https://example.com/tr1',
+      imageUrl: 'https://cdn.example.com/wirtz.jpg',
+      updatedAgo: { pl: '15 min', en: '15m' },
+      isSpotlight: true,
+      keywords: ['wirtz'],
+      headline: { pl: 'Wirtz oficjalnie wzmacnia środek pola Realu', en: 'Wirtz joins Real' },
+    },
+  ];
+
+  const sampleMatches = [
+    {
+      id: 'm1',
+      leagueId: 'la-liga' as const,
+      homeClubId: 'real-madrid',
+      awayClubId: 'barcelona',
+      homeTeamName: 'Real Madryt',
+      awayTeamName: 'FC Barcelona',
+      homeScore: '2',
+      awayScore: '1',
+      matchState: 'post' as const,
+      kickoff: { pl: '21:00', en: '21:00' },
+      homeForm: ['W', 'W', 'D', 'W', 'W'] as ('W' | 'D' | 'L')[],
+      awayForm: ['W', 'L', 'W', 'W', 'D'] as ('W' | 'D' | 'L')[],
+      probabilities: { home: 45, draw: 25, away: 30 },
+      odds: { home: '2.10', draw: '3.40', away: '3.20', over25: '1.75' },
+      keyStats: { pl: ['Hit kolejki'], en: ['Big clash'] },
+      recommendedPick: { pl: 'BTTS', en: 'BTTS' },
+      confidence: 4 as const,
+      rationale: { pl: 'Wysokie tempo.', en: 'High tempo.' },
+      isTopPick: true,
+    },
+  ];
+
+  const deck = autoBuildDailyStoriesDeck({
+    articles: sampleArticles,
+    transfers: sampleTransfers,
+    matches: sampleMatches,
+  });
+
+  assert.equal(deck.length, 6);
+  assert.deepEqual(
+    deck.map((s) => s.type),
+    ['cover', 'news', 'scores', 'transfer', 'news', 'outro']
+  );
+
+  // Reorder up / down
+  const movedUp = moveSlideByOffset(deck, 2, -1);
+  assert.equal(movedUp[1].type, 'scores');
+  assert.equal(movedUp[2].type, 'news');
+  assert.equal(moveSlideByOffset(deck, 0, -1)[0].id, deck[0].id);
+
+  // URL building for all slides (including format=png)
+  const scoresUrl = buildDaily916SlideUrl(deck[2], 3, deck.length, '26.12.2026', {
+    format: 'png',
+  });
+  assert.ok(scoresUrl.includes('mode=daily916'));
+  assert.ok(scoresUrl.includes('type=scores'));
+  assert.ok(scoresUrl.includes('format=png'));
+  assert.ok(scoresUrl.includes('m1=Real+Madryt%7C2-1%7CFC+Barcelona'));
+
+  const transferUrl = buildDaily916SlideUrl(deck[3], 4, deck.length, '26.12.2026');
+  assert.ok(transferUrl.includes('type=transfer'));
+  assert.ok(transferUrl.includes('status=OFICJALNIE'));
+  assert.ok(transferUrl.includes('from='));
+  assert.ok(transferUrl.includes('to='));
+
+  // Caption generation & TikTok sanitization
+  const caption = buildDailyStoriesCaption(deck, '26.12.2026');
+  assert.ok(caption.includes('velogoal.vercel.app'));
+  assert.ok(caption.includes('#velogoal'));
+  assert.ok(!caption.includes('@velogoal6'));
+
+  // safeStorage persistence under vg_admin_daily_draft_v1
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    get length() {
+      return mem.size;
+    },
+    key(i: number) {
+      return Array.from(mem.keys())[i] ?? null;
+    },
+    getItem(k: string) {
+      return mem.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      mem.set(k, v);
+    },
+    removeItem(k: string) {
+      mem.delete(k);
+    },
+  };
+
+  assert.equal(DAILY_STORIES_DRAFT_STORAGE_KEY, 'vg_admin_daily_draft_v1');
+  const saved = saveDailyStoriesDraft(
+    {
+      version: 1,
+      updatedAt: '2026-12-26T22:00:00.000Z',
+      dateLabel: '26.12.2026',
+      slides: deck,
+      selectedSlideId: deck[1].id,
+      publishedEdition: {
+        publishedAt: '2026-12-26T22:05:00.000Z',
+        dateLabel: '26.12.2026',
+        slideCount: deck.length,
+        slides: deck,
+        caption,
+      },
+    },
+    mockStorage
+  );
+  assert.equal(saved, true);
+  assert.ok(mem.has('vg_admin_daily_draft_v1'));
+
+  const restored = loadDailyStoriesDraft(mockStorage);
+  assert.ok(restored);
+  assert.equal(restored.slides.length, 6);
+  assert.equal(restored.selectedSlideId, deck[1].id);
+  assert.equal(restored.publishedEdition?.slideCount, 6);
+});
+
+
