@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   areNearDuplicateStories,
@@ -8,7 +11,7 @@ import {
   isHighQualityArticle,
   isStrictlyMensFootball,
 } from '../../api/_lib/newsFilter.ts';
-import { truncateWords } from '../../api/_lib/translatePl.ts';
+import { fitCleanText, truncateWords } from '../../api/_lib/translatePl.ts';
 import {
   isWomensFootballItem,
   isWomensFootballText,
@@ -258,4 +261,190 @@ test('News Intelligence Filter 2.0 blocks women/youth/junk, merges near-duplicat
   assert.equal(curated[0].id, 'bbc');
   assert.equal(curated[1].id, 'stale');
 });
+
+test("isStrictlyMensFootball rejects women's, youth, and non-football titles while accepting men's football", () => {
+  const rejected = [
+    'Sam Kerr signs WSL deal',
+    'Chelsea Women beat Arsenal in UWCL',
+    'NWSL playoffs',
+    'U19 Euro qualifier',
+    'F1 Monaco GP',
+  ];
+  for (const title of rejected) {
+    assert.equal(
+      isStrictlyMensFootball({ title }),
+      false,
+      `Expected isStrictlyMensFootball to reject: "${title}"`
+    );
+  }
+
+  const accepted = [
+    'Real Madrid sign defender',
+    'Cristiano Ronaldo scores for Al-Nassr',
+    'Lionel Messi Inter Miami MLS',
+    'Bayern Munich Bundesliga',
+  ];
+  for (const title of accepted) {
+    assert.equal(
+      isStrictlyMensFootball({ title }),
+      true,
+      `Expected isStrictlyMensFootball to accept: "${title}"`
+    );
+  }
+});
+
+test('isHighQualityArticle rejects live blogs, videos, betting promos, and podcasts while accepting real news', () => {
+  const rejected = [
+    'LIVE: Transfer Deadline Day',
+    'Watch: Manager press conference',
+    'Premier League betting tips & free bets',
+    'Football Podcast episode 44',
+  ];
+  for (const title of rejected) {
+    assert.equal(
+      isHighQualityArticle({ title }),
+      false,
+      `Expected isHighQualityArticle to reject: "${title}"`
+    );
+  }
+
+  const accepted = [
+    'Real Madrid agree fee to sign Premier League defender on five-year contract',
+    'Barcelona defeat Bayern Munich 3-1 in Champions League group stage clash',
+    'Oficjalnie: Robert Lewandowski przedłuża kontrakt z FC Barceloną do 2027 roku',
+  ];
+  for (const title of accepted) {
+    assert.equal(
+      isHighQualityArticle({ title }),
+      true,
+      `Expected isHighQualityArticle to accept: "${title}"`
+    );
+  }
+});
+
+test('curateTopNews collapses 3 near-duplicate transfer headlines (Sky Sports, BBC, Goal) into 1 highest-quality item', () => {
+  const nowMs = Date.parse('2026-12-26T16:00:00Z');
+  const fromGoal = {
+    id: 'goal',
+    title: 'Real Madrid agree transfer deal to sign Marc Guehi from Crystal Palace - Goal.com',
+    description: 'Real Madrid want Guehi.',
+    sourceName: 'Goal',
+    publishedAt: '2026-12-26T14:00:00Z',
+  };
+  const fromSky = {
+    id: 'sky',
+    title: 'Real Madrid agree deal to sign defender Marc Guehi from Crystal Palace - Sky Sports',
+    description: 'Real Madrid have reached an agreement in principle for defender Marc Guehi.',
+    sourceName: 'Sky Sports',
+    imageUrl: 'https://e0.365dm.com/26/12/1600x900/skysports-guehi.jpg',
+    publishedAt: '2026-12-26T14:20:00Z',
+  };
+  const fromBbc = {
+    id: 'bbc',
+    title: 'Real Madrid complete transfer agreement to sign Marc Guehi from Crystal Palace - BBC Sport',
+    description:
+      'Real Madrid have finalised a five-year contract agreement to sign England defender Marc Guehi from Crystal Palace in a landmark winter transfer window move.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/onesport/cps/1024/guehi-real-madrid.jpg',
+    publishedAt: '2026-12-26T14:40:00Z',
+  };
+
+  const curated = curateTopNews([fromGoal, fromSky, fromBbc], { nowMs });
+  assert.equal(curated.length, 1);
+  assert.equal(curated[0].id, 'bbc');
+});
+
+test('evaluateBetOutcome returns exact won/lost results for 1, X, 2, 1X, Over 2.5, and BTTS', () => {
+  // 1 (Home win)
+  assert.equal(evaluateBetOutcome('1', 2, 1), 'won');
+  assert.equal(evaluateBetOutcome('1', 1, 1), 'lost');
+  assert.equal(evaluateBetOutcome('1', 0, 2), 'lost');
+
+  // X (Draw)
+  assert.equal(evaluateBetOutcome('X', 1, 1), 'won');
+  assert.equal(evaluateBetOutcome('X', 2, 1), 'lost');
+
+  // 2 (Away win)
+  assert.equal(evaluateBetOutcome('2', 1, 3), 'won');
+  assert.equal(evaluateBetOutcome('2', 2, 2), 'lost');
+
+  // 1X (Home or Draw)
+  assert.equal(evaluateBetOutcome('1X', 2, 0), 'won');
+  assert.equal(evaluateBetOutcome('1X', 1, 1), 'won');
+  assert.equal(evaluateBetOutcome('1X', 1, 2), 'lost');
+
+  // Over 2.5
+  assert.equal(evaluateBetOutcome('Over 2.5', 2, 1), 'won');
+  assert.equal(evaluateBetOutcome('Over 2.5', 1, 1), 'lost');
+
+  // BTTS
+  assert.equal(evaluateBetOutcome('BTTS', 2, 1), 'won');
+  assert.equal(evaluateBetOutcome('BTTS', 2, 0), 'lost');
+});
+
+test('fitCleanText and truncateWords never cut Polish words mid-word', () => {
+  const polishText =
+    'Reprezentacja Polski przygotowuje się do najważniejszego spotkania eliminacyjnego w Warszawie. ' +
+    'Robert Lewandowski i Piotr Zieliński przeprowadzili pełny trening taktyczny na PGE Narodowym, ' +
+    'a selekcjoner zapowiedział ofensywne ustawienie przeciwko wymagającemu rywalowi.';
+  const originalWords = polishText.split(/\s+/);
+
+  const assertWholeWordsOnly = (output: string, maxBudget: number, label: string) => {
+    assert.ok(output.length > 0, `${label} should be non-empty`);
+    const body = output.endsWith('…') ? output.slice(0, -1) : output;
+    assert.ok(body.length <= maxBudget, `${label} exceeded budget (${body.length} > ${maxBudget})`);
+    const outWords = body.split(/\s+/).filter(Boolean);
+    assert.ok(outWords.length > 0, `${label} should retain at least one full word`);
+    for (let i = 0; i < outWords.length; i += 1) {
+      const expected = originalWords[i].replace(/[,.:;\-–—]+$/g, '');
+      const actual = outWords[i].replace(/[,.:;\-–—]+$/g, '');
+      assert.equal(
+        actual,
+        expected,
+        `${label} cut Polish word #${i}: got "${outWords[i]}" vs "${originalWords[i]}"`
+      );
+    }
+  };
+
+  for (const limit of [40, 65, 95, 130, 180]) {
+    const truncated = truncateWords(polishText, limit);
+    assert.equal(truncated.endsWith('…'), true);
+    assertWholeWordsOnly(truncated, limit, `truncateWords(${limit})`);
+
+    const fitted = fitCleanText(polishText, limit);
+    assertWholeWordsOnly(fitted, limit, `fitCleanText(${limit})`);
+  }
+});
+
+test('Vercel Hobby 12-function budget guard: api/ contains at most 9 serverless functions', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const apiDir = path.resolve(testDir, '../../api');
+  const serverlessFiles: string[] = [];
+
+  const scanDir = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('_')) continue; // ignore _lib/ and private helper modules
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scanDir(fullPath);
+      } else if (
+        entry.isFile() &&
+        /\.(?:ts|tsx|js|mjs|cjs)$/i.test(entry.name) &&
+        !/\.d\.ts$/i.test(entry.name) &&
+        !/\.test\.(?:ts|tsx|js|mjs|cjs)$/i.test(entry.name)
+      ) {
+        serverlessFiles.push(path.relative(apiDir, fullPath));
+      }
+    }
+  };
+
+  scanDir(apiDir);
+  const totalServerlessFunctions = serverlessFiles.length;
+  assert.ok(totalServerlessFunctions > 0, 'Expected at least 1 serverless function in api/');
+  assert.ok(
+    totalServerlessFunctions <= 9,
+    `Vercel Hobby budget exceeded! Found ${totalServerlessFunctions} functions (max 9): ${serverlessFiles.join(', ')}`
+  );
+});
+
 

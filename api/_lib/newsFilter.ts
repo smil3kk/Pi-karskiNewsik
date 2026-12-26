@@ -25,7 +25,7 @@ const YOUTH_AND_NON_SOCCER_RE =
   /\b(u-?17|u-?18|u-?19|u-?20|u-?21|u-?23|academy|nfl|nba|nhl|mlb|rugby|cricket|f1|formula\s*1|tennis|golf|ufc|boxing|darts|snooker)\b/i;
 
 const LOW_VALUE_JUNK_RE =
-  /(?:^|\b)(?:live\s*:|as\s+it\s+happened|watch\s*:|podcast\s*:|quiz\s*:|betting\s+tips|free\s+bets|promo\s+code|kod\s+promocyjny|odds\s+boost|fantasy\s+premier\s+league|fpl\s+tips|transfer\s+centre\s+live|paper\s+talk|gossip\s+column|how\s+to\s+watch|tv\s+channel|kick-?off\s+time|predicted\s+xi|watch\s+live\s+stream|crossword)\b/i;
+  /(?:^|\b)(?:(?:live|watch|podcast|quiz)\s*:|(?:podcast|as\s+it\s+happened|betting\s+tips|free\s+bets|promo\s+code|kod\s+promocyjny|odds\s+boost|fantasy\s+premier\s+league|fpl\s+tips|transfer\s+centre\s+live|paper\s+talk|gossip\s+column|how\s+to\s+watch|tv\s+channel|kick-?off\s+time|predicted\s+xi|watch\s+live\s+stream|crossword)\b)/i;
 
 const TRAILING_SOURCE_SUFFIX_RE =
   /\s*(?:-|\||–|—)\s*(?:BBC\s+Sport|Sky\s+Sports(?:\s+News)?|ESPN(?:\s+FC)?|The\s+Guardian|Goal(?:\.com|\.pl)?|Meczyki(?:\.pl)?|Transfery\.info|Wesz[łl]o|TEAMtalk|talkSPORT|The\s+Athletic|Football\s+Italia|Football\s+Espa[nñ]a|MARCA|TVP\s+Sport)\s*$/i;
