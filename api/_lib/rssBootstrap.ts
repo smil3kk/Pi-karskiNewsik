@@ -1,6 +1,6 @@
 import { fetchBootstrapMatches, type BootstrapMatchItem } from './espnFeed.js';
 import { isSafeExternalUrl, safeFetchBuffer } from './ssrfGuard.js';
-import { ensurePolish, truncateWords } from './translatePl.js';
+import { ensurePolish, ensurePolishBatch, isClearlyPolish, truncateWords } from './translatePl.js';
 
 export const ALLOWED_RSS_HOSTS = new Set([
   // Polish Football & Transfers
@@ -71,13 +71,21 @@ const rssRelayCache = new Map<
   string,
   { fetchedAt: number; payload: { ok: boolean; xml?: string; rss2jsonItems?: unknown[] } }
 >();
+const rssRelayInFlight = new Map<
+  string,
+  Promise<{ status: number; payload: { ok: boolean; xml?: string; rss2jsonItems?: unknown[]; error?: string } }>
+>();
 const RSS_RELAY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const youtubeFeedCache = new Map<string, { fetchedAt: number; xml: string }>();
 const YOUTUBE_FEED_CACHE_TTL_MS = 30 * 60 * 1000;
 
 const translationCache = new Map<string, string>();
-const MAX_TRANSLATION_CACHE = 2000;
+const MAX_TRANSLATION_CACHE = 600;
+
+let bootstrapWarmCache: { fetchedAt: number; payload: BootstrapPayload } | null = null;
+let bootstrapInFlight: Promise<BootstrapPayload> | null = null;
+const BOOTSTRAP_WARM_TTL_MS = 90 * 1000;
 
 export interface BootstrapStoryItem {
   id: string;
@@ -219,64 +227,79 @@ export async function handleRssRelay(rawUrl: string, force = false): Promise<{
     }
   }
 
-  const startedAt = Date.now();
-  const remainingBudget = () => Math.max(0, 4600 - (Date.now() - startedAt));
-
-  const saveAndReturn = (payload: { ok: boolean; xml?: string }) => {
-    if (payload.ok) {
-      rssRelayCache.set(targetUrl, { fetchedAt: Date.now(), payload });
-      if (rssRelayCache.size > 60) {
-        const oldest = rssRelayCache.keys().next().value;
-        if (oldest) rssRelayCache.delete(oldest);
-      }
-    }
-    return { status: 200, payload };
-  };
-
-  // 1. Direct XML fetch first
-  try {
-    const directBudget = Math.min(3200, remainingBudget());
-    if (directBudget >= 500) {
-      const r = await fetch(targetUrl, {
-        signal: AbortSignal.timeout(directBudget),
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: 'application/rss+xml, application/xml, text/xml, */*',
-        },
-      });
-      if (r.ok) {
-        const xml = await r.text();
-        if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-          return saveAndReturn({ ok: true, xml });
-        }
-      }
-    }
-  } catch {
-    // Fall through to backup proxy
+  const inflightKey = `${targetUrl}:${force ? '1' : '0'}`;
+  const existing = rssRelayInFlight.get(inflightKey);
+  if (existing) {
+    return existing;
   }
 
-  // 2. Fallback: free allorigins XML proxy within remaining budget
-  const fallbackBudget = remainingBudget();
-  if (fallbackBudget >= 800) {
+  const runRelay = (async () => {
+    const startedAt = Date.now();
+    const remainingBudget = () => Math.max(0, 3500 - (Date.now() - startedAt));
+
+    const saveAndReturn = (payload: { ok: boolean; xml?: string }) => {
+      if (payload.ok && payload.xml) {
+        rssRelayCache.set(targetUrl, { fetchedAt: Date.now(), payload });
+        if (rssRelayCache.size > 60) {
+          const oldest = rssRelayCache.keys().next().value;
+          if (oldest) rssRelayCache.delete(oldest);
+        }
+      }
+      return { status: 200, payload };
+    };
+
+    // 1. Direct XML fetch first (strict <= 3200ms)
     try {
-      const r = await fetch(
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-        { signal: AbortSignal.timeout(fallbackBudget) }
-      );
-      if (r.ok) {
-        const xml = await r.text();
-        if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-          return saveAndReturn({ ok: true, xml });
+      const directBudget = Math.min(3200, remainingBudget());
+      if (directBudget >= 500) {
+        const r = await fetch(targetUrl, {
+          signal: AbortSignal.timeout(directBudget),
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'application/rss+xml, application/xml, text/xml, */*',
+          },
+        });
+        if (r.ok) {
+          const xml = await r.text();
+          if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
+            return saveAndReturn({ ok: true, xml });
+          }
         }
       }
     } catch {
-      // Skip failing feed
+      // Fall through to backup proxy
     }
-  }
 
-  return { status: 200, payload: { ok: false, xml: '' } };
+    // 2. Fallback: free allorigins XML proxy within remaining <= 3500ms budget
+    const fallbackBudget = Math.min(2500, remainingBudget());
+    if (fallbackBudget >= 700) {
+      try {
+        const r = await fetch(
+          `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+          { signal: AbortSignal.timeout(fallbackBudget) }
+        );
+        if (r.ok) {
+          const xml = await r.text();
+          if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
+            return saveAndReturn({ ok: true, xml });
+          }
+        }
+      } catch {
+        // Skip failing feed
+      }
+    }
+
+    return { status: 200, payload: { ok: false, xml: '' } };
+  })();
+
+  rssRelayInFlight.set(inflightKey, runRelay);
+  try {
+    return await runRelay;
+  } finally {
+    rssRelayInFlight.delete(inflightKey);
+  }
 }
 
 export async function handleYoutubeHighlights(rawChannels: string, force = false) {
@@ -311,7 +334,7 @@ export async function handleYoutubeHighlights(rawChannels: string, force = false
     )}`;
     try {
       const r = await fetch(feedUrl, {
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(3500),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -343,110 +366,211 @@ export async function handleYoutubeHighlights(rawChannels: string, force = false
   return { status: 200, payload: { ok: true, feeds } };
 }
 
-export async function handleBootstrapFeed(): Promise<BootstrapPayload> {
-  const TIMEOUT_MS = 3800;
+async function preTranslateBootstrapStories(
+  news: BootstrapStoryItem[],
+  transfers: BootstrapStoryItem[]
+): Promise<void> {
+  // Select up to 15 highest-impact English stories (top 10 news + top 5 transfers)
+  const candidates: BootstrapStoryItem[] = [];
+  for (const item of news) {
+    if (candidates.length >= 10) break;
+    if (item.lang !== 'pl' && !isClearlyPolish(item.title)) {
+      candidates.push(item);
+    }
+  }
+  for (const item of transfers) {
+    if (candidates.length >= 15) break;
+    if (item.lang !== 'pl' && !isClearlyPolish(item.title)) {
+      candidates.push(item);
+    }
+  }
+  for (const item of news) {
+    if (candidates.length >= 15) break;
+    if (
+      item.lang !== 'pl' &&
+      !isClearlyPolish(item.title) &&
+      !candidates.includes(item)
+    ) {
+      candidates.push(item);
+    }
+  }
 
-  const rssPromise = Promise.allSettled(
-    BOOTSTRAP_RSS_SOURCES.map(async (source) => {
-      const r = await fetch(source.url, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        redirect: 'follow',
-        headers: {
-          'User-Agent': 'VeloGoalBot/1.0 (+https://velogoal.vercel.app)',
-          Accept: 'application/rss+xml, application/xml, text/xml, */*',
-        },
-      });
-      if (!r.ok) return [] as BootstrapStoryItem[];
-      const xml = await r.text();
-      const rawItems =
-        xml.match(/<item\b[\s\S]*?<\/item>/gi) ||
-        xml.match(/<entry\b[\s\S]*?<\/entry>/gi) ||
-        [];
+  if (candidates.length === 0) return;
 
-      const nowMs = Date.now();
-      const parsed: BootstrapStoryItem[] = [];
-
-      for (const rawItem of rawItems.slice(0, 14)) {
-        const title = decodeXmlEntities(
-          rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''
-        );
-        if (!title || title.length < 16) continue;
-
-        const desc = decodeXmlEntities(
-          rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] ||
-            rawItem.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i)?.[1] ||
-            ''
-        );
-        const combined = `${title} ${desc}`;
-        if (WOMENS_EXCLUSION_RE.test(combined)) continue;
-        if (FLUFF_EXCLUSION_RE.test(combined)) continue;
-
-        const sourceUrl = extractLinkUrl(rawItem);
-        const imageUrl = extractBestImageUrl(rawItem);
-        const publishedAt = parsePubDateIso(rawItem);
-        const ageHours = Math.max(0, (nowMs - Date.parse(publishedAt)) / 3_600_000);
-        // Drop stale items older than 72 hours
-        if (ageHours > 72) continue;
-
-        const isTransfer = source.category === 'transfer' || TRANSFER_RE.test(combined);
-        const recencyBoost = Math.max(0, 36 - ageHours);
-        const imgBoost = imageUrl ? 12 : 0;
-        const plBoost = source.lang === 'pl' ? 10 : 0;
-
-        parsed.push({
-          id: `${source.name.toLowerCase().replace(/[^a-z0-9]/g, '')}-${normalizeTitleKey(title).slice(0, 28).replace(/\s+/g, '-')}`,
-          title: truncateWords(title, 150),
-          summary: truncateWords(desc || title, 240),
-          sourceName: source.name,
-          sourceUrl,
-          imageUrl,
-          publishedAt,
-          lang: source.lang,
-          category: isTransfer ? 'transfer' : 'news',
-          impactScore: Math.round(source.priority * 10 + recencyBoost + imgBoost + plBoost),
-        });
-      }
-
-      return parsed;
-    })
+  const titles = candidates.map((c) => c.title);
+  const summaries = candidates.map((c) =>
+    c.summary && c.summary !== c.title ? truncateWords(c.summary, 200) : ''
   );
 
-  const [rssSettled, matches] = await Promise.all([
-    rssPromise,
-    fetchBootstrapMatches(TIMEOUT_MS),
+  // Batch translate titles + concise summaries with concurrency cap 5 & 2800ms per-call timeout
+  const batchPromise = Promise.all([
+    ensurePolishBatch(titles, { concurrency: 5, timeoutMs: 2800 }),
+    ensurePolishBatch(summaries, { concurrency: 5, timeoutMs: 2800 }),
   ]);
 
-  const allStories: BootstrapStoryItem[] = [];
-  for (const res of rssSettled) {
-    if (res.status === 'fulfilled') {
-      allStories.push(...res.value);
+  // Hard cap total translation wait so bootstrap never stalls on slow translate upstream
+  const raced = await Promise.race([
+    batchPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
+  ]);
+
+  if (!raced) return;
+  const [plTitles, plSummaries] = raced;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const item = candidates[i];
+    const nextTitle = plTitles[i]?.trim();
+    const nextSummary = plSummaries[i]?.trim();
+    if (nextTitle && nextTitle !== item.title) {
+      item.title = truncateWords(nextTitle, 150);
+      item.lang = 'pl';
+    }
+    if (nextSummary && nextSummary !== item.summary) {
+      item.summary = truncateWords(nextSummary, 240);
+    } else if (item.lang === 'pl' && !summaries[i]) {
+      item.summary = item.title;
     }
   }
+}
 
-  allStories.sort((a, b) => {
-    if (b.impactScore !== a.impactScore) return b.impactScore - a.impactScore;
-    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
-  });
+export async function handleBootstrapFeed(force = false): Promise<BootstrapPayload> {
+  if (
+    !force &&
+    bootstrapWarmCache &&
+    Date.now() - bootstrapWarmCache.fetchedAt < BOOTSTRAP_WARM_TTL_MS
+  ) {
+    return bootstrapWarmCache.payload;
+  }
 
-  const news: BootstrapStoryItem[] = [];
-  const transfers: BootstrapStoryItem[] = [];
+  // Request coalescing: concurrent visitors hitting /api/feeds/bootstrap share ONE upstream fetch
+  if (!force && bootstrapInFlight) {
+    return bootstrapInFlight;
+  }
 
-  for (const story of allStories) {
-    if (story.category === 'transfer') {
-      if (transfers.length < 20 && !isDuplicateStory(transfers, story)) {
-        transfers.push(story);
+  const runBootstrap = (async (): Promise<BootstrapPayload> => {
+    const TIMEOUT_MS = 3200;
+
+    const rssPromise = Promise.allSettled(
+      BOOTSTRAP_RSS_SOURCES.map(async (source) => {
+        const r = await fetch(source.url, {
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'VeloGoalBot/1.0 (+https://velogoal.vercel.app)',
+            Accept: 'application/rss+xml, application/xml, text/xml, */*',
+          },
+        });
+        if (!r.ok) return [] as BootstrapStoryItem[];
+        const xml = await r.text();
+        const rawItems =
+          xml.match(/<item\b[\s\S]*?<\/item>/gi) ||
+          xml.match(/<entry\b[\s\S]*?<\/entry>/gi) ||
+          [];
+
+        const nowMs = Date.now();
+        const parsed: BootstrapStoryItem[] = [];
+
+        for (const rawItem of rawItems.slice(0, 14)) {
+          const title = decodeXmlEntities(
+            rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''
+          );
+          if (!title || title.length < 16) continue;
+
+          const desc = decodeXmlEntities(
+            rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] ||
+              rawItem.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i)?.[1] ||
+              ''
+          );
+          const combined = `${title} ${desc}`;
+          if (WOMENS_EXCLUSION_RE.test(combined)) continue;
+          if (FLUFF_EXCLUSION_RE.test(combined)) continue;
+
+          const sourceUrl = extractLinkUrl(rawItem);
+          const imageUrl = extractBestImageUrl(rawItem);
+          const publishedAt = parsePubDateIso(rawItem);
+          const ageHours = Math.max(0, (nowMs - Date.parse(publishedAt)) / 3_600_000);
+          // Drop stale items older than 72 hours
+          if (ageHours > 72) continue;
+
+          const isTransfer = source.category === 'transfer' || TRANSFER_RE.test(combined);
+          const recencyBoost = Math.max(0, 36 - ageHours);
+          const imgBoost = imageUrl ? 12 : 0;
+          const plBoost = source.lang === 'pl' ? 10 : 0;
+
+          parsed.push({
+            id: `${source.name.toLowerCase().replace(/[^a-z0-9]/g, '')}-${normalizeTitleKey(title).slice(0, 28).replace(/\s+/g, '-')}`,
+            title: truncateWords(title, 150),
+            summary: truncateWords(desc || title, 240),
+            sourceName: source.name,
+            sourceUrl,
+            imageUrl,
+            publishedAt,
+            lang: source.lang,
+            category: isTransfer ? 'transfer' : 'news',
+            impactScore: Math.round(source.priority * 10 + recencyBoost + imgBoost + plBoost),
+          });
+        }
+
+        return parsed;
+      })
+    );
+
+    const [rssSettled, matches] = await Promise.all([
+      rssPromise,
+      fetchBootstrapMatches(TIMEOUT_MS),
+    ]);
+
+    const allStories: BootstrapStoryItem[] = [];
+    for (const res of rssSettled) {
+      if (res.status === 'fulfilled') {
+        allStories.push(...res.value);
       }
-    } else if (news.length < 30 && !isDuplicateStory(news, story)) {
-      news.push(story);
+    }
+
+    allStories.sort((a, b) => {
+      if (b.impactScore !== a.impactScore) return b.impactScore - a.impactScore;
+      return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+    });
+
+    const news: BootstrapStoryItem[] = [];
+    const transfers: BootstrapStoryItem[] = [];
+
+    for (const story of allStories) {
+      if (story.category === 'transfer') {
+        if (transfers.length < 20 && !isDuplicateStory(transfers, story)) {
+          transfers.push(story);
+        }
+      } else if (news.length < 30 && !isDuplicateStory(news, story)) {
+        news.push(story);
+      }
+    }
+
+    // Pre-translate top 15 English news/transfers to Polish via LRU-cached batch translator
+    await preTranslateBootstrapStories(news, transfers);
+
+    const payload: BootstrapPayload = {
+      generatedAt: new Date().toISOString(),
+      news,
+      transfers,
+      matches,
+    };
+
+    // Never cache empty bootstrap responses
+    if (news.length > 0 || transfers.length > 0 || matches.length > 0) {
+      bootstrapWarmCache = { fetchedAt: Date.now(), payload };
+    }
+
+    return payload;
+  })();
+
+  bootstrapInFlight = runBootstrap;
+  try {
+    return await runBootstrap;
+  } finally {
+    if (bootstrapInFlight === runBootstrap) {
+      bootstrapInFlight = null;
     }
   }
-
-  return {
-    generatedAt: new Date().toISOString(),
-    news,
-    transfers,
-    matches,
-  };
 }
 
 function isValidTranslatedText(original: string, translated: string): boolean {
@@ -483,15 +607,20 @@ export async function handleTranslateRelay(input: {
   const cacheKey = `${from}->${to}::${text}`;
   const cached = translationCache.get(cacheKey);
   if (cached && isValidTranslatedText(text, cached)) {
+    // Refresh LRU order
+    translationCache.delete(cacheKey);
+    translationCache.set(cacheKey, cached);
     return { status: 200, payload: { ok: true, cached: true, translatedText: cached } };
   }
 
   const remember = (translated: string) => {
-    translationCache.set(cacheKey, translated);
-    if (translationCache.size > MAX_TRANSLATION_CACHE) {
+    if (translationCache.has(cacheKey)) {
+      translationCache.delete(cacheKey);
+    } else if (translationCache.size >= MAX_TRANSLATION_CACHE) {
       const oldest = translationCache.keys().next().value;
       if (oldest) translationCache.delete(oldest);
     }
+    translationCache.set(cacheKey, translated);
   };
 
   if (to === 'pl') {
@@ -502,13 +631,13 @@ export async function handleTranslateRelay(input: {
     }
   }
 
-  // Google gtx fallback for general en <-> pl
+  // Google gtx fallback for general en <-> pl (strict 2800ms timeout)
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
       from
     )}&tl=${encodeURIComponent(to)}&dt=t&q=${encodeURIComponent(text)}`;
     const r = await fetch(gtxUrl, {
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(2800),
       headers: { 'User-Agent': 'Mozilla/5.0' },
     });
     if (r.ok) {
@@ -528,13 +657,13 @@ export async function handleTranslateRelay(input: {
     // Fall through to MyMemory
   }
 
-  // MyMemory fallback
+  // MyMemory fallback (strict 2800ms timeout)
   try {
     const mymUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
       text.slice(0, 480)
     )}&langpair=${encodeURIComponent(from)}|${encodeURIComponent(to)}`;
     const r = await fetch(mymUrl, {
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(2800),
       headers: { 'User-Agent': 'Mozilla/5.0' },
     });
     if (r.ok) {
@@ -561,7 +690,7 @@ export async function handleImageProxy(rawUrl: string) {
     return null;
   }
   return safeFetchBuffer(trimmed, {
-    timeoutMs: 5000,
+    timeoutMs: 3500,
     maxBytes: 5 * 1024 * 1024,
     expectImage: true,
   });

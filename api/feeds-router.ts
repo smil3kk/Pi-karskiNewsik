@@ -114,14 +114,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const debug = getQueryParam(req, 'debug') === '1';
 
   try {
-    // 1. Fast Edge-cached homepage bootstrap (RSS + core ESPN matches)
+    // 1. Fast Edge-cached homepage bootstrap (RSS + Tier 1 ESPN matches + top 15 PL pre-translated)
     if (route === 'bootstrap') {
       if (req.method && req.method !== 'GET') {
         res.status(405).json({ ok: false, error: 'Method Not Allowed. Use GET.' });
         return;
       }
-      const payload = await handleBootstrapFeed();
-      res.setHeader('Cache-Control', 'public, s-maxage=180, stale-while-revalidate=600');
+      const payload = await handleBootstrapFeed(force);
+      const totalItems =
+        payload.news.length + payload.transfers.length + payload.matches.length;
+      res.setHeader(
+        'Cache-Control',
+        force || totalItems === 0
+          ? 'no-store'
+          : 'public, s-maxage=180, stale-while-revalidate=600'
+      );
       res.status(200).json(payload);
       return;
     }
@@ -136,7 +143,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const result = await handleRssRelay(rawUrl, force);
       res.setHeader(
         'Cache-Control',
-        force || result.status !== 200
+        force || result.status !== 200 || !result.payload.ok
           ? 'no-store'
           : 'public, s-maxage=120, stale-while-revalidate=300'
       );
@@ -144,16 +151,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    // 3. ESPN Scoreboard (7-day Europe/Warsaw window)
+    // 3. Tiered ESPN Scoreboard (7-day Europe/Warsaw window or ?date=YYYYMMDD; never caches empty)
     if (route === 'espn') {
       if (req.method && req.method !== 'GET') {
         res.status(405).json({ ok: false, error: 'Method Not Allowed. Use GET.' });
         return;
       }
-      const payload = await handleEspnScoreboard(force);
+      const dateParam = getQueryParam(req, 'date') || getQueryParam(req, 'dates') || undefined;
+      const payload = await handleEspnScoreboard(force, dateParam);
+      const hasMatches = Array.isArray(payload.leagues) && payload.leagues.length > 0;
       res.setHeader(
         'Cache-Control',
-        force ? 'no-store' : 'public, s-maxage=120, stale-while-revalidate=300'
+        force || !hasMatches
+          ? 'no-store'
+          : payload.isLiveWindow
+            ? 'public, s-maxage=90, stale-while-revalidate=300'
+            : 'public, s-maxage=900, stale-while-revalidate=1800'
       );
       res.status(200).json(payload);
       return;

@@ -124,11 +124,68 @@ const espnAthleteMetaCache = new Map<
 >();
 const espnPlayerPhotoCache = new Map<string, string>();
 
-let espnScoreboardCache: {
-  fetchedAt: number;
+const TIER1_CORE_SLUGS = new Set<string>([
+  'eng.1',
+  'esp.1',
+  'ger.1',
+  'ita.1',
+  'fra.1',
+  'uefa.champions',
+  'uefa.europa',
+  'uefa.europa.conf',
+  'pol.1',
+  'ksa.1',
+  'usa.1',
+]);
+
+const TIER1_TIMEOUT_MS = 3200;
+const TIER2_TIMEOUT_MS = 2500;
+const LIVE_CACHE_TTL_MS = 90 * 1000;
+const NON_TODAY_CACHE_TTL_MS = 15 * 60 * 1000;
+
+interface ScoreboardLeagueResult {
+  leagueId: string;
+  slug: string;
+  label: string;
+  data: unknown;
+}
+
+interface ScoreboardHandlerResult {
+  ok: boolean;
+  cached: boolean;
   dateRange: string;
-  leagues: Array<{ leagueId: string; slug: string; label: string; data: unknown }>;
-} | null = null;
+  isLiveWindow: boolean;
+  leagues: ScoreboardLeagueResult[];
+  error?: string;
+}
+
+const espnScoreboardCacheMap = new Map<
+  string,
+  {
+    fetchedAt: number;
+    ttlMs: number;
+    dateRange: string;
+    isLiveWindow: boolean;
+    leagues: ScoreboardLeagueResult[];
+  }
+>();
+
+const espnTier2LeagueCache = new Map<
+  string,
+  {
+    fetchedAt: number;
+    ttlMs: number;
+    entry: {
+      leagueId: string;
+      slug: string;
+      label: string;
+      sortOrder: number;
+      data: { leagues: unknown[]; events: RawEspnScoreboardEvent[] };
+    } | null;
+  }
+>();
+
+const espnScoreboardInFlight = new Map<string, Promise<ScoreboardHandlerResult>>();
 
 export function toWarsawDateKey(dateOrIso?: Date | string): string {
   if (!dateOrIso) return '';
@@ -181,9 +238,38 @@ export function buildServerDateWindow(daysBefore = 1, daysAfter = 5): {
   };
 }
 
+function resolveScoreboardWindow(dateParam?: string): {
+  rangeParam: string;
+  dayParams: string[];
+  dateKeySet: Set<string>;
+  isLiveWindow: boolean;
+} {
+  const todayKey = toWarsawDateKey(new Date());
+  const clean = (dateParam || '').trim();
+  const singleMatch = clean.match(/^(\d{4})-?(\d{2})-?(\d{2})$/);
+  if (singleMatch) {
+    const [, yy, mm, dd] = singleMatch;
+    const compact = `${yy}${mm}${dd}`;
+    const dashed = `${yy}-${mm}-${dd}`;
+    return {
+      rangeParam: compact,
+      dayParams: [compact],
+      dateKeySet: new Set([dashed]),
+      isLiveWindow: dashed === todayKey,
+    };
+  }
+  const win = buildServerDateWindow(1, 5);
+  return {
+    rangeParam: win.rangeParam,
+    dayParams: win.dayParams,
+    dateKeySet: win.dateKeySet,
+    isLiveWindow: win.dateKeySet.has(todayKey),
+  };
+}
+
 async function fetchJsonWithTimeout<T = unknown>(
   url: string,
-  timeoutMs = 4000,
+  timeoutMs = 3500,
   extraHeaders?: Record<string, string>
 ): Promise<{ data: T | null; status?: number; error?: string }> {
   try {
@@ -193,7 +279,7 @@ async function fetchJsonWithTimeout<T = unknown>(
       ...(extraHeaders ?? {}),
     };
     const r = await fetch(url, {
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 3500)),
       headers,
     });
     if (!r.ok) {
@@ -215,7 +301,7 @@ async function fetchEspnJsonCached(
   url: string,
   ttlMs: number,
   force = false,
-  timeoutMs = 6000
+  timeoutMs = 3500
 ): Promise<unknown | null> {
   if (!force) {
     const hit = cache.get(key);
@@ -223,7 +309,7 @@ async function fetchEspnJsonCached(
       return hit.data;
     }
   }
-  const { data } = await fetchJsonWithTimeout(url, timeoutMs);
+  const { data } = await fetchJsonWithTimeout(url, Math.min(timeoutMs, 3500));
   if (!data) return null;
   cache.set(key, { fetchedAt: Date.now(), data });
   if (cache.size > 300) {
@@ -255,150 +341,221 @@ function isMensEspnEvent(ev: RawEspnScoreboardEvent): boolean {
   return !WOMENS_OR_YOUTH_RE.test(names.join(' '));
 }
 
-export async function handleEspnScoreboard(force = false) {
-  const { rangeParam, dayParams, dateKeySet } = buildServerDateWindow(1, 5);
+export async function handleEspnScoreboard(
+  force = false,
+  dateParam?: string
+): Promise<ScoreboardHandlerResult> {
+  const { rangeParam, dayParams, dateKeySet, isLiveWindow } =
+    resolveScoreboardWindow(dateParam);
+  const ttlMs = isLiveWindow ? LIVE_CACHE_TTL_MS : NON_TODAY_CACHE_TTL_MS;
+  const cacheKey = `scoreboard:${rangeParam}`;
 
-  if (
-    !force &&
-    espnScoreboardCache &&
-    espnScoreboardCache.leagues.length > 0 &&
-    espnScoreboardCache.dateRange === rangeParam &&
-    Date.now() - espnScoreboardCache.fetchedAt < 10 * 60 * 1000
-  ) {
-    return {
-      ok: true,
-      cached: true,
-      dateRange: espnScoreboardCache.dateRange,
-      leagues: espnScoreboardCache.leagues,
-    };
+  if (!force) {
+    const hit = espnScoreboardCacheMap.get(cacheKey);
+    if (hit && hit.leagues.length > 0 && Date.now() - hit.fetchedAt < hit.ttlMs) {
+      return {
+        ok: true,
+        cached: true,
+        dateRange: hit.dateRange,
+        isLiveWindow: hit.isLiveWindow,
+        leagues: hit.leagues,
+      };
+    }
   }
 
-  const diagnostics: string[] = [];
+  // Request coalescing: concurrent identical requests share one upstream fetch
+  const inflightKey = `${cacheKey}:${force ? '1' : '0'}`;
+  const existingInFlight = espnScoreboardInFlight.get(inflightKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
 
-  const fetchLeagueWindow = async (cfg: (typeof ESPN_LEAGUES)[number]) => {
-    const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${cfg.slug}/scoreboard`;
-    const rangeRes = await fetchJsonWithTimeout<{
-      leagues?: unknown[];
-      events?: RawEspnScoreboardEvent[];
-    }>(`${base}?dates=${rangeParam}&limit=100`, 4000);
+  const runFetch = (async (): Promise<ScoreboardHandlerResult> => {
+    const diagnostics: string[] = [];
 
-    let payloads: Array<{ leagues?: unknown[]; events?: RawEspnScoreboardEvent[] }> = [];
-    if (rangeRes.data) {
-      payloads = [rangeRes.data];
-    } else if (rangeRes.status === 404) {
-      // Safely ignore inactive/empty cups returning 404 on this date window
-      return null;
-    } else if (rangeRes.status === 400 && (cfg.category === 'league' || cfg.category === 'europe')) {
-      // Only fall back to per-day queries for core leagues/Europe if ESPN rejects date range with HTTP 400
-      const perDayResults = await Promise.allSettled(
-        dayParams.map((dayParam) =>
-          fetchJsonWithTimeout<{
-            leagues?: unknown[];
-            events?: RawEspnScoreboardEvent[];
-          }>(`${base}?dates=${dayParam}&limit=100`, 3500)
-        )
-      );
-      payloads = perDayResults
-        .map((r) => (r.status === 'fulfilled' ? r.value.data : null))
-        .filter((d): d is NonNullable<typeof d> => Boolean(d));
-      if (payloads.length === 0 && rangeRes.error) {
-        diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+    const fetchLeagueWindow = async (
+      cfg: (typeof ESPN_LEAGUES)[number],
+      isTier1: boolean
+    ) => {
+      const perSlugCacheKey = `${cfg.slug}:${rangeParam}`;
+      if (!isTier1 && !force) {
+        const tier2Hit = espnTier2LeagueCache.get(perSlugCacheKey);
+        if (tier2Hit && Date.now() - tier2Hit.fetchedAt < tier2Hit.ttlMs) {
+          return tier2Hit.entry;
+        }
+      }
+
+      const timeoutMs = isTier1 ? TIER1_TIMEOUT_MS : TIER2_TIMEOUT_MS;
+      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${cfg.slug}/scoreboard`;
+      const rangeRes = await fetchJsonWithTimeout<{
+        leagues?: unknown[];
+        events?: RawEspnScoreboardEvent[];
+      }>(`${base}?dates=${rangeParam}&limit=100`, timeoutMs);
+
+      let payloads: Array<{ leagues?: unknown[]; events?: RawEspnScoreboardEvent[] }> = [];
+      if (rangeRes.data) {
+        payloads = [rangeRes.data];
+      } else if (rangeRes.status === 404) {
+        // Safely ignore inactive/empty cups returning 404 on this date window
+        return null;
+      } else if (rangeRes.status === 400 && isTier1) {
+        // Only fall back to per-day queries for Tier 1 core competitions if ESPN rejects range with HTTP 400
+        const perDayResults = await Promise.allSettled(
+          dayParams.map((dayParam) =>
+            fetchJsonWithTimeout<{
+              leagues?: unknown[];
+              events?: RawEspnScoreboardEvent[];
+            }>(`${base}?dates=${dayParam}&limit=100`, TIER1_TIMEOUT_MS)
+          )
+        );
+        payloads = perDayResults
+          .map((r) => (r.status === 'fulfilled' ? r.value.data : null))
+          .filter((d): d is NonNullable<typeof d> => Boolean(d));
+        if (payloads.length === 0 && rangeRes.error) {
+          diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+          return null;
+        }
+      } else {
+        if (rangeRes.error && isTier1) {
+          diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+        }
         return null;
       }
-    } else {
-      if (rangeRes.error && (cfg.category === 'league' || cfg.category === 'europe')) {
-        diagnostics.push(`${cfg.slug}: ${rangeRes.error}`);
+
+      const seenLocalIds = new Set<string>();
+      const windowedEvents: RawEspnScoreboardEvent[] = [];
+      let leagueMeta: unknown[] = [];
+
+      for (const payload of payloads) {
+        if (leagueMeta.length === 0 && Array.isArray(payload.leagues) && payload.leagues.length > 0) {
+          leagueMeta = payload.leagues;
+        }
+        const evs = Array.isArray(payload.events) ? payload.events : [];
+        for (const ev of evs) {
+          if (!ev || typeof ev !== 'object') continue;
+          const id = String(ev.id ?? '');
+          if (id && seenLocalIds.has(id)) continue;
+          const warsawDay = toWarsawDateKey(ev.date);
+          if (!warsawDay || !dateKeySet.has(warsawDay)) continue;
+          if (!isMensEspnEvent(ev)) continue;
+          if (id) seenLocalIds.add(id);
+          windowedEvents.push(ev);
+        }
       }
-      return null;
+
+      if (windowedEvents.length === 0) return null;
+
+      const entry = {
+        leagueId: cfg.leagueId,
+        slug: cfg.slug,
+        label: cfg.label,
+        sortOrder: cfg.sortOrder,
+        data: { leagues: leagueMeta, events: windowedEvents },
+      };
+
+      // Cache non-empty Tier 2 entries aggressively (90s live / 15m past & future)
+      if (!isTier1) {
+        espnTier2LeagueCache.set(perSlugCacheKey, {
+          fetchedAt: Date.now(),
+          ttlMs,
+          entry,
+        });
+        if (espnTier2LeagueCache.size > 200) {
+          const oldest = espnTier2LeagueCache.keys().next().value;
+          if (oldest) espnTier2LeagueCache.delete(oldest);
+        }
+      }
+
+      return entry;
+    };
+
+    const tier1Leagues = ESPN_LEAGUES.filter((c) => TIER1_CORE_SLUGS.has(c.slug));
+    const tier2Leagues = ESPN_LEAGUES.filter((c) => !TIER1_CORE_SLUGS.has(c.slug));
+
+    const [tier1Settled, tier2Settled] = await Promise.all([
+      Promise.allSettled(tier1Leagues.map((cfg) => fetchLeagueWindow(cfg, true))),
+      Promise.allSettled(tier2Leagues.map((cfg) => fetchLeagueWindow(cfg, false))),
+    ]);
+
+    const settled = [...tier1Settled, ...tier2Settled];
+
+    // Global cross-competition deduplication by ESPN event.id (ordered by priority/sortOrder)
+    const rawLeagues = settled
+      .filter(
+        (
+          r
+        ): r is PromiseFulfilledResult<NonNullable<Awaited<ReturnType<typeof fetchLeagueWindow>>>> =>
+          r.status === 'fulfilled' && Boolean(r.value)
+      )
+      .map((r) => r.value)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+
+    const globalSeenIds = new Set<string>();
+    const leagues: ScoreboardLeagueResult[] = [];
+
+    for (const entry of rawLeagues) {
+      const dedupedEvents = entry.data.events.filter((ev) => {
+        const id = String(ev.id ?? '').trim();
+        if (!id) return true;
+        if (globalSeenIds.has(id)) return false;
+        globalSeenIds.add(id);
+        return true;
+      });
+      if (dedupedEvents.length === 0) continue;
+      leagues.push({
+        leagueId: entry.leagueId,
+        slug: entry.slug,
+        label: entry.label,
+        data: { leagues: entry.data.leagues, events: dedupedEvents },
+      });
     }
 
-    const seenLocalIds = new Set<string>();
-    const windowedEvents: RawEspnScoreboardEvent[] = [];
-    let leagueMeta: unknown[] = [];
-
-    for (const payload of payloads) {
-      if (leagueMeta.length === 0 && Array.isArray(payload.leagues) && payload.leagues.length > 0) {
-        leagueMeta = payload.leagues;
+    if (leagues.length > 0) {
+      espnScoreboardCacheMap.set(cacheKey, {
+        fetchedAt: Date.now(),
+        ttlMs,
+        dateRange: rangeParam,
+        isLiveWindow,
+        leagues,
+      });
+      if (espnScoreboardCacheMap.size > 24) {
+        const oldest = espnScoreboardCacheMap.keys().next().value;
+        if (oldest) espnScoreboardCacheMap.delete(oldest);
       }
-      const evs = Array.isArray(payload.events) ? payload.events : [];
-      for (const ev of evs) {
-        if (!ev || typeof ev !== 'object') continue;
-        const id = String(ev.id ?? '');
-        if (id && seenLocalIds.has(id)) continue;
-        const warsawDay = toWarsawDateKey(ev.date);
-        if (!warsawDay || !dateKeySet.has(warsawDay)) continue;
-        if (!isMensEspnEvent(ev)) continue;
-        if (id) seenLocalIds.add(id);
-        windowedEvents.push(ev);
-      }
+      return { ok: true, cached: false, dateRange: rangeParam, isLiveWindow, leagues };
     }
-
-    if (windowedEvents.length === 0) return null;
 
     return {
-      leagueId: cfg.leagueId,
-      slug: cfg.slug,
-      label: cfg.label,
-      sortOrder: cfg.sortOrder,
-      data: { leagues: leagueMeta, events: windowedEvents },
+      ok: false,
+      cached: false,
+      dateRange: rangeParam,
+      isLiveWindow,
+      leagues: [],
+      error:
+        diagnostics.slice(0, 3).join('; ') ||
+        'ESPN scoreboard returned 0 events across all leagues.',
     };
-  };
+  })();
 
-  const settled = await Promise.allSettled(ESPN_LEAGUES.map((cfg) => fetchLeagueWindow(cfg)));
-
-  // Global cross-competition deduplication by ESPN event.id (ordered by priority/sortOrder)
-  const rawLeagues = settled
-    .filter(
-      (
-        r
-      ): r is PromiseFulfilledResult<NonNullable<Awaited<ReturnType<typeof fetchLeagueWindow>>>> =>
-        r.status === 'fulfilled' && Boolean(r.value)
-    )
-    .map((r) => r.value)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-
-  const globalSeenIds = new Set<string>();
-  const leagues: Array<{ leagueId: string; slug: string; label: string; data: unknown }> = [];
-
-  for (const entry of rawLeagues) {
-    const dedupedEvents = entry.data.events.filter((ev) => {
-      const id = String(ev.id ?? '').trim();
-      if (!id) return true;
-      if (globalSeenIds.has(id)) return false;
-      globalSeenIds.add(id);
-      return true;
-    });
-    if (dedupedEvents.length === 0) continue;
-    leagues.push({
-      leagueId: entry.leagueId,
-      slug: entry.slug,
-      label: entry.label,
-      data: { leagues: entry.data.leagues, events: dedupedEvents },
-    });
+  espnScoreboardInFlight.set(inflightKey, runFetch);
+  try {
+    return await runFetch;
+  } finally {
+    espnScoreboardInFlight.delete(inflightKey);
   }
-
-  if (leagues.length > 0) {
-    espnScoreboardCache = { fetchedAt: Date.now(), dateRange: rangeParam, leagues };
-    return { ok: true, cached: false, dateRange: rangeParam, leagues };
-  }
-
-  return {
-    ok: false,
-    cached: false,
-    dateRange: rangeParam,
-    leagues: [],
-    error:
-      diagnostics.slice(0, 3).join('; ') ||
-      'ESPN scoreboard returned 0 events across all leagues.',
-  };
 }
 
-export async function fetchBootstrapMatches(timeoutMs = 3600): Promise<BootstrapMatchItem[]> {
+export async function fetchBootstrapMatches(timeoutMs = TIER1_TIMEOUT_MS): Promise<BootstrapMatchItem[]> {
   const { rangeParam, dateKeySet } = buildServerDateWindow(0, 2);
-  const perRequestTimeout = Math.min(Math.max(timeoutMs, 1500), 3800);
+  const perRequestTimeout = Math.min(Math.max(timeoutMs, 1500), TIER1_TIMEOUT_MS);
+
+  // Strictly Tier 1 core competitions only — never block bootstrap on slow Tier 2 cups/friendlies
+  const coreBootstrapComps = BOOTSTRAP_COMPETITIONS.filter((c) =>
+    TIER1_CORE_SLUGS.has(c.slug)
+  );
 
   const settled = await Promise.allSettled(
-    BOOTSTRAP_COMPETITIONS.map(async (compCfg) => {
+    coreBootstrapComps.map(async (compCfg) => {
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
         compCfg.slug
       )}/scoreboard?dates=${rangeParam}&limit=30`;

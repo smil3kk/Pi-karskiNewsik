@@ -121,15 +121,46 @@ export function isClearlyPolish(text: string): boolean {
   return true;
 }
 
-async function translateViaGoogleFree(text: string): Promise<string | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
+const MAX_TRANSLATION_LRU_ENTRIES = 600;
+const TRANSLATE_CALL_TIMEOUT_MS = 2800;
+const translationLruCache = new Map<string, string>();
+
+function normalizeLruKey(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function lruGet(key: string): string | undefined {
+  const hit = translationLruCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh recency order for O(1) LRU
+  translationLruCache.delete(key);
+  translationLruCache.set(key, hit);
+  return hit;
+}
+
+function lruSet(key: string, value: string): void {
+  if (!key || !value) return;
+  if (translationLruCache.has(key)) {
+    translationLruCache.delete(key);
+  } else if (translationLruCache.size >= MAX_TRANSLATION_LRU_ENTRIES) {
+    const oldest = translationLruCache.keys().next().value;
+    if (oldest !== undefined) {
+      translationLruCache.delete(oldest);
+    }
+  }
+  translationLruCache.set(key, value);
+}
+
+async function translateViaGoogleFree(
+  text: string,
+  timeoutMs = TRANSLATE_CALL_TIMEOUT_MS
+): Promise<string | null> {
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=pl&dt=t&q=${encodeURIComponent(
       text
     )}`;
     const res = await fetch(url, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 3500)),
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; VeloGoalBot/1.0)',
       },
@@ -148,20 +179,19 @@ async function translateViaGoogleFree(text: string): Promise<string | null> {
     return joined || null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
-async function translateViaMyMemory(text: string): Promise<string | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
+async function translateViaMyMemory(
+  text: string,
+  timeoutMs = TRANSLATE_CALL_TIMEOUT_MS
+): Promise<string | null> {
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
       text.slice(0, 480)
     )}&langpair=en|pl`;
     const res = await fetch(url, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 3500)),
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; VeloGoalBot/1.0)',
       },
@@ -182,13 +212,14 @@ async function translateViaMyMemory(text: string): Promise<string | null> {
     return translated;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
-async function translateSingleLineToPolish(line: string): Promise<string> {
-  const trimmed = line.trim();
+async function translateSingleLineToPolish(
+  line: string,
+  timeoutMs = TRANSLATE_CALL_TIMEOUT_MS
+): Promise<string> {
+  const trimmed = normalizeLruKey(line);
   if (!trimmed) return '';
   if (isClearlyPolish(trimmed)) return trimmed;
 
@@ -204,18 +235,27 @@ async function translateSingleLineToPolish(line: string): Promise<string> {
   }
 
   // Keep leading emoji prefix intact (e.g. "🚨 ", "💣 ", "📊 ", "👇 ")
-  const emojiMatch = trimmed.match(/^((?:[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?\s*)+)(.+)$/u);
+  const emojiMatch = trimmed.match(
+    /^((?:[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?\s*)+)(.+)$/u
+  );
   const prefix = emojiMatch ? emojiMatch[1] : '';
-  const body = emojiMatch ? emojiMatch[2].trim() : trimmed;
+  const body = emojiMatch ? normalizeLruKey(emojiMatch[2]) : trimmed;
   if (!body || isClearlyPolish(body)) return trimmed;
 
-  const viaGoogle = await translateViaGoogleFree(body);
+  const cached = lruGet(body);
+  if (cached) {
+    return prefix ? `${prefix}${cached}` : cached;
+  }
+
+  const viaGoogle = await translateViaGoogleFree(body, timeoutMs);
   if (viaGoogle) {
+    lruSet(body, viaGoogle);
     return prefix ? `${prefix}${viaGoogle}` : viaGoogle;
   }
 
-  const viaMyMemory = await translateViaMyMemory(body);
+  const viaMyMemory = await translateViaMyMemory(body, timeoutMs);
   if (viaMyMemory) {
+    lruSet(body, viaMyMemory);
     return prefix ? `${prefix}${viaMyMemory}` : viaMyMemory;
   }
 
@@ -224,7 +264,7 @@ async function translateSingleLineToPolish(line: string): Promise<string> {
 
 /**
  * Ensures any text (single-line headline/bullet or multi-line IG caption) is in Polish
- * using free public endpoints (Google Translate gtx + MyMemory fallback).
+ * using an in-memory 600-entry LRU cache + free public endpoints (Google gtx + MyMemory fallback).
  */
 export async function ensurePolish(text: string): Promise<string> {
   if (!text || !text.trim()) return '';
@@ -238,4 +278,69 @@ export async function ensurePolish(text: string): Promise<string> {
   }
 
   return translateSingleLineToPolish(text);
+}
+
+/**
+ * Batch-translates an array of strings to Polish:
+ * - Zero network calls for cached or already-Polish strings
+ * - Deduplicates identical strings within the same batch
+ * - Parallel worker pool capped at concurrency=5 with 2800ms per-call timeout
+ * - Falls back cleanly to original text on timeout/error
+ */
+export async function ensurePolishBatch(
+  texts: string[],
+  options?: { concurrency?: number; timeoutMs?: number }
+): Promise<string[]> {
+  if (!Array.isArray(texts) || texts.length === 0) return [];
+
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? 5, 8));
+  const timeoutMs = Math.min(options?.timeoutMs ?? TRANSLATE_CALL_TIMEOUT_MS, 3500);
+  const results = new Array<string>(texts.length);
+  const pendingByKey = new Map<string, number[]>();
+
+  for (let i = 0; i < texts.length; i += 1) {
+    const raw = typeof texts[i] === 'string' ? texts[i] : '';
+    const trimmed = normalizeLruKey(raw);
+    if (!trimmed || isClearlyPolish(trimmed)) {
+      results[i] = trimmed || raw;
+      continue;
+    }
+    const cached = lruGet(trimmed);
+    if (cached) {
+      results[i] = cached;
+      continue;
+    }
+    const indices = pendingByKey.get(trimmed);
+    if (indices) {
+      indices.push(i);
+    } else {
+      pendingByKey.set(trimmed, [i]);
+    }
+  }
+
+  const queue = Array.from(pendingByKey.entries());
+  if (queue.length === 0) return results;
+
+  let cursor = 0;
+  const workerCount = Math.min(concurrency, queue.length);
+
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const idx = cursor;
+      cursor += 1;
+      const [sourceText, targetIndices] = queue[idx];
+      let translated = sourceText;
+      try {
+        translated = await translateSingleLineToPolish(sourceText, timeoutMs);
+      } catch {
+        translated = sourceText;
+      }
+      for (const targetIdx of targetIndices) {
+        results[targetIdx] = translated || sourceText;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
