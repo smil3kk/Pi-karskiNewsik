@@ -168,6 +168,7 @@ import { LiveSyncBar } from './components/LiveDataState';
 import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
 import { BackToTopButton } from './components/BackToTopButton';
+import { SectionErrorBoundary } from './components/ui/SectionErrorBoundary';
 
 declare global {
   interface Window {
@@ -2055,107 +2056,113 @@ export default function App() {
 
         <div key={activeTab} className="tab-fade-up">
           {activeTab === 'home' && (
-            <HomeView
-              lang={lang}
-              articles={articles}
-              transfers={transfers}
-              matches={mensMatchPicks}
-              insiderItems={freeInsiderItems}
-              lastUpdatedLabel={radarUpdatedLabel}
-              spotlightTransfer={spotlightTransfer}
-              pickOfDay={pickOfDay}
-              topValuePick={topValuePick}
-              isLoading={isLoadingLive}
-              isTranslating={isTranslatingFeed}
-              error={liveError}
-              onFetchLive={() => {
-                void loadDirectFeeds(true, false);
-              }}
-              selectedLeague={selectedLeague}
-              onSelectLeague={setSelectedLeague}
-              myClubsOnly={myClubsOnly}
-              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-              followedClubIds={followedClubIds}
-              trackedKeywords={trackedKeywords}
-              onOpenArticle={handleOpenArticle}
-              onOpenMatch={handleOpenMatchSheet}
-              onOpenStudio={setStudioItem}
-              onOpenReportTab={handleOpenReportTab}
-              onNavigateStats={() => handleSelectTab('stats')}
-              bookmarks={bookmarks}
-              onToggleNewsBookmark={handleToggleNewsBookmark}
-              onToggleTransferBookmark={handleToggleTransferBookmark}
-              onCopyArticleShare={handleCopyArticleShare}
-              onManageClubs={() => openProfileSheet('clubs')}
-              isAdminAuthenticated={isAdminAuthenticated}
-              onOpenSocialPack={handleOpenSocialPackForArticle}
-            />
-          )}
-
-          {activeTab === 'report' && (
-            <DailyReportHubView
-              lang={lang}
-              activeSubView={reportSubView}
-              onSelectSubView={setReportSubView}
-              articles={articles}
-              transfers={transfers}
-              isLoading={isLoadingLive}
-              isTranslating={isTranslatingFeed}
-              error={liveError}
-              onFetchLive={() => void loadDirectFeeds(true, false)}
-              followedClubIds={followedClubIds}
-              trackedKeywords={trackedKeywords}
-              myClubsOnly={myClubsOnly}
-              onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
-              onOpenArticle={handleOpenArticle}
-              onOpenTransfer={setActiveTransfer}
-              onManageClubs={() => openProfileSheet('clubs')}
-              bookmarks={bookmarks}
-              onToggleTransferBookmark={handleToggleTransferBookmark}
-              onNotify={showToast}
-              isAdminAuthenticated={isAdminAuthenticated}
-              onOpenSocialPackTransfer={handleOpenSocialPackForTransfer}
-            />
-          )}
-
-          {activeTab === 'stats' && (
-            <Suspense
-              fallback={
-                <div className="py-12 text-center text-sm text-white/50">
-                  Ładowanie...
-                </div>
-              }
-            >
-              <StatsPicksView
+            <SectionErrorBoundary sectionName="Główna" resetKey={activeTab}>
+              <HomeView
                 lang={lang}
-                picks={mensMatchPicks}
-                isLoading={isLoadingLive || isLoadingMatches}
-                error={matchesError ?? liveError}
-                onFetchLive={() => void loadDirectFeeds(true, false)}
-                onOpenStudio={setStudioItem}
-                sharedAnalyticsMap={analyticsByMatchId}
-                onOpenMatchSheet={handleOpenMatchSheet}
+                articles={articles}
+                transfers={transfers}
+                matches={mensMatchPicks}
+                insiderItems={freeInsiderItems}
+                lastUpdatedLabel={radarUpdatedLabel}
+                spotlightTransfer={spotlightTransfer}
+                pickOfDay={pickOfDay}
+                topValuePick={topValuePick}
+                isLoading={isLoadingLive}
+                isTranslating={isTranslatingFeed}
+                error={liveError}
+                onFetchLive={() => {
+                  void loadDirectFeeds(true, false);
+                }}
+                selectedLeague={selectedLeague}
+                onSelectLeague={setSelectedLeague}
                 myClubsOnly={myClubsOnly}
                 onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
                 followedClubIds={followedClubIds}
                 trackedKeywords={trackedKeywords}
-                slipLegs={slipLegs}
-                onToggleSlipLeg={handleToggleSlipLeg}
-                journalCount={journalSlips.length}
-                onOpenJournal={() => setIsJournalOpen(true)}
-                onOpenValueCalc={() => setIsValueCalcOpen(true)}
-                matchReminders={matchReminders}
-                onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
-                onCopyTopMatches={handleCopyTopMatches}
-                onToggleFollowClub={handleToggleFollowClub}
-                videoHighlights={videoHighlights}
-                isLoadingHighlights={isLoadingHighlights}
-                onPlayVideo={setActiveTheaterVideo}
-                onRefreshHighlights={() => void loadVideoHighlights(true)}
-                onOpenVideoSettings={() => openProfileSheet('video')}
-                customGoalSiteUrl={customGoalSiteUrl}
+                onOpenArticle={handleOpenArticle}
+                onOpenMatch={handleOpenMatchSheet}
+                onOpenStudio={setStudioItem}
+                onOpenReportTab={handleOpenReportTab}
+                onNavigateStats={() => handleSelectTab('stats')}
+                bookmarks={bookmarks}
+                onToggleNewsBookmark={handleToggleNewsBookmark}
+                onToggleTransferBookmark={handleToggleTransferBookmark}
+                onCopyArticleShare={handleCopyArticleShare}
+                onManageClubs={() => openProfileSheet('clubs')}
+                isAdminAuthenticated={isAdminAuthenticated}
+                onOpenSocialPack={handleOpenSocialPackForArticle}
               />
-            </Suspense>
+            </SectionErrorBoundary>
+          )}
+
+          {activeTab === 'report' && (
+            <SectionErrorBoundary sectionName="Raport Dnia" resetKey={`${activeTab}:${reportSubView}`}>
+              <DailyReportHubView
+                lang={lang}
+                activeSubView={reportSubView}
+                onSelectSubView={setReportSubView}
+                articles={articles}
+                transfers={transfers}
+                isLoading={isLoadingLive}
+                isTranslating={isTranslatingFeed}
+                error={liveError}
+                onFetchLive={() => void loadDirectFeeds(true, false)}
+                followedClubIds={followedClubIds}
+                trackedKeywords={trackedKeywords}
+                myClubsOnly={myClubsOnly}
+                onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                onOpenArticle={handleOpenArticle}
+                onOpenTransfer={setActiveTransfer}
+                onManageClubs={() => openProfileSheet('clubs')}
+                bookmarks={bookmarks}
+                onToggleTransferBookmark={handleToggleTransferBookmark}
+                onNotify={showToast}
+                isAdminAuthenticated={isAdminAuthenticated}
+                onOpenSocialPackTransfer={handleOpenSocialPackForTransfer}
+              />
+            </SectionErrorBoundary>
+          )}
+
+          {activeTab === 'stats' && (
+            <SectionErrorBoundary sectionName="Mecze i Typy" resetKey={activeTab}>
+              <Suspense
+                fallback={
+                  <div className="py-12 text-center text-sm text-white/50">
+                    Ładowanie...
+                  </div>
+                }
+              >
+                <StatsPicksView
+                  lang={lang}
+                  picks={mensMatchPicks}
+                  isLoading={isLoadingLive || isLoadingMatches}
+                  error={matchesError ?? liveError}
+                  onFetchLive={() => void loadDirectFeeds(true, false)}
+                  onOpenStudio={setStudioItem}
+                  sharedAnalyticsMap={analyticsByMatchId}
+                  onOpenMatchSheet={handleOpenMatchSheet}
+                  myClubsOnly={myClubsOnly}
+                  onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                  followedClubIds={followedClubIds}
+                  trackedKeywords={trackedKeywords}
+                  slipLegs={slipLegs}
+                  onToggleSlipLeg={handleToggleSlipLeg}
+                  journalCount={journalSlips.length}
+                  onOpenJournal={() => setIsJournalOpen(true)}
+                  onOpenValueCalc={() => setIsValueCalcOpen(true)}
+                  matchReminders={matchReminders}
+                  onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
+                  onCopyTopMatches={handleCopyTopMatches}
+                  onToggleFollowClub={handleToggleFollowClub}
+                  videoHighlights={videoHighlights}
+                  isLoadingHighlights={isLoadingHighlights}
+                  onPlayVideo={setActiveTheaterVideo}
+                  onRefreshHighlights={() => void loadVideoHighlights(true)}
+                  onOpenVideoSettings={() => openProfileSheet('video')}
+                  customGoalSiteUrl={customGoalSiteUrl}
+                />
+              </Suspense>
+            </SectionErrorBoundary>
           )}
         </div>
       </main>
@@ -2199,87 +2206,122 @@ export default function App() {
       </footer>
 
       {/* Interactive Modals */}
-      <ArticleReaderModal
-        article={activeArticle}
-        lang={lang}
-        initialMode={readerInitialMode}
-        isTranslating={isTranslatingFeed}
-        isBookmarked={Boolean(
-          activeArticle && isBookmarked(bookmarks, 'news', activeArticle.id)
-        )}
-        isAdminAuthenticated={isAdminAuthenticated}
-        onToggleBookmark={handleToggleNewsBookmark}
-        onCopyArticleShare={handleCopyArticleShare}
-        onCopyDirectLink={handleCopyDirectArticleLink}
-        onOpenSocialPack={handleOpenSocialPackForArticle}
-        onClose={handleCloseArticle}
-        onOpenStudio={setStudioItem}
-        onArticleEnhanced={handleArticleEnhanced}
-      />
+      <SectionErrorBoundary
+        compact
+        sectionName="Czytnik artykułu"
+        resetKey={activeArticle?.id ?? 'none'}
+        onReset={handleCloseArticle}
+      >
+        <ArticleReaderModal
+          article={activeArticle}
+          lang={lang}
+          initialMode={readerInitialMode}
+          isTranslating={isTranslatingFeed}
+          isBookmarked={Boolean(
+            activeArticle && isBookmarked(bookmarks, 'news', activeArticle.id)
+          )}
+          isAdminAuthenticated={isAdminAuthenticated}
+          onToggleBookmark={handleToggleNewsBookmark}
+          onCopyArticleShare={handleCopyArticleShare}
+          onCopyDirectLink={handleCopyDirectArticleLink}
+          onOpenSocialPack={handleOpenSocialPackForArticle}
+          onClose={handleCloseArticle}
+          onOpenStudio={setStudioItem}
+          onArticleEnhanced={handleArticleEnhanced}
+        />
+      </SectionErrorBoundary>
 
-      <TransferDetailModal
-        transfer={activeTransfer}
-        lang={lang}
-        isTranslating={isTranslatingFeed}
-        isBookmarked={Boolean(
-          activeTransfer && isBookmarked(bookmarks, 'transfer', activeTransfer.id)
-        )}
-        isAdminAuthenticated={isAdminAuthenticated}
-        onToggleBookmark={handleToggleTransferBookmark}
-        onOpenStudio={setStudioItem}
-        onOpenSocialPack={handleOpenSocialPackForTransfer}
-        onClose={() => setActiveTransfer(null)}
-      />
+      <SectionErrorBoundary
+        compact
+        sectionName="Szczegóły transferu"
+        resetKey={activeTransfer?.id ?? 'none'}
+        onReset={() => setActiveTransfer(null)}
+      >
+        <TransferDetailModal
+          transfer={activeTransfer}
+          lang={lang}
+          isTranslating={isTranslatingFeed}
+          isBookmarked={Boolean(
+            activeTransfer && isBookmarked(bookmarks, 'transfer', activeTransfer.id)
+          )}
+          isAdminAuthenticated={isAdminAuthenticated}
+          onToggleBookmark={handleToggleTransferBookmark}
+          onOpenStudio={setStudioItem}
+          onOpenSocialPack={handleOpenSocialPackForTransfer}
+          onClose={() => setActiveTransfer(null)}
+        />
+      </SectionErrorBoundary>
 
       {studioItem && (
-        <Suspense fallback={null}>
-          <SocialStudioModal
-            item={studioItem}
-            appLang={lang}
-            matchAnalytics={
-              studioItem.type === 'pick'
-                ? analyticsByMatchId[studioItem.data.id]
-                : undefined
-            }
-            onClose={() => setStudioItem(null)}
-            onNotify={showToast}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          compact
+          sectionName="Social Studio"
+          resetKey={studioItem.data.id}
+          onReset={() => setStudioItem(null)}
+        >
+          <Suspense fallback={null}>
+            <SocialStudioModal
+              item={studioItem}
+              appLang={lang}
+              matchAnalytics={
+                studioItem.type === 'pick'
+                  ? analyticsByMatchId[studioItem.data.id]
+                  : undefined
+              }
+              onClose={() => setStudioItem(null)}
+              onNotify={showToast}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {isAdminStudioOpen && (
-        <Suspense fallback={null}>
-          <AdminStudioModal
-            isOpen={isAdminStudioOpen}
-            lang={lang}
-            articles={articles}
-            transfers={transfers}
-            matches={mensMatchPicks}
-            initialAuthenticated={isAdminAuthenticated}
-            onClose={() => {
-              setIsAdminStudioOpen(false);
-              if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
-                window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-              }
-            }}
-            onNotify={showToast}
-            onOpenSocialPack={handleOpenSocialPackDirect}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          compact
+          sectionName="Admin Studio"
+          resetKey={isAdminStudioOpen ? 'open' : 'closed'}
+          onReset={() => setIsAdminStudioOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <AdminStudioModal
+              isOpen={isAdminStudioOpen}
+              lang={lang}
+              articles={articles}
+              transfers={transfers}
+              matches={mensMatchPicks}
+              initialAuthenticated={isAdminAuthenticated}
+              onClose={() => {
+                setIsAdminStudioOpen(false);
+                if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
+                  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+                }
+              }}
+              onNotify={showToast}
+              onOpenSocialPack={handleOpenSocialPackDirect}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {isAdminAuthenticated && socialPackItem && (
-        <Suspense fallback={null}>
-          <SocialPackModal
-            item={socialPackItem}
-            onClose={() => setSocialPackItem(null)}
-            onNotify={showToast}
-            onUnauthorized={() => {
-              setIsAdminAuthenticated(false);
-              setSocialPackItem(null);
-            }}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          compact
+          sectionName="Paczka IG / TT"
+          resetKey={socialPackItem.id}
+          onReset={() => setSocialPackItem(null)}
+        >
+          <Suspense fallback={null}>
+            <SocialPackModal
+              item={socialPackItem}
+              onClose={() => setSocialPackItem(null)}
+              onNotify={showToast}
+              onUnauthorized={() => {
+                setIsAdminAuthenticated(false);
+                setSocialPackItem(null);
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {/* Collapsible 24h Live Pulse Drawer */}
@@ -2300,63 +2342,77 @@ export default function App() {
 
       {/* Apple Liquid Glass Profile & Preferences Sheet (Moje Kluby · Czarna lista · Zapisane) */}
       {isProfileOpen && (
-        <Suspense fallback={null}>
-          <ProfilePreferencesSheet
-            isOpen={isProfileOpen}
-            activeTab={profileSheetTab}
-            onSelectTab={setProfileSheetTab}
-            onClose={() => setIsProfileOpen(false)}
-            lang={lang}
-            clubs={CLUBS}
-            followedClubIds={followedClubIds}
-            onToggleFollowClub={handleToggleFollowClub}
-            trackedKeywords={trackedKeywords}
-            onAddKeyword={handleAddKeyword}
-            onRemoveKeyword={handleRemoveKeyword}
-            blacklistKeywords={blacklistKeywords}
-            blacklistHiddenCount={blacklistHiddenCount}
-            onAddBlacklistWord={handleAddBlacklistWord}
-            onRemoveBlacklistWord={handleRemoveBlacklistWord}
-            onResetBlacklistWords={handleResetBlacklistWords}
-            bookmarks={bookmarks}
-            onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
-            onOpenTransfer={(tr) => {
-              setIsProfileOpen(false);
-              setActiveTransfer(tr);
-            }}
-            onOpenStudio={setStudioItem}
-            onRemoveBookmark={handleRemoveBookmark}
-            onClearAllBookmarks={handleClearAllBookmarks}
-            customGoalSiteUrl={customGoalSiteUrl}
-            onSaveCustomGoalSiteUrl={handleSaveCustomGoalSiteUrl}
-            customYouTubeChannels={customYouTubeChannels}
-            onAddYouTubeChannel={handleAddYouTubeChannel}
-            onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          compact
+          sectionName="Preferencje"
+          resetKey={profileSheetTab}
+          onReset={() => setIsProfileOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <ProfilePreferencesSheet
+              isOpen={isProfileOpen}
+              activeTab={profileSheetTab}
+              onSelectTab={setProfileSheetTab}
+              onClose={() => setIsProfileOpen(false)}
+              lang={lang}
+              clubs={CLUBS}
+              followedClubIds={followedClubIds}
+              onToggleFollowClub={handleToggleFollowClub}
+              trackedKeywords={trackedKeywords}
+              onAddKeyword={handleAddKeyword}
+              onRemoveKeyword={handleRemoveKeyword}
+              blacklistKeywords={blacklistKeywords}
+              blacklistHiddenCount={blacklistHiddenCount}
+              onAddBlacklistWord={handleAddBlacklistWord}
+              onRemoveBlacklistWord={handleRemoveBlacklistWord}
+              onResetBlacklistWords={handleResetBlacklistWords}
+              bookmarks={bookmarks}
+              onOpenArticle={(article) => handleOpenArticle(article, 'deep')}
+              onOpenTransfer={(tr) => {
+                setIsProfileOpen(false);
+                setActiveTransfer(tr);
+              }}
+              onOpenStudio={setStudioItem}
+              onRemoveBookmark={handleRemoveBookmark}
+              onClearAllBookmarks={handleClearAllBookmarks}
+              customGoalSiteUrl={customGoalSiteUrl}
+              onSaveCustomGoalSiteUrl={handleSaveCustomGoalSiteUrl}
+              customYouTubeChannels={customYouTubeChannels}
+              onAddYouTubeChannel={handleAddYouTubeChannel}
+              onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {/* Global On-Demand Apple Match Sheet (Accessible from Ticker, Island, Pulse Drawer & Matches Tab) */}
       {activeSheetPick && (
-        <Suspense fallback={null}>
-          <MatchAnalyticsModal
-            pick={activeSheetPick}
-            analytics={activeSheetAnalytics}
-            isLoadingDeep={loadingDeepMatchId === activeSheetPick.id}
-            lang={lang}
-            nowMs={nowMs}
-            initialTab={activeSheetInitialTab}
-            onClose={() => setActiveSheetMatchId(null)}
-            onRefreshDeep={(p) => void loadDeepForMatch(p, true)}
-            onOpenStudio={setStudioItem}
-            slipLegs={slipLegs}
-            onToggleSlipLeg={handleToggleSlipLeg}
-            videoHighlights={videoHighlights}
-            customGoalSiteUrl={customGoalSiteUrl}
-            onPlayVideo={setActiveTheaterVideo}
-            onNotify={showToast}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          compact
+          sectionName="Centrum Meczowe"
+          resetKey={activeSheetPick.id}
+          onReset={() => setActiveSheetMatchId(null)}
+        >
+          <Suspense fallback={null}>
+            <MatchAnalyticsModal
+              pick={activeSheetPick}
+              analytics={activeSheetAnalytics}
+              isLoadingDeep={loadingDeepMatchId === activeSheetPick.id}
+              lang={lang}
+              nowMs={nowMs}
+              initialTab={activeSheetInitialTab}
+              onClose={() => setActiveSheetMatchId(null)}
+              onRefreshDeep={(p) => void loadDeepForMatch(p, true)}
+              onOpenStudio={setStudioItem}
+              slipLegs={slipLegs}
+              onToggleSlipLeg={handleToggleSlipLeg}
+              videoHighlights={videoHighlights}
+              customGoalSiteUrl={customGoalSiteUrl}
+              onPlayVideo={setActiveTheaterVideo}
+              onNotify={showToast}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {/* Portaled 60 FPS On-Demand Dark Theater Video Player (YouTube No-Cookie Embed / ESPN HD MP4) */}

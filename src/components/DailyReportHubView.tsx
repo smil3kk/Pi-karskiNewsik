@@ -14,6 +14,7 @@ import { DailyReportCard } from './DailyReportCard';
 import { LiveEmptyState } from './LiveDataState';
 import { TransfersView } from './TransfersView';
 import { AppleSegmentedControl } from './ui/AppleSegmentedControl';
+import { SectionErrorBoundary } from './ui/SectionErrorBoundary';
 import { NewsListSkeleton } from './ui/Skeletons';
 
 interface DailyReportHubViewProps {
@@ -131,47 +132,51 @@ export const DailyReportHubView = memo(function DailyReportHubView({
       {/* Active Sub-Tab Content */}
       <div key={activeSubView} className="tab-fade-up">
         {activeSubView === 'digest' ? (
-          isLoading && dailyReportItems.length === 0 ? (
-            <NewsListSkeleton count={8} />
-          ) : dailyReportItems.length === 0 ? (
-            <LiveEmptyState
-              lang={lang}
-              section="home"
-              error={error}
-              isLoading={isLoading}
-              onFetchLive={onFetchLive}
-            />
-          ) : (
-            <DailyReportCard
-              items={dailyReportItems}
-              lang={lang}
-              followedClubIds={followedClubIds}
-              trackedKeywords={trackedKeywords}
-              hideTransfersFilter
-              onOpenArticle={(article) => onOpenArticle(article, 'summary')}
-              onOpenTransfer={onOpenTransfer}
-              onNotify={onNotify}
-            />
-          )
+          <SectionErrorBoundary sectionName="Raport Dnia" resetKey={activeSubView}>
+            {isLoading && dailyReportItems.length === 0 ? (
+              <NewsListSkeleton count={8} />
+            ) : dailyReportItems.length === 0 ? (
+              <LiveEmptyState
+                lang={lang}
+                section="home"
+                error={error}
+                isLoading={isLoading}
+                onFetchLive={onFetchLive}
+              />
+            ) : (
+              <DailyReportCard
+                items={dailyReportItems}
+                lang={lang}
+                followedClubIds={followedClubIds}
+                trackedKeywords={trackedKeywords}
+                hideTransfersFilter
+                onOpenArticle={(article) => onOpenArticle(article, 'summary')}
+                onOpenTransfer={onOpenTransfer}
+                onNotify={onNotify}
+              />
+            )}
+          </SectionErrorBoundary>
         ) : (
-          <TransfersView
-            lang={lang}
-            transfers={transfers}
-            isLoading={isLoading}
-            isTranslating={isTranslating}
-            error={error}
-            onFetchLive={onFetchLive}
-            followedClubIds={followedClubIds}
-            myClubsOnly={myClubsOnly}
-            onToggleMyClubsOnly={onToggleMyClubsOnly}
-            onSelectTransfer={onOpenTransfer}
-            onManageClubs={onManageClubs}
-            bookmarks={bookmarks}
-            onToggleTransferBookmark={onToggleTransferBookmark}
-            isAdminAuthenticated={isAdminAuthenticated}
-            onOpenSocialPack={onOpenSocialPackTransfer}
-            embedded
-          />
+          <SectionErrorBoundary sectionName="Transfery" resetKey={activeSubView}>
+            <TransfersView
+              lang={lang}
+              transfers={transfers}
+              isLoading={isLoading}
+              isTranslating={isTranslating}
+              error={error}
+              onFetchLive={onFetchLive}
+              followedClubIds={followedClubIds}
+              myClubsOnly={myClubsOnly}
+              onToggleMyClubsOnly={onToggleMyClubsOnly}
+              onSelectTransfer={onOpenTransfer}
+              onManageClubs={onManageClubs}
+              bookmarks={bookmarks}
+              onToggleTransferBookmark={onToggleTransferBookmark}
+              isAdminAuthenticated={isAdminAuthenticated}
+              onOpenSocialPack={onOpenSocialPackTransfer}
+              embedded
+            />
+          </SectionErrorBoundary>
         )}
       </div>
     </div>

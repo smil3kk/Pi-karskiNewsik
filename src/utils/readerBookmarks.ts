@@ -4,6 +4,13 @@ import {
   getArticleDisplaySummary,
   getArticleDisplayTitle,
 } from '../../services/translator';
+import {
+  getSafeLocalStorage,
+  safeGetItem,
+  safeGetJson,
+  safeSetItem,
+  safeSetJson,
+} from './safeStorage';
 
 export const BOOKMARKS_STORAGE_KEY = 'pitchpulse_bookmarks_v1';
 export const NIGHT_READING_STORAGE_KEY = 'pitchpulse_night_reading_v1';
@@ -208,72 +215,53 @@ export function splitEditorialParagraphs(text: string): string[] {
 export function readNightReadingPref(
   storage?: Pick<Storage, 'getItem'>
 ): boolean {
-  try {
-    const store =
-      storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-    if (!store) return false;
-    return store.getItem(NIGHT_READING_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
+  const store = storage ?? getSafeLocalStorage();
+  if (!store) return false;
+  return safeGetItem(NIGHT_READING_STORAGE_KEY, store) === 'true';
 }
 
 export function writeNightReadingPref(
   enabled: boolean,
   storage?: Pick<Storage, 'setItem'>
 ): void {
-  try {
-    const store =
-      storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-    if (!store) return;
-    store.setItem(NIGHT_READING_STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // Ignore storage quota errors
-  }
+  const store = storage ?? getSafeLocalStorage();
+  if (!store) return;
+  safeSetItem(NIGHT_READING_STORAGE_KEY, enabled ? 'true' : 'false', {
+    storage: store,
+    retryOnQuota: true,
+  });
 }
 
 export function readBookmarks(
   storage?: Pick<Storage, 'getItem'>
 ): SavedBookmarkItem[] {
-  try {
-    const store =
-      storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-    if (!store) return [];
-    const raw = store.getItem(BOOKMARKS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is SavedBookmarkItem =>
-        Boolean(item) &&
-        typeof item.id === 'string' &&
-        typeof item.sourceId === 'string' &&
-        (item.kind === 'news'
-          ? Boolean(item.article && item.article.title)
-          : item.kind === 'transfer'
-            ? Boolean(item.transfer && item.transfer.playerName)
-            : false)
-    );
-  } catch {
-    return [];
-  }
+  const store = storage ?? getSafeLocalStorage();
+  if (!store) return [];
+  const parsed = safeGetJson<unknown>(BOOKMARKS_STORAGE_KEY, null, store);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (item): item is SavedBookmarkItem =>
+      Boolean(item) &&
+      typeof item.id === 'string' &&
+      typeof item.sourceId === 'string' &&
+      (item.kind === 'news'
+        ? Boolean(item.article && item.article.title)
+        : item.kind === 'transfer'
+          ? Boolean(item.transfer && item.transfer.playerName)
+          : false)
+  );
 }
 
 export function writeBookmarks(
   items: SavedBookmarkItem[],
   storage?: Pick<Storage, 'setItem'>
 ): void {
-  try {
-    const store =
-      storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-    if (!store) return;
-    store.setItem(
-      BOOKMARKS_STORAGE_KEY,
-      JSON.stringify(items.slice(0, MAX_SAVED_BOOKMARKS))
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
+  const store = storage ?? getSafeLocalStorage();
+  if (!store) return;
+  safeSetJson(BOOKMARKS_STORAGE_KEY, items.slice(0, MAX_SAVED_BOOKMARKS), {
+    storage: store,
+    retryOnQuota: true,
+  });
 }
 
 export function makeBookmarkId(kind: 'news' | 'transfer', sourceId: string): string {

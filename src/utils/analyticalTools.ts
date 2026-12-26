@@ -1,4 +1,5 @@
 import type { FormResult, LocalizedText } from '../types/portal';
+import { getSafeLocalStorage } from './safeStorage';
 
 export const STORAGE_SLIP_DRAFT_KEY = 'pitchpulse_dry_run_slip_v1';
 export const STORAGE_JOURNAL_KEY = 'pitchpulse_hit_rate_journal_v1';
@@ -83,10 +84,7 @@ interface StorageLike {
 
 function getSafeStorage(storage?: StorageLike): StorageLike | null {
   if (storage) return storage;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
-  }
-  return null;
+  return getSafeLocalStorage();
 }
 
 export function round2(value: number): number {

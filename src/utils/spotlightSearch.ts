@@ -7,6 +7,11 @@ import type {
   TransferRumor,
 } from '../types/portal.ts';
 import { resolveClubId } from './clubResolver.ts';
+import {
+  getSafeLocalStorage,
+  safeGetJson,
+  safeSetJson,
+} from './safeStorage.ts';
 
 export const STORAGE_BLACKLIST_KEY = 'pitchpulse_blacklist_keywords_v1';
 
@@ -56,36 +61,22 @@ export function removeBlacklistWord(existing: string[], word: string): string[] 
 }
 
 export function readBlacklistKeywords(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined'
-    ? window.localStorage
-    : null
+  storage: Pick<Storage, 'getItem'> | null = getSafeLocalStorage()
 ): string[] {
   if (!storage) return [...DEFAULT_BLACKLIST_KEYWORDS];
-  try {
-    const raw = storage.getItem(STORAGE_BLACKLIST_KEY);
-    if (raw === null) return [...DEFAULT_BLACKLIST_KEYWORDS];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
-      return parsed;
-    }
-    return [...DEFAULT_BLACKLIST_KEYWORDS];
-  } catch {
-    return [...DEFAULT_BLACKLIST_KEYWORDS];
+  const parsed = safeGetJson<unknown>(STORAGE_BLACKLIST_KEY, null, storage);
+  if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+    return parsed;
   }
+  return [...DEFAULT_BLACKLIST_KEYWORDS];
 }
 
 export function writeBlacklistKeywords(
   keywords: string[],
-  storage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined'
-    ? window.localStorage
-    : null
+  storage: Pick<Storage, 'setItem'> | null = getSafeLocalStorage()
 ): void {
   if (!storage) return;
-  try {
-    storage.setItem(STORAGE_BLACKLIST_KEY, JSON.stringify(keywords));
-  } catch {
-    // Ignore storage quota errors
-  }
+  safeSetJson(STORAGE_BLACKLIST_KEY, keywords, { storage, retryOnQuota: true });
 }
 
 function escapeRegExp(value: string): string {

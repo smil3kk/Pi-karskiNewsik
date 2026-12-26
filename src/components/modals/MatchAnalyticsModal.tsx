@@ -59,6 +59,8 @@ import {
 } from '../../utils/analyticalTools';
 import { ClubCrest } from '../ClubCrest';
 import { QuickFanPoll } from '../ui/QuickFanPoll';
+import { SectionErrorBoundary } from '../ui/SectionErrorBoundary';
+import { isAbortError } from '../../utils/safeStorage';
 import { LeagueLogo } from '../LeagueLogo';
 import { MatchLineupsTab } from '../MatchLineupsTab';
 import { MatchTimelineTab } from '../MatchTimelineTab';
@@ -758,7 +760,8 @@ export function MatchAnalyticsModal({
     }
   }, [pick?.id, pick?.matchState, initialTab]);
 
-  // Direct ESPN summary fetch for LIVE (in) and FINISHED (post) matches — zero localStorage cache, 30s auto-refresh while open for live games
+  // Direct ESPN summary fetch for LIVE (in) and FINISHED (post) matches — AbortController + sequence guard + non-overlapping 30s live poll
+  const liveSummarySeqRef = useRef(0);
   useEffect(() => {
     if (!pick) return;
     const isLiveOrFinished = pick.matchState === 'in' || pick.matchState === 'post';
@@ -766,10 +769,13 @@ export function MatchAnalyticsModal({
       pick.espnLeagueSlug || LEAGUES_BY_ID[pick.leagueId]?.espnSlug || '';
     if (!isLiveOrFinished || !resolvedSlug || !pick.matchExternalId) {
       setLiveSummaryDone(true);
+      setIsLoadingLiveSummary(false);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const effectSeq = ++liveSummarySeqRef.current;
+    let pollInFlight = false;
     const slug = resolvedSlug;
     const eventId = pick.matchExternalId;
     const meta = {
@@ -780,17 +786,40 @@ export function MatchAnalyticsModal({
     };
 
     const runFetch = async (showSpinner: boolean) => {
+      if (controller.signal.aborted || liveSummarySeqRef.current !== effectSeq) {
+        return;
+      }
+      if (!showSpinner && pollInFlight) return;
+      pollInFlight = true;
       if (showSpinner) setIsLoadingLiveSummary(true);
       try {
-        const snapshot = await fetchLiveEspnMatchSummary(slug, eventId, meta);
-        if (!cancelled) {
+        const snapshot = await fetchLiveEspnMatchSummary(
+          slug,
+          eventId,
+          meta,
+          controller.signal
+        );
+        if (!controller.signal.aborted && liveSummarySeqRef.current === effectSeq) {
           if (snapshot) {
             setLiveSummary(snapshot);
           }
           setLiveSummaryDone(true);
         }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          liveSummarySeqRef.current !== effectSeq ||
+          isAbortError(err)
+        ) {
+          return;
+        }
       } finally {
-        if (!cancelled && showSpinner) {
+        pollInFlight = false;
+        if (
+          !controller.signal.aborted &&
+          liveSummarySeqRef.current === effectSeq &&
+          showSpinner
+        ) {
           setIsLoadingLiveSummary(false);
         }
       }
@@ -800,18 +829,18 @@ export function MatchAnalyticsModal({
 
     if (pick.matchState === 'in') {
       const intervalId = window.setInterval(() => {
-        if (!document.hidden) {
+        if (!document.hidden && !pollInFlight) {
           void runFetch(false);
         }
       }, 30_000);
       return () => {
-        cancelled = true;
+        controller.abort();
         window.clearInterval(intervalId);
       };
     }
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     pick?.id,
@@ -832,8 +861,9 @@ export function MatchAnalyticsModal({
   const [isHighlightPlayerOpen, setIsHighlightPlayerOpen] = useState(false);
   const [isSharingStory, setIsSharingStory] = useState(false);
 
-  // Fetch verified men's highlights ONLY for FINISHED ('post') matches
+  // Fetch verified men's highlights ONLY for FINISHED ('post') matches (AbortController + sequence guarded)
   const isFinishedMatch = (liveSummary?.matchState ?? pick?.matchState) === 'post';
+  const highlightsSeqRef = useRef(0);
   useEffect(() => {
     setVerifiedHighlight(null);
     setIsHighlightPlayerOpen(false);
@@ -858,19 +888,32 @@ export function MatchAnalyticsModal({
       (n): n is string => Boolean(n && n.trim())
     );
 
-    let cancelled = false;
-    void fetchVerifiedHighlightsCached().then((items) => {
-      if (cancelled || items.length === 0) return;
-      const found = findVerifiedHighlightForFixture(
-        items,
-        homeCandidates,
-        awayCandidates
-      );
-      if (!cancelled) setVerifiedHighlight(found);
-    });
+    const controller = new AbortController();
+    const seq = ++highlightsSeqRef.current;
+    void fetchVerifiedHighlightsCached()
+      .then((items) => {
+        if (
+          controller.signal.aborted ||
+          highlightsSeqRef.current !== seq ||
+          items.length === 0
+        ) {
+          return;
+        }
+        const found = findVerifiedHighlightForFixture(
+          items,
+          homeCandidates,
+          awayCandidates
+        );
+        if (!controller.signal.aborted && highlightsSeqRef.current === seq) {
+          setVerifiedHighlight(found);
+        }
+      })
+      .catch(() => {
+        // Ignore transient highlights lookup error
+      });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     pick?.id,
@@ -2518,12 +2561,19 @@ export function MatchAnalyticsModal({
       </div>
 
       {/* Stacked Player Profile Modal (Match Stats vs Real ESPN Season Averages) */}
-      <PlayerProfileModal
-        player={selectedPlayer}
-        matchState={effectiveMatchState}
-        lang={lang}
-        onClose={() => setSelectedPlayer(null)}
-      />
+      <SectionErrorBoundary
+        compact
+        sectionName="Profil zawodnika"
+        resetKey={selectedPlayer?.athleteId ?? selectedPlayer?.name ?? 'none'}
+        onReset={() => setSelectedPlayer(null)}
+      >
+        <PlayerProfileModal
+          player={selectedPlayer}
+          matchState={effectiveMatchState}
+          lang={lang}
+          onClose={() => setSelectedPlayer(null)}
+        />
+      </SectionErrorBoundary>
     </div>
   );
 }

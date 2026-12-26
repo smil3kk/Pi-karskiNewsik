@@ -1809,14 +1809,20 @@ export async function fetchLiveEspnMatchSummary(
     awayTeamId: string;
     homeTeamName: string;
     awayTeamName: string;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<LiveEspnSummarySnapshot | null> {
   if (!slug || !eventId) return null;
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(
     slug
   )}/summary?event=${encodeURIComponent(eventId)}`;
 
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(url, {
@@ -1881,10 +1887,14 @@ export async function fetchLiveEspnMatchSummary(
       matchState,
       fetchedAt: new Date().toISOString(),
     };
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError');
+    }
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
 }
 

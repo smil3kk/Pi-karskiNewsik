@@ -12,6 +12,12 @@ import type {
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../src/data/catalog';
 import { getClubCrestUrl, getLeagueLogoUrl } from '../config/crests';
 import { formatRelativeTime, resolveClubId } from '../src/utils/clubResolver';
+import {
+  getSafeLocalStorage,
+  safeGetJson,
+  safeRemoveItem,
+  safeSetJson,
+} from '../src/utils/safeStorage';
 import type { GroundedSource } from '../src/utils/liveDataParser';
 import {
   buildEspnDateWindow,
@@ -2408,9 +2414,7 @@ export async function fetchLeagueStandings(
 }
 
 export function readDirectFeedsCache(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined'
-    ? window.localStorage
-    : null,
+  storage: Pick<Storage, 'getItem'> | null = getSafeLocalStorage(),
   nowMs = Date.now()
 ): DirectFeedBundle | null {
   if (!storage) return null;
@@ -2418,9 +2422,11 @@ export function readDirectFeedsCache(
     purgeLegacyTranslationAndFeedCaches(storage as Storage);
   }
   try {
-    const raw = storage.getItem(DIRECT_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as DirectFeedBundle;
+    const parsed = safeGetJson<DirectFeedBundle | null>(
+      DIRECT_CACHE_KEY,
+      null,
+      storage
+    );
     if (
       !parsed ||
       typeof parsed.fetchedAt !== 'string' ||
@@ -2482,16 +2488,10 @@ export function readDirectFeedsCache(
 
 export function writeDirectFeedsCache(
   bundle: DirectFeedBundle,
-  storage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined'
-    ? window.localStorage
-    : null
+  storage: Pick<Storage, 'setItem'> | null = getSafeLocalStorage()
 ): void {
   if (!storage) return;
-  try {
-    storage.setItem(DIRECT_CACHE_KEY, JSON.stringify(bundle));
-  } catch {
-    // Ignore storage quota issues
-  }
+  safeSetJson(DIRECT_CACHE_KEY, bundle, { storage, retryOnQuota: true });
 }
 
 /**
@@ -2620,27 +2620,24 @@ export interface BootstrapFeedResponse {
 }
 
 export function readInstantSnapshot(): InstantPortalSnapshot | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(INSTANT_SNAPSHOT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<InstantPortalSnapshot>;
-    if (
-      typeof parsed?.ts !== 'number' ||
-      Date.now() - parsed.ts > INSTANT_SNAPSHOT_MAX_AGE_MS
-    ) {
-      return null;
-    }
-    const news = Array.isArray(parsed.news) ? parsed.news : [];
-    const transfers = Array.isArray(parsed.transfers) ? parsed.transfers : [];
-    const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
-    if (news.length === 0 && transfers.length === 0 && matches.length === 0) {
-      return null;
-    }
-    return { ts: parsed.ts, news, transfers, matches };
-  } catch {
+  const parsed = safeGetJson<Partial<InstantPortalSnapshot> | null>(
+    INSTANT_SNAPSHOT_KEY,
+    null
+  );
+  if (
+    !parsed ||
+    typeof parsed.ts !== 'number' ||
+    Date.now() - parsed.ts > INSTANT_SNAPSHOT_MAX_AGE_MS
+  ) {
     return null;
   }
+  const news = Array.isArray(parsed.news) ? parsed.news : [];
+  const transfers = Array.isArray(parsed.transfers) ? parsed.transfers : [];
+  const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+  if (news.length === 0 && transfers.length === 0 && matches.length === 0) {
+    return null;
+  }
+  return { ts: parsed.ts, news, transfers, matches };
 }
 
 export function writeInstantSnapshot(input: {
@@ -2648,7 +2645,6 @@ export function writeInstantSnapshot(input: {
   transfers: TransferRumor[];
   matches: MatchPick[];
 }): void {
-  if (typeof window === 'undefined') return;
   if (
     input.news.length === 0 &&
     input.transfers.length === 0 &&
@@ -2656,26 +2652,17 @@ export function writeInstantSnapshot(input: {
   ) {
     return;
   }
-  try {
-    const payload: InstantPortalSnapshot = {
-      ts: Date.now(),
-      news: input.news.slice(0, 40),
-      transfers: input.transfers.slice(0, 25),
-      matches: input.matches.slice(0, 30),
-    };
-    window.localStorage.setItem(INSTANT_SNAPSHOT_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota errors
-  }
+  const payload: InstantPortalSnapshot = {
+    ts: Date.now(),
+    news: input.news.slice(0, 40),
+    transfers: input.transfers.slice(0, 25),
+    matches: input.matches.slice(0, 30),
+  };
+  safeSetJson(INSTANT_SNAPSHOT_KEY, payload, { retryOnQuota: true });
 }
 
 export function clearInstantSnapshot(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(INSTANT_SNAPSHOT_KEY);
-  } catch {
-    // Ignore storage errors
-  }
+  safeRemoveItem(INSTANT_SNAPSHOT_KEY);
 }
 
 function formatAgoFromMinutes(mins: number): { pl: string; en: string } {

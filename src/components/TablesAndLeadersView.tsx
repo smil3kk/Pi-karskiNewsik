@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -38,9 +38,11 @@ import {
   sortLeagueLeadersByCategory,
   TABLES_LEADERS_LEAGUES,
 } from '../../services/standingsEngine';
+import { isAbortError } from '../utils/safeStorage';
 import { LeagueLogo } from './LeagueLogo';
 import { TeamCrest } from './TeamCrest';
 import { AppleSegmentedControl } from './ui/AppleSegmentedControl';
+import { SectionErrorBoundary } from './ui/SectionErrorBoundary';
 import { Shimmer } from './ui/Skeletons';
 import { ClubStatsModal } from './modals/ClubStatsModal';
 import { PlayerStatsModal } from './modals/PlayerStatsModal';
@@ -227,15 +229,32 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
     null
   );
 
-  // Lazy load Standings for activeLeagueId (10-min localStorage cache)
+  const standingsReqSeqRef = useRef(0);
+  const standingsControllerRef = useRef<AbortController | null>(null);
+  const leadersReqSeqRef = useRef(0);
+  const leadersControllerRef = useRef<AbortController | null>(null);
+
+  // Lazy load Standings for activeLeagueId (10-min localStorage cache, AbortController guarded)
   const loadStandings = useCallback(
-    async (leagueId: Exclude<LeagueId, 'all'>, forceRefresh = false) => {
+    async (
+      leagueId: Exclude<LeagueId, 'all'>,
+      forceRefresh = false,
+      externalController?: AbortController
+    ) => {
       const slug = getTablesLeagueSlug(leagueId);
+      standingsControllerRef.current?.abort();
+      const controller = externalController ?? new AbortController();
+      standingsControllerRef.current = controller;
+      const seq = ++standingsReqSeqRef.current;
+
       if (!forceRefresh && slug) {
         const cached = readLiveStandingsCache(slug);
         if (cached) {
-          setStandingsByLeague((prev) => ({ ...prev, [leagueId]: cached }));
-          setStandingsError(null);
+          if (standingsReqSeqRef.current === seq && !controller.signal.aborted) {
+            setStandingsByLeague((prev) => ({ ...prev, [leagueId]: cached }));
+            setStandingsError(null);
+            setLoadingStandings(false);
+          }
           return;
         }
       }
@@ -243,7 +262,13 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
       setLoadingStandings(true);
       setStandingsError(null);
       try {
-        const data = await fetchLiveLeagueStandings(leagueId, { forceRefresh });
+        const data = await fetchLiveLeagueStandings(leagueId, {
+          forceRefresh,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || standingsReqSeqRef.current !== seq) {
+          return;
+        }
         setStandingsByLeague((prev) => ({ ...prev, [leagueId]: data }));
         if (!data || data.entries.length === 0) {
           setStandingsError(
@@ -252,37 +277,74 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
               : 'Full standings are not available for this league on ESPN.'
           );
         }
-      } catch {
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          standingsReqSeqRef.current !== seq ||
+          isAbortError(err)
+        ) {
+          return;
+        }
         setStandingsError(
           lang === 'pl'
             ? 'Nie udało się pobrać tabeli z ESPN.'
             : 'Could not load standings from ESPN.'
         );
       } finally {
-        setLoadingStandings(false);
+        if (!controller.signal.aborted && standingsReqSeqRef.current === seq) {
+          setLoadingStandings(false);
+        }
       }
     },
     [lang]
   );
 
-  // Lazy load Leaders ONLY when Królowie Ligi tab or Club modal requests it (30-min cache)
+  // Lazy load Leaders ONLY when Królowie Ligi tab or Club modal requests it (30-min cache, AbortController guarded)
   const loadLeaders = useCallback(
-    async (leagueId: Exclude<LeagueId, 'all'>, forceRefresh = false) => {
+    async (
+      leagueId: Exclude<LeagueId, 'all'>,
+      forceRefresh = false,
+      externalController?: AbortController
+    ) => {
       const slug = getTablesLeagueSlug(leagueId);
+      leadersControllerRef.current?.abort();
+      const controller = externalController ?? new AbortController();
+      leadersControllerRef.current = controller;
+      const seq = ++leadersReqSeqRef.current;
+
       if (!forceRefresh && slug) {
         const cached = readLeagueLeadersCache(slug);
         if (cached) {
-          setLeadersByLeague((prev) => ({ ...prev, [leagueId]: cached }));
+          if (leadersReqSeqRef.current === seq && !controller.signal.aborted) {
+            setLeadersByLeague((prev) => ({ ...prev, [leagueId]: cached }));
+            setLoadingLeaders(false);
+          }
           return;
         }
       }
 
       setLoadingLeaders(true);
       try {
-        const data = await fetchLeagueLeaders(leagueId, { forceRefresh });
+        const data = await fetchLeagueLeaders(leagueId, {
+          forceRefresh,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || leadersReqSeqRef.current !== seq) {
+          return;
+        }
         setLeadersByLeague((prev) => ({ ...prev, [leagueId]: data }));
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          leadersReqSeqRef.current !== seq ||
+          isAbortError(err)
+        ) {
+          return;
+        }
       } finally {
-        setLoadingLeaders(false);
+        if (!controller.signal.aborted && leadersReqSeqRef.current === seq) {
+          setLoadingLeaders(false);
+        }
       }
     },
     []
@@ -291,6 +353,8 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
   // Fetch standings lazily on league switch
   useEffect(() => {
     if (Object.prototype.hasOwnProperty.call(standingsByLeague, activeLeagueId)) {
+      standingsControllerRef.current?.abort();
+      setLoadingStandings(false);
       const existing = standingsByLeague[activeLeagueId];
       if (existing && existing.entries.length > 0) {
         setStandingsError(null);
@@ -303,14 +367,26 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
       }
       return;
     }
-    void loadStandings(activeLeagueId, false);
+    const controller = new AbortController();
+    void loadStandings(activeLeagueId, false, controller);
+    return () => {
+      controller.abort();
+    };
   }, [activeLeagueId, standingsByLeague, loadStandings, lang]);
 
   // Fetch leaders lazily ONLY when user opens Królowie Ligi (or ClubStatsModal)
   useEffect(() => {
     if (innerMode !== 'leaders' && !selectedClub) return;
-    if (leadersByLeague[activeLeagueId]) return;
-    void loadLeaders(activeLeagueId, false);
+    if (leadersByLeague[activeLeagueId]) {
+      leadersControllerRef.current?.abort();
+      setLoadingLeaders(false);
+      return;
+    }
+    const controller = new AbortController();
+    void loadLeaders(activeLeagueId, false, controller);
+    return () => {
+      controller.abort();
+    };
   }, [innerMode, selectedClub, activeLeagueId, leadersByLeague, loadLeaders]);
 
   const activeLeagueMeta =
@@ -1082,37 +1158,51 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
       )}
 
       {/* CLUB STATS MODAL */}
-      <ClubStatsModal
-        row={selectedClub}
-        leagueId={activeLeagueId}
-        leagueName={activeLeagueMeta.name[lang]}
-        leagueLogoUrl={activeStandings?.leagueLogoUrl}
-        lang={lang}
-        picks={picks}
-        leaguePlayers={activeLeadersData?.players ?? []}
-        followedClubIds={followedClubIds}
-        onToggleFollowClub={onToggleFollowClub}
-        onSelectPlayer={(player) => {
-          setSelectedClub(null);
-          setSelectedPlayer(player);
-        }}
-        onOpenMatch={onOpenMatch}
-        onClose={() => setSelectedClub(null)}
-      />
+      <SectionErrorBoundary
+        compact
+        sectionName="Statystyki klubu"
+        resetKey={selectedClub?.teamId ?? 'none'}
+        onReset={() => setSelectedClub(null)}
+      >
+        <ClubStatsModal
+          row={selectedClub}
+          leagueId={activeLeagueId}
+          leagueName={activeLeagueMeta.name[lang]}
+          leagueLogoUrl={activeStandings?.leagueLogoUrl}
+          lang={lang}
+          picks={picks}
+          leaguePlayers={activeLeadersData?.players ?? []}
+          followedClubIds={followedClubIds}
+          onToggleFollowClub={onToggleFollowClub}
+          onSelectPlayer={(player) => {
+            setSelectedClub(null);
+            setSelectedPlayer(player);
+          }}
+          onOpenMatch={onOpenMatch}
+          onClose={() => setSelectedClub(null)}
+        />
+      </SectionErrorBoundary>
 
       {/* PLAYER STATS MODAL */}
-      <PlayerStatsModal
-        player={selectedPlayer}
-        leagueId={activeLeagueId}
-        leagueName={activeLeagueMeta.name[lang]}
-        lang={lang}
-        clubRow={clubRowForSelectedPlayer}
-        onOpenClub={(club) => {
-          setSelectedPlayer(null);
-          setSelectedClub(club);
-        }}
-        onClose={() => setSelectedPlayer(null)}
-      />
+      <SectionErrorBoundary
+        compact
+        sectionName="Profil zawodnika"
+        resetKey={selectedPlayer?.athleteId ?? selectedPlayer?.name ?? 'none'}
+        onReset={() => setSelectedPlayer(null)}
+      >
+        <PlayerStatsModal
+          player={selectedPlayer}
+          leagueId={activeLeagueId}
+          leagueName={activeLeagueMeta.name[lang]}
+          lang={lang}
+          clubRow={clubRowForSelectedPlayer}
+          onOpenClub={(club) => {
+            setSelectedPlayer(null);
+            setSelectedClub(club);
+          }}
+          onClose={() => setSelectedPlayer(null)}
+        />
+      </SectionErrorBoundary>
     </section>
   );
 });

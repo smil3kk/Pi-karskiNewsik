@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type {
   Language,
@@ -12,6 +12,7 @@ import {
   fetchLeagueStandings,
   readStandingsCache,
 } from '../../services/directFeeds';
+import { isAbortError } from '../utils/safeStorage';
 import { LeagueLogo } from './LeagueLogo';
 import { TeamCrest } from './TeamCrest';
 import { Shimmer } from './ui/Skeletons';
@@ -57,17 +58,31 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
   >({});
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
+  const activeControllerRef = useRef<AbortController | null>(null);
 
   const loadStandings = useCallback(
-    async (leagueId: Exclude<LeagueId, 'all'>, forceRefresh = false) => {
+    async (
+      leagueId: Exclude<LeagueId, 'all'>,
+      forceRefresh = false,
+      externalController?: AbortController
+    ) => {
       const leagueMeta = STANDINGS_LEAGUES.find((l) => l.id === leagueId);
       const slug = leagueMeta?.espnSlug;
+
+      activeControllerRef.current?.abort();
+      const controller = externalController ?? new AbortController();
+      activeControllerRef.current = controller;
+      const seq = ++reqSeqRef.current;
 
       if (!forceRefresh && slug) {
         const cached = readStandingsCache(slug);
         if (cached) {
-          setStandingsByLeague((prev) => ({ ...prev, [leagueId]: cached }));
-          setErrorMsg(null);
+          if (reqSeqRef.current === seq && !controller.signal.aborted) {
+            setStandingsByLeague((prev) => ({ ...prev, [leagueId]: cached }));
+            setErrorMsg(null);
+            setIsLoading(false);
+          }
           return;
         }
       }
@@ -76,15 +91,21 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
       setErrorMsg(null);
       try {
         const data = await fetchLeagueStandings(leagueId, { forceRefresh });
+        if (controller.signal.aborted || reqSeqRef.current !== seq) return;
         if (!data || data.entries.length === 0) {
           setErrorMsg(t.empty);
         } else {
           setStandingsByLeague((prev) => ({ ...prev, [leagueId]: data }));
         }
-      } catch {
+      } catch (err) {
+        if (controller.signal.aborted || reqSeqRef.current !== seq || isAbortError(err)) {
+          return;
+        }
         setErrorMsg(t.errorTitle);
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted && reqSeqRef.current === seq) {
+          setIsLoading(false);
+        }
       }
     },
     [t.empty, t.errorTitle]
@@ -92,10 +113,16 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
 
   useEffect(() => {
     if (standingsByLeague[activeLeagueId]) {
+      activeControllerRef.current?.abort();
       setErrorMsg(null);
+      setIsLoading(false);
       return;
     }
-    void loadStandings(activeLeagueId, false);
+    const controller = new AbortController();
+    void loadStandings(activeLeagueId, false, controller);
+    return () => {
+      controller.abort();
+    };
   }, [activeLeagueId, standingsByLeague, loadStandings]);
 
   const activeData = standingsByLeague[activeLeagueId] ?? null;

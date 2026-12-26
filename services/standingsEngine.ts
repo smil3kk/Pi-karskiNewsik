@@ -405,10 +405,13 @@ export function writeLiveStandingsCache(
  */
 export async function fetchLiveLeagueStandings(
   leagueId: Exclude<LeagueId, 'all'>,
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; signal?: AbortSignal }
 ): Promise<LeagueStandings | null> {
   const slug = getTablesLeagueSlug(leagueId);
   if (!slug) return null;
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
 
   if (!options?.forceRefresh) {
     const cached = readLiveStandingsCache(slug);
@@ -419,6 +422,8 @@ export async function fetchLiveLeagueStandings(
   if (typeof window !== 'undefined') {
     try {
       const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 7500);
       try {
         const res = await fetch(
@@ -443,10 +448,18 @@ export async function fetchLiveLeagueStandings(
         }
       } finally {
         clearTimeout(timer);
+        options?.signal?.removeEventListener('abort', onExternalAbort);
       }
-    } catch {
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError');
+      }
       // Fall through to fetchJsonSafe
     }
+  }
+
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
   }
 
   // Fallback: fetchJsonSafe with direct + CORS proxy failover
@@ -454,6 +467,9 @@ export async function fetchLiveLeagueStandings(
     slug
   )}/standings`;
   const { data } = await fetchJsonSafe<EspnStandingsPayload>(espnUrl, 7000);
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   if (!data) return null;
 
   const parsed = parseEspnStandings(data, leagueId, slug);
@@ -722,9 +738,12 @@ export function writeLeagueLeadersCache(
  */
 export async function fetchLeagueLeaders(
   leagueId: Exclude<LeagueId, 'all'>,
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; signal?: AbortSignal }
 ): Promise<LeagueLeadersData> {
   const slug = getTablesLeagueSlug(leagueId) ?? 'eng.1';
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
 
   if (!options?.forceRefresh) {
     const cached = readLeagueLeadersCache(slug);
@@ -742,6 +761,8 @@ export async function fetchLeagueLeaders(
   if (typeof window !== 'undefined') {
     try {
       const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 11000);
       try {
         const res = await fetch(
@@ -795,10 +816,18 @@ export async function fetchLeagueLeaders(
         }
       } finally {
         clearTimeout(timer);
+        options?.signal?.removeEventListener('abort', onExternalAbort);
       }
-    } catch {
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError');
+      }
       // Fall through to fetchJsonSafe
     }
+  }
+
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
   }
 
   // Fallback: direct ESPN byathlete endpoint via fetchJsonSafe
@@ -806,6 +835,9 @@ export async function fetchLeagueLeaders(
     slug
   )}/statistics/byathlete?region=us&lang=en&contentorigin=espn&isqualified=false&page=1&limit=50&sort=offensive.totalGoals:desc`;
   const { data } = await fetchJsonSafe<EspnByAthletePayload>(byAthleteUrl, 7000);
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   if (data) {
     const parsed = parseEspnByAthletePayload(data, leagueId, slug);
     if (parsed && parsed.players.length > 0) {

@@ -466,10 +466,12 @@ export const StatsPicksView = memo(function StatsPicksView({
     };
   }, []);
 
-  // Hydrate cached deep analytics + cleanly prefetch top 14 featured matches (only if not shared from App)
+  // Hydrate cached deep analytics + cleanly prefetch top featured matches (only if not shared from App)
+  const analyticsPrefetchSeqRef = useRef(0);
   useEffect(() => {
     if (sharedAnalyticsMap || picks.length === 0) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const seq = ++analyticsPrefetchSeqRef.current;
 
     const cachedInitial: Record<string, MatchMathAnalytics> = {};
     for (const p of picks) {
@@ -485,14 +487,16 @@ export const StatsPicksView = memo(function StatsPicksView({
     void prefetchTopMatchesAnalytics(
       picks,
       (matchId, analytics) => {
-        if (cancelled) return;
+        if (controller.signal.aborted || analyticsPrefetchSeqRef.current !== seq) {
+          return;
+        }
         setDeepAnalyticsMap((prev) => ({ ...prev, [matchId]: analytics }));
       },
-      14
+      3
     );
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [picks, sharedAnalyticsMap]);
 

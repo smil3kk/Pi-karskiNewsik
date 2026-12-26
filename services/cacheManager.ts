@@ -17,6 +17,14 @@ import { MATH_ANALYTICS_CACHE_PREFIX } from './mathAnalytics';
 import { STUDIO_AI_CACHE_KEY } from './appleGraphicGenerator';
 import { VIDEO_HIGHLIGHTS_CACHE_KEY } from './videoHighlights';
 import { LINEUPS_CACHE_KEY } from './lineupsEngine';
+import {
+  getSafeLocalStorage,
+  safeGetItem,
+  safeGetJson,
+  safeSetItem,
+  safeSetJson,
+  type StorageLike,
+} from '../src/utils/safeStorage';
 
 export const USER_CLUBS_STORAGE_KEY = 'pitchpulse_followed_clubs_v1';
 export const USER_KEYWORDS_STORAGE_KEY = 'pitchpulse_tracked_keywords_v1';
@@ -47,14 +55,8 @@ export interface PortalCacheStatus {
   totalCacheKb: number;
 }
 
-type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
-
 function resolveStorage(custom?: StorageLike): StorageLike | null {
-  if (custom) return custom;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
-  }
-  return null;
+  return getSafeLocalStorage(custom);
 }
 
 /**
@@ -248,17 +250,11 @@ export function readStoredStringList(
 ): string[] {
   const store = resolveStorage(customStorage);
   if (!store) return fallback;
-  try {
-    const raw = store.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
-      return parsed;
-    }
-    return fallback;
-  } catch {
-    return fallback;
+  const parsed = safeGetJson<unknown>(key, null, store);
+  if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+    return parsed;
   }
+  return fallback;
 }
 
 export function writeStoredStringList(
@@ -268,23 +264,15 @@ export function writeStoredStringList(
 ): void {
   const store = resolveStorage(customStorage);
   if (!store) return;
-  try {
-    store.setItem(key, JSON.stringify(values));
-  } catch {
-    // Ignore storage quota errors
-  }
+  safeSetJson(key, values, { storage: store, retryOnQuota: true });
 }
 
 export function readStoredThemeMode(customStorage?: StorageLike): ThemeMode {
   const store = resolveStorage(customStorage);
   if (!store) return 'dark';
-  try {
-    const raw = store.getItem(USER_THEME_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark') return raw;
-    return 'dark';
-  } catch {
-    return 'dark';
-  }
+  const raw = safeGetItem(USER_THEME_STORAGE_KEY, store);
+  if (raw === 'light' || raw === 'dark') return raw;
+  return 'dark';
 }
 
 export function writeStoredThemeMode(
@@ -293,11 +281,10 @@ export function writeStoredThemeMode(
 ): void {
   const store = resolveStorage(customStorage);
   if (!store) return;
-  try {
-    store.setItem(USER_THEME_STORAGE_KEY, theme);
-  } catch {
-    // Ignore storage quota errors
-  }
+  safeSetItem(USER_THEME_STORAGE_KEY, theme, {
+    storage: store,
+    retryOnQuota: true,
+  });
 }
 
 export function readStoredNewsViewMode(
@@ -305,13 +292,9 @@ export function readStoredNewsViewMode(
 ): NewsLayoutMode {
   const store = resolveStorage(customStorage);
   if (!store) return 'grid';
-  try {
-    const raw = store.getItem(USER_NEWS_VIEW_MODE_STORAGE_KEY);
-    if (raw === 'grid' || raw === 'list') return raw;
-    return 'grid';
-  } catch {
-    return 'grid';
-  }
+  const raw = safeGetItem(USER_NEWS_VIEW_MODE_STORAGE_KEY, store);
+  if (raw === 'grid' || raw === 'list') return raw;
+  return 'grid';
 }
 
 export function writeStoredNewsViewMode(
@@ -320,9 +303,8 @@ export function writeStoredNewsViewMode(
 ): void {
   const store = resolveStorage(customStorage);
   if (!store) return;
-  try {
-    store.setItem(USER_NEWS_VIEW_MODE_STORAGE_KEY, mode);
-  } catch {
-    // Ignore storage quota errors
-  }
+  safeSetItem(USER_NEWS_VIEW_MODE_STORAGE_KEY, mode, {
+    storage: store,
+    retryOnQuota: true,
+  });
 }
