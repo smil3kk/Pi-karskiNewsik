@@ -433,11 +433,16 @@ const TransferGridCard = memo(function TransferGridCard({
     primaryClubId ? CLUBS_BY_ID[primaryClubId]?.primaryColor : undefined
   );
 
-  const effectiveScore =
-    compactStatus === 'official'
-      ? Math.max(item.reliability, 9)
-      : item.reliability;
-  const activeBars = effectiveScore >= 8 ? 3 : effectiveScore >= 5 ? 2 : 1;
+  const hasTier1Insider =
+    (item.matchedJournalists ?? []).some((j) => /romano|ornstein/i.test(j)) ||
+    /\b(?:romano|ornstein|bbc\s*sport|sky\s*sports)\b/i.test(item.sourceName);
+  const isHighConfidence =
+    compactStatus === 'official' ||
+    item.reliabilityTier === 'confirmed' ||
+    item.status === 'confirmed' ||
+    item.reliability >= 8 ||
+    (hasTier1Insider && item.reliability >= 7);
+  const activeBars = isHighConfidence ? 3 : item.reliability >= 5 ? 2 : 1;
   const tierLabel =
     activeBars === 3
       ? lang === 'pl'
@@ -548,6 +553,7 @@ const TransferGridCard = memo(function TransferGridCard({
               data-testid="transfer-reliability-pill"
               data-reliability-tier={activeBars}
               title={`${tierLabel} (${item.reliability}/10)`}
+              aria-label={`${t.transfers.reliabilityMeter}: ${tierLabel} (${item.reliability}/10)`}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0C12]/82 border border-white/15 text-white text-[10.5px] font-bold whitespace-nowrap shrink-0"
             >
               <span

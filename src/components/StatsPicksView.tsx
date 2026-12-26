@@ -178,8 +178,10 @@ function BroadcastCenterPill({
           </span>
           {isGoalFlash && (
             <span
+              role="status"
+              aria-live="polite"
               data-testid="live-goal-flash-pill"
-              className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 animate-pulse whitespace-nowrap"
+              className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 motion-safe:animate-pulse whitespace-nowrap"
             >
               {lang === 'pl' ? 'GOL!' : 'GOAL!'}
             </span>

@@ -160,8 +160,28 @@ function downloadMatchIcsReminder(params: {
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return true;
+}
+
+function formatStoryMatchDatePl(kickoffIso?: string): string | undefined {
+  if (!kickoffIso) return undefined;
+  const d = new Date(kickoffIso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Warsaw',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).formatToParts(d);
+    const day = parts.find((p) => p.type === 'day')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const year = parts.find((p) => p.type === 'year')?.value;
+    return day && month && year ? `${day}.${month}.${year}` : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface VerifiedMatchHighlight {
@@ -1418,119 +1438,6 @@ export function MatchAnalyticsModal({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {isLiveOrFinished && (
-                <button
-                  type="button"
-                  data-testid="match-sheet-share-story-btn"
-                  disabled={isSharingStory}
-                  aria-label={
-                    lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
-                  }
-                  title={
-                    lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
-                  }
-                  onClick={() => {
-                    if (isSharingStory) return;
-                    setIsSharingStory(true);
-                    const cupDetail = formatCupScoreDetail({
-                      statusDetail: pick.statusDetail,
-                      homeShootoutScore: pick.homeShootoutScore,
-                      awayShootoutScore: pick.awayShootoutScore,
-                      isExtraTime: pick.isExtraTime,
-                      isPenalties: pick.isPenalties,
-                      lang: 'pl',
-                    });
-                    const storyStatus =
-                      effectiveMatchState === 'in'
-                        ? effectiveLiveClock && effectiveLiveClock !== "0'"
-                          ? `NA ŻYWO · ${effectiveLiveClock.trim()}`
-                          : 'NA ŻYWO'
-                        : 'KONIEC';
-                    const qs = new URLSearchParams({
-                      mode: 'match-story',
-                      home: home.name,
-                      away: away.name,
-                      homeScore: String(effectiveHomeScore ?? '0'),
-                      awayScore: String(effectiveAwayScore ?? '0'),
-                      competition: league?.name.pl ?? pick.leagueId,
-                      status: storyStatus,
-                      homeColor: homeBarColor,
-                      awayColor: awayBarColor,
-                      ...(cupDetail ? { cupDetail } : {}),
-                    });
-                    const ogUrl = `/api/og?${qs.toString()}`;
-
-                    void (async () => {
-                      try {
-                        const res = await fetch(ogUrl);
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        const blob = await res.blob();
-                        const file = new File([blob], 'velogoal-wynik.png', {
-                          type: blob.type || 'image/png',
-                        });
-
-                        if (
-                          typeof navigator !== 'undefined' &&
-                          typeof navigator.canShare === 'function' &&
-                          navigator.canShare({ files: [file] }) &&
-                          typeof navigator.share === 'function'
-                        ) {
-                          try {
-                            await navigator.share({
-                              files: [file],
-                              title: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name}`,
-                              text: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name} · velogoal.vercel.app`,
-                            });
-                            return;
-                          } catch (shareErr) {
-                            if (
-                              shareErr instanceof Error &&
-                              shareErr.name === 'AbortError'
-                            ) {
-                              return;
-                            }
-                            // Fall through to clean PNG download
-                          }
-                        }
-
-                        const blobUrl = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = blobUrl;
-                        a.download = 'velogoal-wynik.png';
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-                        onNotify?.(
-                          lang === 'pl'
-                            ? 'Pobrano kartę wyniku na Story (velogoal-wynik.png)'
-                            : 'Story result card downloaded (velogoal-wynik.png)',
-                          'sapphire'
-                        );
-                      } catch {
-                        onNotify?.(
-                          lang === 'pl'
-                            ? 'Nie udało się wygenerować karty wyniku.'
-                            : 'Could not generate result Story card.',
-                          'gold'
-                        );
-                      } finally {
-                        setIsSharingStory(false);
-                      }
-                    })();
-                  }}
-                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full bg-black/[0.045] hover:bg-[#0A84FF] dark:bg-white/[0.07] dark:hover:bg-[#0A84FF] border border-black/[0.07] dark:border-white/[0.11] hover:border-transparent text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-white inline-flex items-center gap-1.5 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-                >
-                  {isSharingStory ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}
-                  </span>
-                </button>
-              )}
               {isLiveOrFinished &&
                 (() => {
                   const headerGoalsHref = buildGoalSiteMatchUrl(
@@ -1722,14 +1629,15 @@ export function MatchAnalyticsModal({
             </div>
           </div>
 
-          {/* Compact 1-Line Broadcast TV Hint + 1-Click Calendar Reminder (.ics) Strip */}
+          {/* Compact 1-Line Broadcast TV Hint + 1-Click Calendar Reminder (.ics) / 9:16 Story Result Share Strip */}
           {(() => {
             const tvPl = getCompetitionMeta(pick.leagueId, pick.espnLeagueSlug)?.tvPl;
             const canDownloadIcs =
               !isLiveOrFinished &&
               Boolean(pick.kickoffIso) &&
               !Number.isNaN(Date.parse(pick.kickoffIso ?? ''));
-            if (!tvPl && !canDownloadIcs) return null;
+            const canShareStory = isLiveOrFinished;
+            if (!tvPl && !canDownloadIcs && !canShareStory) return null;
 
             return (
               <div
@@ -1748,36 +1656,152 @@ export function MatchAnalyticsModal({
                   )}
                 </div>
 
-                {canDownloadIcs && (
-                  <button
-                    type="button"
-                    data-testid="match-sheet-ics-btn"
-                    onClick={() => {
-                      const ok = downloadMatchIcsReminder({
-                        matchId: pick.id,
-                        homeName: home.name,
-                        awayName: away.name,
-                        leagueName: league?.name[lang] ?? pick.leagueId,
-                        kickoffIso: pick.kickoffIso,
-                        venue: pick.venue,
-                        tvPl,
-                        lang,
-                      });
-                      if (ok) {
-                        onNotify?.(
-                          lang === 'pl'
-                            ? 'Dodano przypomnienie do kalendarza (.ics)'
-                            : 'Calendar reminder downloaded (.ics)',
-                          'sapphire'
-                        );
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canDownloadIcs && (
+                    <button
+                      type="button"
+                      data-testid="match-sheet-ics-btn"
+                      onClick={() => {
+                        const ok = downloadMatchIcsReminder({
+                          matchId: pick.id,
+                          homeName: home.name,
+                          awayName: away.name,
+                          leagueName: league?.name[lang] ?? pick.leagueId,
+                          kickoffIso: pick.kickoffIso,
+                          venue: pick.venue,
+                          tvPl,
+                          lang,
+                        });
+                        if (ok) {
+                          onNotify?.(
+                            lang === 'pl'
+                              ? 'Dodano przypomnienie do kalendarza (.ics)'
+                              : 'Calendar reminder downloaded (.ics)',
+                            'sapphire'
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <span aria-hidden="true">📅</span>
+                      <span>{lang === 'pl' ? 'Przypomnij' : 'Remind me'}</span>
+                    </button>
+                  )}
+
+                  {canShareStory && (
+                    <button
+                      type="button"
+                      data-testid="match-sheet-share-story-btn"
+                      disabled={isSharingStory}
+                      aria-label={
+                        lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
                       }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span aria-hidden="true">📅</span>
-                    <span>{lang === 'pl' ? 'Przypomnij' : 'Remind me'}</span>
-                  </button>
-                )}
+                      title={
+                        lang === 'pl' ? 'Udostępnij wynik na Story' : 'Share result to Story'
+                      }
+                      onClick={() => {
+                        if (isSharingStory) return;
+                        setIsSharingStory(true);
+                        const cupDetail = formatCupScoreDetail({
+                          statusDetail: pick.statusDetail,
+                          homeShootoutScore: pick.homeShootoutScore,
+                          awayShootoutScore: pick.awayShootoutScore,
+                          isExtraTime: pick.isExtraTime,
+                          isPenalties: pick.isPenalties,
+                          lang: 'pl',
+                        });
+                        const storyStatus =
+                          effectiveMatchState === 'in'
+                            ? effectiveLiveClock && effectiveLiveClock !== "0'"
+                              ? `NA ŻYWO · ${effectiveLiveClock.trim()}`
+                              : 'NA ŻYWO'
+                            : 'KONIEC';
+                        const storyDate = formatStoryMatchDatePl(pick.kickoffIso);
+                        const qs = new URLSearchParams({
+                          mode: 'match-story',
+                          home: home.name,
+                          away: away.name,
+                          homeScore: String(effectiveHomeScore ?? '0'),
+                          awayScore: String(effectiveAwayScore ?? '0'),
+                          competition: league?.name.pl ?? pick.leagueId,
+                          status: storyStatus,
+                          homeColor: homeBarColor,
+                          awayColor: awayBarColor,
+                          ...(cupDetail ? { cupDetail } : {}),
+                          ...(storyDate ? { date: storyDate } : {}),
+                        });
+                        const ogUrl = `/api/og?${qs.toString()}`;
+
+                        void (async () => {
+                          try {
+                            const res = await fetch(ogUrl);
+                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                            const blob = await res.blob();
+                            const file = new File([blob], 'velogoal-wynik.png', {
+                              type: blob.type || 'image/png',
+                            });
+
+                            if (
+                              typeof navigator !== 'undefined' &&
+                              typeof navigator.canShare === 'function' &&
+                              navigator.canShare({ files: [file] }) &&
+                              typeof navigator.share === 'function'
+                            ) {
+                              try {
+                                await navigator.share({
+                                  files: [file],
+                                  title: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name}`,
+                                  text: `${home.name} ${effectiveHomeScore ?? '0'}:${effectiveAwayScore ?? '0'} ${away.name} · velogoal.vercel.app`,
+                                });
+                                return;
+                              } catch (shareErr) {
+                                if (
+                                  shareErr instanceof Error &&
+                                  shareErr.name === 'AbortError'
+                                ) {
+                                  return;
+                                }
+                                // Fall through to clean PNG download
+                              }
+                            }
+
+                            const blobUrl = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = blobUrl;
+                            a.download = 'velogoal-wynik.png';
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+                            onNotify?.(
+                              lang === 'pl'
+                                ? 'Pobrano kartę wyniku na Story (velogoal-wynik.png)'
+                                : 'Story result card downloaded (velogoal-wynik.png)',
+                              'sapphire'
+                            );
+                          } catch {
+                            onNotify?.(
+                              lang === 'pl'
+                                ? 'Nie udało się wygenerować karty wyniku.'
+                                : 'Could not generate result Story card.',
+                              'gold'
+                            );
+                          } finally {
+                            setIsSharingStory(false);
+                          }
+                        })();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                    >
+                      {isSharingStory ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Share2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })()}

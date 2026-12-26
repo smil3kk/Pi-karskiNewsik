@@ -884,11 +884,7 @@ export function ArticleReaderModal({
                                     className={`font-mono-num text-[10px] font-semibold ${mutedTextClasses}`}
                                   >
                                     {strictTldrBullets.length}{' '}
-                                    {lang === 'pl'
-                                      ? strictTldrBullets.length === 2
-                                        ? 'punkty'
-                                        : 'punkty'
-                                      : 'points'}
+                                    {lang === 'pl' ? 'punkty' : 'points'}
                                   </span>
                                 </div>
                                 <ul className="space-y-2.5">

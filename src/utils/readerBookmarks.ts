@@ -119,6 +119,9 @@ export function extractQuickSummaryBullets(
   ];
 }
 
+const ABBREVIATION_END_RE =
+  /(?:^|[\s(])(?:r|m\.in|np|ok|tj|tzw|ul|dr|prof|vs|mln|tys|godz|min|pkt|im|św|nr)\.$/i;
+
 /**
  * Extracts up to 3 crisp, deduplicated sentences from the article's displayed
  * summary/body for the "W skrócie (15 sek.)" box above article paragraphs.
@@ -129,14 +132,12 @@ export function extractStrictTldrBullets(
   article: NewsArticle,
   lang: Language
 ): string[] {
-  const combined = [
-    getArticleDisplayBody(article, lang),
-    getArticleDisplaySummary(article, lang),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const combined = (
+    getArticleDisplayBody(article, lang) ||
+    getArticleDisplaySummary(article, lang)
+  ).trim();
 
-  const rawSentences = combined
+  const rawParts = combined
     .replace(/\r\n/g, '\n')
     .split(/\n+|(?<=[.!?])\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ„"0-9])/)
     .map((s) =>
@@ -146,6 +147,19 @@ export function extractStrictTldrBullets(
         .trim()
     )
     .filter(Boolean);
+
+  // Re-join any split caused by common Polish/English abbreviations (e.g., "w 2026 r. Real...")
+  const rawSentences: string[] = [];
+  for (const part of rawParts) {
+    if (
+      rawSentences.length > 0 &&
+      ABBREVIATION_END_RE.test(rawSentences[rawSentences.length - 1])
+    ) {
+      rawSentences[rawSentences.length - 1] = `${rawSentences[rawSentences.length - 1]} ${part}`;
+    } else {
+      rawSentences.push(part);
+    }
+  }
 
   const unique: string[] = [];
   for (const raw of rawSentences) {

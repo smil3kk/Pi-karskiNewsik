@@ -1656,7 +1656,7 @@ function buildMatchStoryVNode(p: MatchStoryParams): VNode {
               color: '#94A3B8',
               letterSpacing: 0.6,
             },
-            `WYNIK NA ŻYWO · ${p.dateLabel}`
+            `${p.isLive ? 'WYNIK NA ŻYWO' : 'WYNIK KOŃCOWY'} · ${p.dateLabel}`
           ),
         ]
       ),
@@ -1702,6 +1702,10 @@ function buildMatchStoryVNode(p: MatchStoryParams): VNode {
 }
 
 function buildMatchStoryFallbackSvg(p: MatchStoryParams): string {
+  const footerCaption = `${p.isLive ? 'WYNIK NA ŻYWO' : 'WYNIK KOŃCOWY'} · ${p.dateLabel}`;
+  const cupDetailSvg = p.cupDetail
+    ? `\n  <text x="540" y="1028" text-anchor="middle" fill="#FFB340" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="800">${escapeXml(p.cupDetail)}</text>`
+    : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${STORY_HEIGHT}" viewBox="0 0 ${WIDTH} ${STORY_HEIGHT}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
@@ -1727,9 +1731,9 @@ function buildMatchStoryFallbackSvg(p: MatchStoryParams): string {
   <rect x="72" y="540" width="${WIDTH - 144}" height="820" rx="44" fill="rgba(10,14,24,0.86)" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
   <text x="540" y="640" text-anchor="middle" fill="${p.isLive ? '#FF6482' : '#CBD5E1'}" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="800">${escapeXml(p.status.toUpperCase())}</text>
   <text x="540" y="760" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="800">${escapeXml(p.home)}</text>
-  <text x="540" y="960" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="148" font-weight="900">${escapeXml(`${p.homeScore} : ${p.awayScore}`)}</text>
+  <text x="540" y="960" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="148" font-weight="900">${escapeXml(`${p.homeScore} : ${p.awayScore}`)}</text>${cupDetailSvg}
   <text x="540" y="1120" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="800">${escapeXml(p.away)}</text>
-  <text x="540" y="1260" text-anchor="middle" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="600">${escapeXml(p.dateLabel)}</text>
+  <text x="540" y="1260" text-anchor="middle" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="600">${escapeXml(footerCaption)}</text>
   <rect x="72" y="1670" width="${WIDTH - 144}" height="92" rx="30" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
   <text x="116" y="1726" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="800">@velogoal3k</text>
   <text x="964" y="1726" text-anchor="end" fill="#5AC8FA" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="700">velogoal.vercel.app</text>

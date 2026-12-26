@@ -411,12 +411,29 @@ const MARQUEE_TEAM_PATTERNS: RegExp[] = [
   /g[oó]rnik zabrze/i,
   /widzew/i,
   /cracovia/i,
+  // Saudi Pro League marquee clubs
+  /al[- ]?nassr/i,
+  /al[- ]?hilal/i,
+  /al[- ]?ittihad/i,
+  /al[- ]?ahli/i,
+  /al[- ]?qadsiah/i,
+  /al[- ]?shabab/i,
+  // MLS marquee clubs
+  /inter miami/i,
+  /\blafc\b|los angeles fc/i,
+  /la galaxy|los angeles galaxy/i,
+  /columbus crew/i,
+  /seattle sounders/i,
+  /atlanta united/i,
+  /new york city/i,
+  /new york red bulls/i,
+  /fc cincinnati/i,
 ];
 
 /**
  * Identifies high-profile "Big Matches" ("Tylko hity") across all leagues:
- * European Cups (UCL/UEL/UECL/Super Cup/CWC), Top-5 + Ekstraklasa + National Cup
- * fixtures involving major clubs, or head-to-head clashes between major clubs.
+ * European Cups (UCL/UEL/UECL/Super Cup/CWC), Top-5 + Ekstraklasa + Saudi Pro League + MLS
+ * + National Cup fixtures involving major clubs, or head-to-head clashes between major clubs.
  */
 export function isMarqueeMatch(
   homeTeamName: string,
@@ -436,7 +453,9 @@ export function isMarqueeMatch(
       leagueId === 'bundesliga' ||
       leagueId === 'serie-a' ||
       leagueId === 'ligue-1' ||
-      leagueId === 'ekstraklasa')
+      leagueId === 'ekstraklasa' ||
+      leagueId === 'saudi-pro-league' ||
+      leagueId === 'mls')
   ) {
     return true;
   }

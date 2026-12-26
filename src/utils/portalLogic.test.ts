@@ -29,6 +29,10 @@ import {
   type JournalSlip,
   type SlipLeg,
 } from './analyticalTools.ts';
+import { isMarqueeMatch } from './matchSchedule.ts';
+import { extractStrictTldrBullets } from './readerBookmarks.ts';
+import ogHandler from '../../api/og.ts';
+import type { NewsArticle } from '../types/portal.ts';
 
 test('mensFootballFilter rejects women leagues, URLs, and players while keeping men football', () => {
   assert.equal(
@@ -446,5 +450,103 @@ test('Vercel Hobby 12-function budget guard: api/ contains at most 9 serverless 
     `Vercel Hobby budget exceeded! Found ${totalServerlessFunctions} functions (max 9): ${serverlessFiles.join(', ')}`
   );
 });
+
+test('isMarqueeMatch identifies European Cups plus Top-5, Ekstraklasa, Saudi Pro League, and MLS marquee fixtures', () => {
+  assert.equal(isMarqueeMatch('Brest', 'Sturm Graz', 'ucl'), true);
+  assert.equal(isMarqueeMatch('Arsenal', 'Fulham', 'premier-league'), true);
+  assert.equal(isMarqueeMatch('Lech Poznań', 'Piast Gliwice', 'ekstraklasa'), true);
+  assert.equal(isMarqueeMatch('Al-Nassr', 'Al-Fateh', 'saudi-pro-league'), true);
+  assert.equal(isMarqueeMatch('Inter Miami CF', 'Orlando City', 'mls'), true);
+  assert.equal(isMarqueeMatch('Brentford', 'Fulham', 'premier-league'), false);
+  assert.equal(isMarqueeMatch('Al-Fayha', 'Al-Riyadh', 'saudi-pro-league'), false);
+});
+
+test('extractStrictTldrBullets extracts up to 3 clean Polish sentences, preserves abbreviations, and hides <2-sentence blurbs', () => {
+  const baseArticle: NewsArticle = {
+    id: 'art-1',
+    leagueId: 'la-liga',
+    clubIds: ['real-madrid'],
+    category: 'news',
+    title: { pl: 'Real Madryt potwierdza decyzję', en: 'Real Madrid confirm decision' },
+    highlightWord: { pl: 'Real Madryt', en: 'Real Madrid' },
+    teaser: { pl: 'Nowa umowa dla lidera środka pola.', en: 'New deal for midfield leader.' },
+    summary: {
+      pl: 'W 2026 r. Real Madryt przygotowuje nową umowę dla lidera środka pola. Klub rozmawia m.in. z agentem zawodnika w sprawie przedłużenia kontraktu. Decyzja ma zapaść przed startem fazy pucharowej Ligi Mistrzów.',
+      en: 'In 2026 Real Madrid prepare a new deal.',
+    },
+    takeaways: { pl: [], en: [] },
+    sourceName: 'BBC Sport',
+    sourceUrl: 'https://www.bbc.co.uk/sport/football/123',
+    publishedAgo: { pl: '10 min temu', en: '10m ago' },
+    minutesAgo: 10,
+    imageAlt: { pl: '', en: '' },
+    isBreaking: false,
+    keywords: [],
+  };
+
+  const bullets = extractStrictTldrBullets(baseArticle, 'pl');
+  assert.equal(bullets.length, 3);
+  assert.ok(bullets[0].includes('2026 r. Real Madryt'));
+  assert.ok(bullets[1].includes('m.in. z agentem'));
+
+  const shortArticle: NewsArticle = {
+    ...baseArticle,
+    id: 'art-short',
+    summary: { pl: 'Jedno krótkie zdanie o wyniku dzisiejszego sparingu.', en: 'One short sentence.' },
+  };
+  assert.deepEqual(extractStrictTldrBullets(shortArticle, 'pl'), []);
+});
+
+test('api/og renders 9:16 match-story plus 4-slide daily4 and 3-slide standard modes without regressions', async () => {
+  const invokeOg = async (url: string) => {
+    let statusCode = 0;
+    const headers: Record<string, string> = {};
+    let payload: Buffer | string = '';
+    const res = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      setHeader(name: string, value: string) {
+        headers[name.toLowerCase()] = value;
+      },
+      send(body: Buffer | string) {
+        payload = body;
+      },
+    };
+    await ogHandler({ url, headers: { host: 'velogoal.vercel.app' } }, res);
+    return { statusCode, headers, payload };
+  };
+
+  // 1. 9:16 match-story mode
+  const story = await invokeOg(
+    '/api/og?mode=match-story&home=Real+Madrid&away=Barcelona&homeScore=2&awayScore=1&competition=La+Liga&status=KONIEC&homeColor=%23FEBE10&awayColor=%23A50044&date=26.12.2026'
+  );
+  assert.equal(story.statusCode, 200);
+  assert.match(story.headers['content-type'] || '', /^image\/(png|jpeg|svg\+xml)/);
+  assert.ok(Buffer.byteLength(story.payload) > 500);
+
+  // 2. 4-slide daily4 mode (slides 1 and 4)
+  const daily1 = await invokeOg(
+    '/api/og?mode=daily4&slide=1&title=Hit+dnia+w+Lidze+Mistrzow&club=REAL+MADRYT'
+  );
+  assert.equal(daily1.statusCode, 200);
+  assert.match(daily1.headers['content-type'] || '', /^image\/(png|jpeg|svg\+xml)/);
+
+  const daily4 = await invokeOg('/api/og?mode=daily4&slide=4');
+  assert.equal(daily4.statusCode, 200);
+  assert.match(daily4.headers['content-type'] || '', /^image\/(png|jpeg|svg\+xml)/);
+
+  // 3. 3-slide standard mode (slides 1, 2, 3)
+  for (const slide of ['1', '2', '3']) {
+    const res = await invokeOg(
+      `/api/og?slide=${slide}&type=news&title=Arsenal+wygrywa+derby&description=Kanonierzy+dominowali+od+pierwszej+minuty.&club=ARSENAL`
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers['content-type'] || '', /^image\/(png|jpeg|svg\+xml)/);
+    assert.ok(Buffer.byteLength(res.payload) > 500);
+  }
+});
+
 
 
