@@ -177,6 +177,102 @@ export function buildRoundupOgImageUrls(input: {
   ];
 }
 
+export interface Daily4StoryInput {
+  title: string;
+  description?: string;
+  subtitle?: string;
+  club: string;
+  img?: string;
+  articleUrl?: string;
+  accent?: string;
+  sourceName?: string;
+}
+
+export function buildDaily4OgImageUrls(input: {
+  dateLabel: string;
+  stories: Daily4StoryInput[];
+  handle?: string;
+  baseUrl?: string;
+}): [string, string, string, string] {
+  const base = (input.baseUrl ?? getAppBaseUrl()).replace(/\/+$/, '');
+  const handle = (input.handle || '@velogoal3k').trim();
+  const dateLabel = input.dateLabel.trim();
+
+  const sanitizeUrl = (raw?: string, maxLen = 420): string => {
+    const trimmed = (raw || '').trim();
+    return trimmed && /^https?:\/\//i.test(trimmed) && trimmed.length <= maxLen ? trimmed : '';
+  };
+
+  const s1 = input.stories[0] || {
+    title: 'Najważniejszy temat piłkarski dnia',
+    description: 'Pełne statystyki i wyniki na żywo w serwisie VeloGoal.',
+    club: 'PIŁKA NOŻNA',
+  };
+
+  // Slide 1: Story #1 WOW Cover (full HD photo + articleUrl)
+  const slide1Qs = new URLSearchParams();
+  slide1Qs.set('mode', 'daily4');
+  slide1Qs.set('slide', '1');
+  slide1Qs.set('date', dateLabel);
+  slide1Qs.set('handle', handle);
+  slide1Qs.set('title', fitCleanText(s1.title, 110));
+  const heroSub = (s1.description || s1.subtitle || '').trim();
+  if (heroSub) slide1Qs.set('description', fitCleanText(heroSub, 125));
+  if (s1.club?.trim()) slide1Qs.set('club', truncateWords(s1.club, 28));
+  if (s1.accent && /^#[0-9a-f]{6}$/i.test(s1.accent.trim())) {
+    slide1Qs.set('accent', s1.accent.trim());
+  }
+  const heroImg = sanitizeUrl(s1.img, 450);
+  if (heroImg) slide1Qs.set('img', heroImg);
+  const heroArticleUrl = sanitizeUrl(s1.articleUrl, 450);
+  if (heroArticleUrl) slide1Qs.set('articleUrl', heroArticleUrl);
+
+  // Slides 2 & 3: 3 stacked boxes each (#2-#4 on Slide 2, #5-#7 on Slide 3)
+  const buildBoxSlideUrl = (slideNum: 2 | 3, slice: Daily4StoryInput[]): string => {
+    const qs = new URLSearchParams();
+    qs.set('mode', 'daily4');
+    qs.set('slide', String(slideNum));
+    qs.set('date', dateLabel);
+    qs.set('handle', handle);
+
+    for (let i = 0; i < 3; i += 1) {
+      const idx = i + 1;
+      const st = slice[i];
+      if (!st) continue;
+      qs.set(`t${idx}`, fitCleanText(st.title, 74));
+      const desc = (st.description || st.subtitle || st.title || '').trim();
+      qs.set(`d${idx}`, fitCleanText(desc, 116));
+      qs.set(`c${idx}`, truncateWords(st.club || 'PIŁKA NOŻNA', 26));
+      const imgUrl = sanitizeUrl(st.img, 360);
+      if (imgUrl) {
+        qs.set(`i${idx}`, imgUrl);
+      } else {
+        const artUrl = sanitizeUrl(st.articleUrl, 360);
+        if (artUrl) qs.set(`u${idx}`, artUrl);
+      }
+      if (st.accent && /^#[0-9a-f]{6}$/i.test(st.accent.trim())) {
+        qs.set(`a${idx}`, st.accent.trim());
+      }
+    }
+
+    return `${base}/api/og?${qs.toString()}`;
+  };
+
+  // Slide 4: Brand & Profiles promo (velogoal.vercel.app, @velogoal3k, velogoal6)
+  const slide4Qs = new URLSearchParams();
+  slide4Qs.set('mode', 'daily4');
+  slide4Qs.set('slide', '4');
+  slide4Qs.set('date', dateLabel);
+  slide4Qs.set('handle', handle);
+
+  return [
+    `${base}/api/og?${slide1Qs.toString()}`,
+    buildBoxSlideUrl(2, input.stories.slice(1, 4)),
+    buildBoxSlideUrl(3, input.stories.slice(4, 7)),
+    `${base}/api/og?${slide4Qs.toString()}`,
+  ];
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -738,6 +834,56 @@ export function buildRoundupCaption(input: {
     '👇 Który temat najmocniejszy? Daj znać w komentarzu!',
     '',
     '👉 Więcej na velogoal.vercel.app | TikTok: velogoal6',
+    '',
+    hashtags,
+  ].join('\n');
+}
+
+const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣'] as const;
+
+export function buildDaily4Caption(input: {
+  dateLabel: string;
+  stories: Daily4StoryInput[];
+}): string {
+  const picked = input.stories.slice(0, 7);
+  const tagSet = new Set<string>([
+    '#velogoal',
+    '#pilkanozna',
+    '#football',
+    '#transfery',
+    '#podsumowaniednia',
+    '#newsypilkarskie',
+  ]);
+  for (const story of picked) {
+    if (tagSet.size >= 8) break;
+    const clubTag = toHashtag(story.club);
+    if (
+      clubTag &&
+      clubTag !== '#pilkaeuropejska' &&
+      clubTag !== '#pilkanozna' &&
+      clubTag !== '#europatop' &&
+      clubTag !== '#velogoal'
+    ) {
+      tagSet.add(clubTag);
+    }
+  }
+  if (tagSet.size < 7) tagSet.add('#futbol');
+  if (tagSet.size < 8) tagSet.add('#sport');
+  const hashtags = Array.from(tagSet).slice(0, 8).join(' ');
+
+  const storyLines = picked.map((story, idx) => {
+    const num = DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`;
+    return `${num} ${fitCleanText(story.title, 115)}`;
+  });
+
+  return [
+    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${input.dateLabel})`,
+    '',
+    ...storyLines,
+    '',
+    'Który news dzisiaj najmocniejszy? Daj numer 1–7 w komentarzu! 👇',
+    '',
+    '👉 Wyniki, składy i gry na żywo: velogoal.vercel.app | TikTok: velogoal6',
     '',
     hashtags,
   ].join('\n');

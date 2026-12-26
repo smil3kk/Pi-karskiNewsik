@@ -1279,6 +1279,744 @@ function DailyPostCard({
   );
 }
 
+type Daily4SlideTab = 1 | 2 | 3 | 4;
+
+interface Daily4SlotDraft {
+  sourceId: string;
+  title: string;
+  description: string;
+  clubName: string;
+  imageUrl: string;
+  articleUrl?: string;
+  accentHex: string;
+  dirty?: boolean;
+}
+
+const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣'] as const;
+
+function getTodayPolishDateLocal(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Warsaw',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  return `${d}.${m}.${y}`;
+}
+
+function buildDaily4OgUrlLocal(
+  slide: Daily4SlideTab,
+  slots: Daily4SlotDraft[],
+  dateLabel: string,
+  mode: ExportMode
+): string {
+  const handle = mode === 'tiktok' ? TIKTOK_NAME : INSTAGRAM_HANDLE;
+  const qs = new URLSearchParams();
+  qs.set('mode', 'daily4');
+  qs.set('slide', String(slide));
+  qs.set('date', dateLabel);
+  qs.set('handle', handle);
+
+  const sanitizeUrl = (raw?: string, maxLen = 360): string => {
+    const trimmed = (raw || '').trim();
+    return trimmed && /^https?:\/\//i.test(trimmed) && trimmed.length <= maxLen ? trimmed : '';
+  };
+
+  if (slide === 1) {
+    const s1 = slots[0];
+    if (s1) {
+      qs.set('title', fitCleanTextLocal(s1.title, 110));
+      qs.set('description', fitCleanTextLocal(s1.description, 125));
+      qs.set('club', truncateWords(s1.clubName || 'PIŁKA NOŻNA', 28));
+      if (/^#[0-9a-f]{6}$/i.test(s1.accentHex)) qs.set('accent', s1.accentHex);
+      const img = sanitizeUrl(s1.imageUrl, 450);
+      if (img) qs.set('img', img);
+      const artUrl = sanitizeUrl(s1.articleUrl, 450);
+      if (artUrl) qs.set('articleUrl', artUrl);
+    }
+  } else if (slide === 2 || slide === 3) {
+    const slice = slide === 2 ? slots.slice(1, 4) : slots.slice(4, 7);
+    slice.forEach((st, i) => {
+      const idx = i + 1;
+      qs.set(`t${idx}`, fitCleanTextLocal(st.title, 74));
+      qs.set(`d${idx}`, fitCleanTextLocal(st.description || st.title, 116));
+      qs.set(`c${idx}`, truncateWords(st.clubName || 'PIŁKA NOŻNA', 26));
+      if (/^#[0-9a-f]{6}$/i.test(st.accentHex)) qs.set(`a${idx}`, st.accentHex);
+      const img = sanitizeUrl(st.imageUrl, 360);
+      if (img) {
+        qs.set(`i${idx}`, img);
+      } else {
+        const artUrl = sanitizeUrl(st.articleUrl, 360);
+        if (artUrl) qs.set(`u${idx}`, artUrl);
+      }
+    });
+  }
+
+  return `/api/og?${qs.toString()}`;
+}
+
+function buildDaily4CaptionLocal(
+  slots: Daily4SlotDraft[],
+  dateLabel: string,
+  mode: ExportMode
+): string {
+  const picked = slots.slice(0, 7);
+  const tagSet = new Set<string>([
+    '#velogoal',
+    '#pilkanozna',
+    '#football',
+    '#transfery',
+    '#podsumowaniednia',
+    '#newsypilkarskie',
+  ]);
+  for (const st of picked) {
+    if (tagSet.size >= 8) break;
+    const tag = toHashtag(st.clubName);
+    if (tag && tag !== '#pilkaeuropejska' && tag !== '#pilkanozna' && tag !== '#velogoal') {
+      tagSet.add(tag);
+    }
+  }
+  if (tagSet.size < 7) tagSet.add('#futbol');
+  if (tagSet.size < 8) tagSet.add('#sport');
+  const hashtags = Array.from(tagSet).slice(0, 8).join(' ');
+
+  const lines = [
+    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${dateLabel})`,
+    '',
+    ...picked.map(
+      (st, idx) => `${DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`} ${fitCleanTextLocal(st.title, 115)}`
+    ),
+    '',
+    'Który news dzisiaj najmocniejszy? Daj numer 1–7 w komentarzu! 👇',
+    '',
+    mode === 'tiktok'
+      ? `👉 Szukaj nas na TikToku: ${TIKTOK_NAME}`
+      : `👉 Wyniki, składy i gry na żywo: ${SITE_DOMAIN} | TikTok: ${TIKTOK_NAME}`,
+    '',
+    hashtags,
+  ];
+  const raw = lines.join('\n');
+  return mode === 'tiktok' ? sanitizeTikTokCaption(raw) : raw;
+}
+
+function pickInitialSevenRoundupSlots(pool: DailyPostItem[]): Daily4SlotDraft[] {
+  const chosen: DailyPostItem[] = [];
+  const seenIds = new Set<string>();
+
+  // Ensure Story #1 has a valid photo URL for the WOW cover
+  const heroWithPhoto = pool.find((item) => /^https?:\/\//i.test(item.imageUrl.trim()));
+  if (heroWithPhoto) {
+    chosen.push(heroWithPhoto);
+    seenIds.add(heroWithPhoto.id);
+  }
+
+  for (const item of pool) {
+    if (chosen.length >= 7) break;
+    if (seenIds.has(item.id)) continue;
+    chosen.push(item);
+    seenIds.add(item.id);
+  }
+
+  return chosen.slice(0, 7).map((item) => ({
+    sourceId: item.id,
+    title: item.title,
+    description: fitCleanTextLocal(item.subtitle || item.description || item.title, 125),
+    clubName: item.clubName,
+    imageUrl: item.imageUrl,
+    articleUrl: item.articleUrl,
+    accentHex: item.accentHex,
+    dirty: false,
+  }));
+}
+
+async function fetchSlideAsPngBlob(ogUrl: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(ogUrl);
+    if (!res.ok) return null;
+    const rawBlob = await res.blob();
+    if (rawBlob.type === 'image/png') return rawBlob;
+
+    // Convert JPEG from /api/og to genuine PNG via offscreen canvas
+    const objUrl = URL.createObjectURL(rawBlob);
+    try {
+      const img = await new Promise<HTMLImageElement | null>((resolve) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => resolve(null);
+        el.src = objUrl;
+      });
+      if (!img) return rawBlob;
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || 1080;
+      canvas.height = img.naturalHeight || 1350;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return rawBlob;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const pngBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/png')
+      );
+      return pngBlob || rawBlob;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function Daily4RoundupSection({
+  pool,
+  mode,
+  isPublishing,
+  isPublished,
+  status,
+  onPublish,
+  onNotify,
+}: {
+  pool: DailyPostItem[];
+  mode: ExportMode;
+  isPublishing: boolean;
+  isPublished: boolean;
+  status: {
+    state: 'idle' | 'publishing' | 'success' | 'error';
+    message?: string;
+    titles?: string[];
+  };
+  onPublish: (stories: Daily4SlotDraft[], caption: string) => Promise<void>;
+  onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
+}) {
+  const dateLabel = useMemo(() => getTodayPolishDateLocal(), []);
+  const [activeSlide, setActiveSlide] = useState<Daily4SlideTab>(1);
+  const [showEditor, setShowEditor] = useState(false);
+  const [slots, setSlots] = useState<Daily4SlotDraft[]>(() =>
+    pickInitialSevenRoundupSlots(pool)
+  );
+  const [debouncedSlots, setDebouncedSlots] = useState<Daily4SlotDraft[]>(slots);
+  const [caption, setCaption] = useState(() =>
+    buildDaily4CaptionLocal(pickInitialSevenRoundupSlots(pool), dateLabel, mode)
+  );
+  const [captionDirty, setCaptionDirty] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [isSharingNative, setIsSharingNative] = useState(false);
+
+  const canNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  // Populate initial 7 slots once pool arrives, and sync auto-translations for unedited slots
+  useEffect(() => {
+    if (pool.length === 0) return;
+    setSlots((prev) => {
+      if (prev.length < 7) {
+        return pickInitialSevenRoundupSlots(pool);
+      }
+      const byId = new Map(pool.map((p) => [p.id, p]));
+      let changed = false;
+      const next = prev.map((slot) => {
+        if (slot.dirty) return slot;
+        const fresh = byId.get(slot.sourceId);
+        if (!fresh) return slot;
+        const nextDesc = fitCleanTextLocal(
+          fresh.subtitle || fresh.description || fresh.title,
+          125
+        );
+        if (fresh.title !== slot.title || nextDesc !== slot.description) {
+          changed = true;
+          return {
+            ...slot,
+            title: fresh.title,
+            description: nextDesc,
+            clubName: fresh.clubName,
+            imageUrl: fresh.imageUrl,
+            articleUrl: fresh.articleUrl,
+            accentHex: fresh.accentHex,
+          };
+        }
+        return slot;
+      });
+      return changed ? next : prev;
+    });
+  }, [pool]);
+
+  // Debounce slot edits so live /api/og preview updates smoothly without hammering on keypress
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSlots(slots);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [slots]);
+
+  // Keep auto caption synced when slots or IG/TikTok mode changes unless manually edited
+  useEffect(() => {
+    if (!captionDirty && slots.length > 0) {
+      setCaption(buildDaily4CaptionLocal(slots, dateLabel, mode));
+    }
+  }, [slots, dateLabel, mode, captionDirty]);
+
+  const activePreviewUrl = useMemo(
+    () => buildDaily4OgUrlLocal(activeSlide, debouncedSlots, dateLabel, mode),
+    [activeSlide, debouncedSlots, dateLabel, mode]
+  );
+
+  useEffect(() => {
+    setPreviewLoading(true);
+    setPreviewError(false);
+  }, [activePreviewUrl]);
+
+  const handleSwapSlot = (slotIdx: number, newSourceId: string) => {
+    const picked = pool.find((p) => p.id === newSourceId);
+    if (!picked) return;
+    setSlots((prev) =>
+      prev.map((slot, idx) =>
+        idx === slotIdx
+          ? {
+              sourceId: picked.id,
+              title: picked.title,
+              description: fitCleanTextLocal(
+                picked.subtitle || picked.description || picked.title,
+                125
+              ),
+              clubName: picked.clubName,
+              imageUrl: picked.imageUrl,
+              articleUrl: picked.articleUrl,
+              accentHex: picked.accentHex,
+              dirty: true,
+            }
+          : slot
+      )
+    );
+  };
+
+  const handleEditSlotField = (
+    slotIdx: number,
+    field: 'title' | 'description',
+    value: string
+  ) => {
+    setSlots((prev) =>
+      prev.map((slot, idx) =>
+        idx === slotIdx ? { ...slot, [field]: value, dirty: true } : slot
+      )
+    );
+  };
+
+  const handleCopyCaption = async () => {
+    try {
+      const text = mode === 'tiktok' ? sanitizeTikTokCaption(caption) : caption;
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      onNotify?.(
+        mode === 'tiktok'
+          ? 'Skopiowano opis 7 newsów (TikTok)'
+          : 'Skopiowano opis 7 newsów (IG)',
+        'sapphire'
+      );
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onNotify?.('Nie udało się skopiować opisu', 'gold');
+    }
+  };
+
+  const handleDownloadAllFourPng = async () => {
+    if (isDownloadingAll) return;
+    setIsDownloadingAll(true);
+    try {
+      const prefix = mode === 'tiktok' ? 'velogoal-tiktok-daily4' : 'velogoal-ig-daily4';
+      for (const slideNum of [1, 2, 3, 4] as const) {
+        const url = buildDaily4OgUrlLocal(slideNum, slots, dateLabel, mode);
+        const blob = await fetchSlideAsPngBlob(url);
+        if (blob) {
+          const objUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = objUrl;
+          a.download = `${prefix}-slajd${slideNum}.png`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+        } else {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+        await new Promise((r) => window.setTimeout(r, 240));
+      }
+      onNotify?.('Pobrano 4 slajdy Podsumowania Dnia (PNG)', 'sapphire');
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  };
+
+  const handleShareFourNative = async () => {
+    if (isSharingNative) return;
+    setIsSharingNative(true);
+    try {
+      const prefix = mode === 'tiktok' ? 'velogoal-tiktok-daily4' : 'velogoal-ig-daily4';
+      const blobs = await Promise.all(
+        ([1, 2, 3, 4] as const).map((slideNum) =>
+          fetchSlideAsPngBlob(buildDaily4OgUrlLocal(slideNum, slots, dateLabel, mode))
+        )
+      );
+      const files = blobs
+        .map((b, i) =>
+          b ? new File([b], `${prefix}-slajd${i + 1}.png`, { type: 'image/png' }) : null
+        )
+        .filter((f): f is File => f !== null);
+
+      if (
+        files.length > 0 &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files })
+      ) {
+        try {
+          await navigator.share({
+            files,
+            title: `VeloGoal Podsumowanie Dnia (${dateLabel})`,
+          });
+          onNotify?.('Udostępniono 4 slajdy PNG', 'sapphire');
+          return;
+        } catch {
+          return;
+        }
+      }
+
+      await handleDownloadAllFourPng();
+    } finally {
+      setIsSharingNative(false);
+    }
+  };
+
+  const slideTabs: Array<{ id: Daily4SlideTab; label: string }> = [
+    { id: 1, label: 'Slajd 1: WOW' },
+    { id: 2, label: 'Slajd 2: Boxy 2–4' },
+    { id: 3, label: 'Slajd 3: Boxy 5–7' },
+    { id: 4, label: 'Slajd 4: Promo' },
+  ];
+
+  return (
+    <section
+      data-testid="daily4-roundup-section"
+      className="rounded-2xl bg-white/[0.04] border border-white/[0.11] p-4 space-y-4"
+    >
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold uppercase tracking-wider text-[#64D2FF]">
+              4 slajdy · 7 newsów · PL
+            </span>
+            {isPublished && (
+              <span
+                data-testid="daily-roundup-published-badge"
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-300"
+              >
+                ✓ Opublikowano
+              </span>
+            )}
+            <span className="text-[11px] text-slate-400">
+              Codzienny automat (15:00 UTC) + ręczny start
+            </span>
+          </div>
+          <h3 className="mt-1 text-sm sm:text-base font-bold text-white">
+            Podsumowanie Dnia (4 Slajdy / 7 Newsów)
+          </h3>
+          <p className="text-xs text-slate-400">
+            Slajd 1 WOW + 3 boxy (2–4) + 3 boxy (5–7) + promo ({SITE_DOMAIN} · {INSTAGRAM_HANDLE} ·{' '}
+            {TIKTOK_NAME})
+          </p>
+        </div>
+
+        <button
+          type="button"
+          data-testid="toggle-daily4-editor-btn"
+          onClick={() => setShowEditor((prev) => !prev)}
+          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.10] text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <span>{showEditor ? 'Ukryj edytor 7 newsów' : 'Edytuj / podmień 7 newsów'}</span>
+          {showEditor ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      {/* Main 2-Column Live Preview + Controls */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        {/* Left: 4-Slide Switcher + Live /api/og?mode=daily4 Preview */}
+        <div className="md:col-span-5 flex flex-col items-center gap-2.5">
+          <div className="w-full max-w-[320px] grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.09]">
+            {slideTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`daily4-tab-${tab.id}`}
+                onClick={() => setActiveSlide(tab.id)}
+                className={`min-h-[34px] px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  activeSlide === tab.id
+                    ? 'bg-[#0A84FF] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full max-w-[320px] rounded-xl overflow-hidden border border-white/[0.14] bg-[#080B12] aspect-[4/5] flex items-center justify-center">
+            {!previewError ? (
+              <img
+                src={activePreviewUrl}
+                alt={`Podgląd Slajd ${activeSlide}/4`}
+                onLoad={() => setPreviewLoading(false)}
+                onError={() => {
+                  setPreviewLoading(false);
+                  setPreviewError(true);
+                }}
+                className="w-full h-full object-contain block"
+              />
+            ) : (
+              <div className="p-4 text-center text-xs text-slate-400">
+                Podgląd slajdu {activeSlide}/4 wymaga serwera /api/og.
+              </div>
+            )}
+            {previewLoading && !previewError && (
+              <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                <Loader2 className="w-5 h-5 animate-spin text-[#5AC8FA]" />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Compact 7-News Summary + Caption + 1-Click Publish/Download/Share */}
+        <div className="md:col-span-7 flex flex-col gap-3 min-w-0">
+          {/* Compact 7-story overview chips */}
+          <div className="rounded-xl bg-black/30 border border-white/[0.08] p-3 space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Wybrane 7 newsów ({slots.length}/7)
+            </div>
+            {slots.length > 0 ? (
+              <ol className="space-y-1 text-xs text-slate-200">
+                {slots.map((st, idx) => (
+                  <li key={`${st.sourceId}-${idx}`} className="flex items-start gap-2 min-w-0">
+                    <span className="font-mono-num text-[11px] font-bold text-[#5AC8FA] shrink-0 mt-0.5">
+                      0{idx + 1}
+                    </span>
+                    <span className="truncate">{st.title}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-xs text-slate-400">
+                Automat dobierze 7 najlepszych newsów po kliknięciu publikacji.
+              </p>
+            )}
+          </div>
+
+          {/* Caption preview & editor */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-slate-400 block">
+              Opis Podsumowania (
+              {mode === 'tiktok' ? `TikTok · ${TIKTOK_NAME}` : `Instagram · ${INSTAGRAM_HANDLE}`})
+            </label>
+            <textarea
+              rows={5}
+              value={caption}
+              onChange={(e) => {
+                setCaption(e.target.value);
+                setCaptionDirty(true);
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-black/35 border border-white/[0.11] focus:border-[#0A84FF] outline-none text-xs text-slate-100 leading-relaxed resize-y"
+            />
+          </div>
+
+          {/* Action Buttons (Strict IG vs TikTok platform lock) */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+            <button
+              type="button"
+              data-testid="download-daily4-png-btn"
+              disabled={isDownloadingAll}
+              onClick={() => void handleDownloadAllFourPng()}
+              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] disabled:opacity-55 text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {isDownloadingAll ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Pobierz 4 slajdy PNG</span>
+            </button>
+
+            {canNativeShare && (
+              <button
+                type="button"
+                data-testid="share-daily4-native-btn"
+                disabled={isSharingNative}
+                onClick={() => void handleShareFourNative()}
+                className={`min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  mode === 'tiktok'
+                    ? 'bg-[#0A84FF] hover:bg-[#2997FF] text-white'
+                    : 'bg-white/[0.09] hover:bg-white/[0.16] text-white'
+                }`}
+              >
+                {isSharingNative ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Share2 className="w-4 h-4" />
+                )}
+                <span>Udostępnij na telefonie</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="copy-daily4-caption-btn"
+              onClick={() => void handleCopyCaption()}
+              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              {copied ? (
+                <Check className="w-4 h-4 text-[#30D158]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>
+                {copied
+                  ? 'Skopiowano!'
+                  : mode === 'tiktok'
+                    ? 'Kopiuj opis TikTok'
+                    : 'Kopiuj opis IG'}
+              </span>
+            </button>
+
+            {mode === 'instagram' && (
+              <button
+                type="button"
+                data-testid="publish-daily-roundup-btn"
+                disabled={status.state === 'publishing' || isPublishing || isPublished}
+                onClick={() => void onPublish(slots, caption)}
+                className={`w-full sm:w-auto sm:ml-auto min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shrink-0 ${
+                  isPublished
+                    ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 cursor-default'
+                    : 'bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 disabled:cursor-wait text-white cursor-pointer'
+                }`}
+              >
+                {status.state === 'publishing' || isPublishing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Publikuję 4 slajdy na IG...</span>
+                  </>
+                ) : isPublished ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>✓ Opublikowano</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    <span>Wrzuć 4-slajdowe Podsumowanie na IG ({INSTAGRAM_HANDLE})</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Optional Inline Editor to Swap or Edit Any of the 7 Stories */}
+      {showEditor && slots.length > 0 && (
+        <div
+          data-testid="daily4-stories-editor"
+          className="rounded-xl bg-black/30 border border-white/[0.09] p-3.5 space-y-3"
+        >
+          <div className="text-xs font-bold text-white">
+            Edytuj lub podmień dowolny z 7 newsów (podgląd aktualizuje się automatycznie)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {slots.map((slot, idx) => (
+              <div
+                key={`slot-edit-${idx}`}
+                className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#64D2FF]">
+                    #{idx + 1} · {idx === 0 ? 'Slajd 1 (WOW)' : idx <= 3 ? 'Slajd 2' : 'Slajd 3'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 truncate max-w-[140px]">
+                    {slot.clubName}
+                  </span>
+                </div>
+                {pool.length > 0 && (
+                  <select
+                    value={slot.sourceId}
+                    onChange={(e) => handleSwapSlot(idx, e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#181B26] border border-white/[0.12] text-[11px] text-slate-200 outline-none focus:border-[#0A84FF]"
+                  >
+                    {pool.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        [{opt.clubName}] {opt.title.slice(0, 68)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="text"
+                  value={slot.title}
+                  onChange={(e) => handleEditSlotField(idx, 'title', e.target.value)}
+                  placeholder="Nagłówek"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/[0.11] focus:border-[#0A84FF] outline-none text-xs font-semibold text-white"
+                />
+                <input
+                  type="text"
+                  value={slot.description}
+                  onChange={(e) => handleEditSlotField(idx, 'description', e.target.value)}
+                  placeholder="Krótki konkretny opis"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/[0.11] focus:border-[#0A84FF] outline-none text-[11px] text-slate-200"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Publish Status Feedback */}
+      {status.state === 'publishing' && status.message && (
+        <div className="rounded-xl bg-[#0A84FF]/12 border border-[#0A84FF]/30 px-3.5 py-2.5 text-xs text-[#93C5FD] flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+          <span>{status.message}</span>
+        </div>
+      )}
+
+      {status.state === 'success' && status.message && (
+        <div
+          data-testid="daily-roundup-success"
+          className="rounded-xl bg-[#30D158]/14 border border-[#30D158]/40 px-3.5 py-2.5 text-xs text-[#86EFAC] space-y-1"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#30D158]" />
+            <span>{status.message}</span>
+          </div>
+          {status.titles && status.titles.length > 0 && (
+            <ul className="pl-6 list-disc text-[11px] text-[#BBF7D0]/90 space-y-0.5">
+              {status.titles.map((t, idx) => (
+                <li key={idx}>{t}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {status.state === 'error' && status.message && (
+        <div
+          data-testid="daily-roundup-error"
+          className="rounded-xl bg-[#FF453A]/14 border border-[#FF453A]/40 px-3.5 py-2.5 text-xs text-[#FCA5A5] flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 text-[#FF6961] mt-0.5" />
+          <span className="break-words">{status.message}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AdminStudioModal({
   isOpen,
   lang,
@@ -1412,7 +2150,7 @@ export function AdminStudioModal({
     let cancelled = false;
 
     const pendingArticles = rankedArticles
-      .slice(0, 6)
+      .slice(0, 10)
       .filter((a) => !translatedArticlesMap[a.id] && articleNeedsTranslation(a, 'pl'));
     const pendingTransfers = rankedTransfers
       .slice(0, 4)
@@ -1639,6 +2377,11 @@ export function AdminStudioModal({
     return combined.slice(0, 5);
   }, [newsItems, transferItems, matchItems]);
 
+  const dailyRoundupPool = useMemo<DailyPostItem[]>(
+    () => [...newsItems, ...transferItems],
+    [newsItems, transferItems]
+  );
+
   const allManualItems = useMemo<DailyPostItem[]>(
     () => [...newsItems, ...transferItems, ...matchItems],
     [newsItems, transferItems, matchItems]
@@ -1728,91 +2471,116 @@ export function AdminStudioModal({
     onNotify?.('Wylogowano z Admin Studio', 'sapphire');
   }, [onNotify]);
 
-  const handlePublishDailyRoundup = useCallback(async () => {
-    const lockKey = 'daily-roundup';
-    if (roundupStatus.state === 'publishing' || publishedIds.has(lockKey)) return;
-    if (!handleTryAcquirePublishLock(lockKey)) return;
+  const handlePublishDailyRoundup = useCallback(
+    async (customSlots: Daily4SlotDraft[], customCaption: string) => {
+      // STRICT GUARD: NEVER call Instagram publish endpoint in TikTok mode
+      if (exportMode !== 'instagram') return;
+      const lockKey = 'daily-roundup';
+      if (roundupStatus.state === 'publishing' || publishedIds.has(lockKey)) return;
+      if (!handleTryAcquirePublishLock(lockKey)) return;
 
-    setRoundupStatus({
-      state: 'publishing',
-      message: 'Generowanie 5 slajdów po polsku i wysyłanie karuzeli do Meta...',
-    });
-
-    try {
-      const res = await fetch('/api/cron/publish-ig?force=1', {
-        method: 'POST',
-        credentials: 'include',
-      });
-
-      const rawText = await res.text();
-      let data: {
-        ok?: boolean;
-        igMediaId?: string;
-        date?: string;
-        titles?: string[];
-        error?: string;
-        metaError?: unknown;
-      } = {};
-      try {
-        data = JSON.parse(rawText) as typeof data;
-      } catch {
-        data = {
-          ok: false,
-          error: rawText.trim().slice(0, 260) || `HTTP ${res.status}`,
-        };
-      }
-
-      if (res.status === 401) {
-        handleSessionExpired();
-      }
-
-      if (!res.ok || !data.ok) {
-        const metaDetail =
-          data.metaError && typeof data.metaError === 'object'
-            ? (() => {
-                const errObj = (data.metaError as { error?: { message?: string; code?: number } })
-                  .error;
-                if (errObj?.message) {
-                  return ` (Meta${errObj.code ? ` #${errObj.code}` : ''}: ${errObj.message})`;
-                }
-                return '';
-              })()
-            : '';
-        const errMsg = `${data.error || `Błąd HTTP ${res.status}`}${metaDetail}`;
-        setRoundupStatus({ state: 'error', message: errMsg });
-        onNotify?.(errMsg, 'gold');
-        return;
-      }
-
-      const successMsg = data.igMediaId
-        ? `Opublikowano Podsumowanie Dnia! (ID: ${data.igMediaId})`
-        : 'Opublikowano Podsumowanie Dnia!';
       setRoundupStatus({
-        state: 'success',
-        message: successMsg,
-        titles: Array.isArray(data.titles) ? data.titles : undefined,
+        state: 'publishing',
+        message: 'Generowanie 4 slajdów (7 newsów) po polsku i wysyłanie karuzeli do Meta...',
       });
-      handleMarkPublished(lockKey);
-      onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (5 slajdów)!', 'sapphire');
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Błąd połączenia z /api/cron/publish-ig.';
-      setRoundupStatus({ state: 'error', message: msg });
-      onNotify?.(msg, 'gold');
-    } finally {
-      handleReleasePublishLock(lockKey);
-    }
-  }, [
-    handleMarkPublished,
-    handleReleasePublishLock,
-    handleSessionExpired,
-    handleTryAcquirePublishLock,
-    onNotify,
-    publishedIds,
-    roundupStatus.state,
-  ]);
+
+      try {
+        const hasSevenStories = customSlots.length === 7;
+        const payload = hasSevenStories
+          ? {
+              stories: customSlots.map((s) => ({
+                title: s.title,
+                description: s.description,
+                club: s.clubName,
+                img: s.imageUrl,
+                articleUrl: s.articleUrl,
+                accent: s.accentHex,
+              })),
+              caption: customCaption.trim() || undefined,
+            }
+          : {};
+
+        const res = await fetch('/api/cron/publish-ig?force=1', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const rawText = await res.text();
+        let data: {
+          ok?: boolean;
+          igMediaId?: string;
+          date?: string;
+          titles?: string[];
+          error?: string;
+          metaError?: unknown;
+        } = {};
+        try {
+          data = JSON.parse(rawText) as typeof data;
+        } catch {
+          data = {
+            ok: false,
+            error: rawText.trim().slice(0, 260) || `HTTP ${res.status}`,
+          };
+        }
+
+        if (res.status === 401) {
+          handleSessionExpired();
+        }
+
+        if (!res.ok || !data.ok) {
+          const metaDetail =
+            data.metaError && typeof data.metaError === 'object'
+              ? (() => {
+                  const errObj = (data.metaError as { error?: { message?: string; code?: number } })
+                    .error;
+                  if (errObj?.message) {
+                    return ` (Meta${errObj.code ? ` #${errObj.code}` : ''}: ${errObj.message})`;
+                  }
+                  return '';
+                })()
+              : '';
+          const errMsg = `${data.error || `Błąd HTTP ${res.status}`}${metaDetail}`;
+          setRoundupStatus({ state: 'error', message: errMsg });
+          onNotify?.(errMsg, 'gold');
+          return;
+        }
+
+        const successMsg = data.igMediaId
+          ? `Opublikowano 4-slajdowe Podsumowanie Dnia (7 newsów)! (ID: ${data.igMediaId})`
+          : 'Opublikowano 4-slajdowe Podsumowanie Dnia (7 newsów)!';
+        setRoundupStatus({
+          state: 'success',
+          message: successMsg,
+          titles: Array.isArray(data.titles) ? data.titles : undefined,
+        });
+        handleMarkPublished(lockKey);
+        onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (4 slajdy / 7 newsów)!', 'sapphire');
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Błąd połączenia z /api/cron/publish-ig.';
+        setRoundupStatus({ state: 'error', message: msg });
+        onNotify?.(msg, 'gold');
+      } finally {
+        handleReleasePublishLock(lockKey);
+      }
+    },
+    [
+      exportMode,
+      handleMarkPublished,
+      handleReleasePublishLock,
+      handleSessionExpired,
+      handleTryAcquirePublishLock,
+      onNotify,
+      publishedIds,
+      roundupStatus.state,
+    ]
+  );
 
   if (!isOpen) return null;
 
@@ -1938,116 +2706,11 @@ export function AdminStudioModal({
 
           {/* Smooth Scrollable Body with Safe-Area Bottom Padding */}
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 pb-10 space-y-5">
-            {/* 1-Click 5-Slide Polish Daily Roundup Publisher */}
-            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.11] p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold uppercase tracking-wider text-[#64D2FF]">
-                      Karuzela 5 slajdów · PL
-                    </span>
-                    {publishedIds.has('daily-roundup') && (
-                      <span
-                        data-testid="daily-roundup-published-badge"
-                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-300"
-                      >
-                        ✓ Opublikowano
-                      </span>
-                    )}
-                    <span className="text-[11px] text-slate-400">
-                      Codzienny automat (15:00 UTC (16:00 zimą / 17:00 latem)) + ręczny start
-                    </span>
-                  </div>
-                  <h3 className="mt-1.5 text-sm sm:text-base font-bold text-white">
-                    Piłkarskie Podsumowanie Dnia
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Okładka + 3 najważniejsze tematy dnia po polsku + slajd CTA ({INSTAGRAM_HANDLE})
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="publish-daily-roundup-btn"
-                  disabled={
-                    roundupStatus.state === 'publishing' ||
-                    publishingId === 'daily-roundup' ||
-                    publishedIds.has('daily-roundup')
-                  }
-                  onClick={handlePublishDailyRoundup}
-                  className={`w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shrink-0 ${
-                    publishedIds.has('daily-roundup')
-                      ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 cursor-default'
-                      : 'bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 disabled:cursor-wait text-white cursor-pointer'
-                  }`}
-                >
-                  {roundupStatus.state === 'publishing' || publishingId === 'daily-roundup' ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Publikuję 5 slajdów na IG...</span>
-                    </>
-                  ) : publishedIds.has('daily-roundup') ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>✓ Opublikowano</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send className="w-4 h-4" />
-                      <span>Wrzuć Podsumowanie Dnia na IG (5 slajdów)</span>
-                    </>
-                  )}
-                </button>
+            {/* Shared Platform Switcher (Instagram vs TikTok Photo Mode) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="text-xs font-semibold text-slate-400">
+                Platforma eksportu (Podsumowanie 4 slajdy + Paczka na dziś):
               </div>
-
-              {roundupStatus.state === 'publishing' && roundupStatus.message && (
-                <div className="rounded-xl bg-[#0A84FF]/12 border border-[#0A84FF]/30 px-3.5 py-2.5 text-xs text-[#93C5FD] flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>{roundupStatus.message}</span>
-                </div>
-              )}
-
-              {roundupStatus.state === 'success' && roundupStatus.message && (
-                <div
-                  data-testid="daily-roundup-success"
-                  className="rounded-xl bg-[#30D158]/14 border border-[#30D158]/40 px-3.5 py-2.5 text-xs text-[#86EFAC] space-y-1"
-                >
-                  <div className="flex items-center gap-2 font-semibold">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#30D158]" />
-                    <span>{roundupStatus.message}</span>
-                  </div>
-                  {roundupStatus.titles && roundupStatus.titles.length > 0 && (
-                    <ul className="pl-6 list-disc text-[11px] text-[#BBF7D0]/90 space-y-0.5">
-                      {roundupStatus.titles.map((t, idx) => (
-                        <li key={idx}>{t}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {roundupStatus.state === 'error' && roundupStatus.message && (
-                <div
-                  data-testid="daily-roundup-error"
-                  className="rounded-xl bg-[#FF453A]/14 border border-[#FF453A]/40 px-3.5 py-2.5 text-xs text-[#FCA5A5] flex items-start gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0 text-[#FF6961] mt-0.5" />
-                  <span className="break-words">{roundupStatus.message}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Daily Pack Header & Mode Toggle */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm sm:text-base font-bold text-white">
-                  Paczka na dziś (Gotowe posty · {dailyPack.length})
-                </h3>
-                <p className="text-xs text-slate-400">
-                  2 Top News · 1 Top Transfer · 1–2 Top Mecze
-                </p>
-              </div>
-
               <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-white/[0.06] border border-white/[0.09] gap-1">
                 <button
                   type="button"
@@ -2075,6 +2738,29 @@ export function AdminStudioModal({
                   <Film className="w-3.5 h-3.5" />
                   <span>TikTok ({TIKTOK_NAME})</span>
                 </button>
+              </div>
+            </div>
+
+            {/* Flagship 4-Slide / 7-News Daily Roundup Preview, Editor & Publisher */}
+            <Daily4RoundupSection
+              pool={dailyRoundupPool}
+              mode={exportMode}
+              isPublishing={publishingId === 'daily-roundup'}
+              isPublished={publishedIds.has('daily-roundup')}
+              status={roundupStatus}
+              onPublish={handlePublishDailyRoundup}
+              onNotify={onNotify}
+            />
+
+            {/* Daily Pack Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-white">
+                  Paczka na dziś (Gotowe posty · {dailyPack.length})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  2 Top News · 1 Top Transfer · 1–2 Top Mecze
+                </p>
               </div>
             </div>
 

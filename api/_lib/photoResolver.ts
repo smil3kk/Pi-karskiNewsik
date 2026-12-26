@@ -11,6 +11,7 @@ export interface ResolvePhotoOptions {
   variant?: 'cover' | 'darkened';
   width?: number;
   height?: number;
+  timeoutMs?: number;
 }
 
 /**
@@ -136,13 +137,14 @@ function extractMetaImageFromHtml(html: string, baseUrl: string): string | null 
 }
 
 export async function extractOgImageFromArticleUrl(
-  articleUrl?: string
+  articleUrl?: string,
+  timeoutMs = PHOTO_TIMEOUT_MS
 ): Promise<string | null> {
   const trimmed = (articleUrl || '').trim();
   if (!trimmed || !isSafeExternalUrl(trimmed)) return null;
 
   const fetched = await safeFetchBuffer(trimmed, {
-    timeoutMs: PHOTO_TIMEOUT_MS,
+    timeoutMs,
     maxBytes: ARTICLE_HTML_MAX_BYTES,
     expectImage: false,
     headers: {
@@ -158,11 +160,12 @@ export async function extractOgImageFromArticleUrl(
 
 async function fetchImageCandidate(
   url: string,
-  minBytes: number
+  minBytes: number,
+  timeoutMs = PHOTO_TIMEOUT_MS
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   if (!url || !isSafeExternalUrl(url)) return null;
   const fetched = await safeFetchBuffer(url, {
-    timeoutMs: PHOTO_TIMEOUT_MS,
+    timeoutMs,
     maxBytes: PHOTO_MAX_BYTES,
     expectImage: true,
   });
@@ -218,18 +221,22 @@ export async function resolveBestPhotoDataUri(
 ): Promise<string | null> {
   const cleanImg = (imageUrl || '').trim();
   const cleanArticle = (articleUrl || '').trim();
+  const timeoutMs =
+    opts?.timeoutMs && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : PHOTO_TIMEOUT_MS;
 
   // Attempt 1: Upgraded HD version of RSS imageUrl, then original imageUrl
   if (cleanImg && isSafeExternalUrl(cleanImg)) {
     const hdUrl = upgradePhotoUrlToHd(cleanImg);
     if (hdUrl && hdUrl !== cleanImg) {
-      const hdHit = await fetchImageCandidate(hdUrl, MIN_HD_PHOTO_BYTES);
+      const hdHit = await fetchImageCandidate(hdUrl, MIN_HD_PHOTO_BYTES, timeoutMs);
       if (hdHit) {
         return encodePhotoDataUri(hdHit.buffer, hdHit.contentType, opts);
       }
     }
 
-    const directHit = await fetchImageCandidate(cleanImg, MIN_HD_PHOTO_BYTES);
+    const directHit = await fetchImageCandidate(cleanImg, MIN_HD_PHOTO_BYTES, timeoutMs);
     if (directHit) {
       return encodePhotoDataUri(directHit.buffer, directHit.contentType, opts);
     }
@@ -237,16 +244,16 @@ export async function resolveBestPhotoDataUri(
 
   // Attempt 2: Pull og:image / twitter:image from articleUrl
   if (cleanArticle && isSafeExternalUrl(cleanArticle)) {
-    const ogImg = await extractOgImageFromArticleUrl(cleanArticle);
+    const ogImg = await extractOgImageFromArticleUrl(cleanArticle, timeoutMs);
     if (ogImg) {
       const hdOg = upgradePhotoUrlToHd(ogImg);
       if (hdOg && hdOg !== ogImg) {
-        const hdOgHit = await fetchImageCandidate(hdOg, MIN_FALLBACK_PHOTO_BYTES);
+        const hdOgHit = await fetchImageCandidate(hdOg, MIN_FALLBACK_PHOTO_BYTES, timeoutMs);
         if (hdOgHit) {
           return encodePhotoDataUri(hdOgHit.buffer, hdOgHit.contentType, opts);
         }
       }
-      const rawOgHit = await fetchImageCandidate(ogImg, MIN_FALLBACK_PHOTO_BYTES);
+      const rawOgHit = await fetchImageCandidate(ogImg, MIN_FALLBACK_PHOTO_BYTES, timeoutMs);
       if (rawOgHit) {
         return encodePhotoDataUri(rawOgHit.buffer, rawOgHit.contentType, opts);
       }
@@ -255,7 +262,7 @@ export async function resolveBestPhotoDataUri(
 
   // Attempt 3: Accept smaller original imageUrl (e.g. club crest) rather than nothing if >= 400 B
   if (cleanImg && isSafeExternalUrl(cleanImg)) {
-    const smallHit = await fetchImageCandidate(cleanImg, MIN_FALLBACK_PHOTO_BYTES);
+    const smallHit = await fetchImageCandidate(cleanImg, MIN_FALLBACK_PHOTO_BYTES, timeoutMs);
     if (smallHit) {
       return encodePhotoDataUri(smallHit.buffer, smallHit.contentType, opts);
     }

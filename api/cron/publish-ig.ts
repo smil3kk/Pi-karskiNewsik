@@ -3,11 +3,11 @@ import {
   verifyAdminRequest,
 } from '../_lib/adminAuth.js';
 import {
-  buildRoundupCaption,
-  buildRoundupOgImageUrls,
+  buildDaily4Caption,
+  buildDaily4OgImageUrls,
   fetchRecentInstagramPosts,
   publishInstagramCarousel,
-  type RoundupStoryInput,
+  type Daily4StoryInput,
 } from '../_lib/instagram.js';
 import {
   areNearDuplicateStories,
@@ -17,7 +17,13 @@ import {
   isHighQualityArticle,
   isStrictlyMensFootball,
 } from '../_lib/newsFilter.js';
-import { ensurePolish, fitCleanText, truncateWords } from '../_lib/translatePl.js';
+import {
+  ensurePolish,
+  ensurePolishBatch,
+  fitCleanText,
+  truncateWords,
+} from '../_lib/translatePl.js';
+import { INSTAGRAM_HANDLE, sanitizeTikTokCaption } from '../../config/brand.js';
 
 export const maxDuration = 60;
 
@@ -25,6 +31,7 @@ interface ApiRequest {
   method?: string;
   url?: string;
   headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
 }
 
 interface ApiResponse {
@@ -53,6 +60,7 @@ const RSS_FEEDS: Array<{ name: string; url: string; priority: number }> = [
   { name: 'BBC Sport', url: 'https://feeds.bbci.co.uk/sport/football/rss.xml', priority: 10 },
   { name: 'Sky Sports', url: 'https://www.skysports.com/rss/12040', priority: 9 },
   { name: 'ESPN FC', url: 'https://www.espn.com/espn/rss/soccer/news', priority: 8 },
+  { name: 'The Guardian', url: 'https://www.theguardian.com/football/rss', priority: 8 },
   { name: 'Goal.com', url: 'https://www.goal.com/feeds/en/news', priority: 7 },
 ];
 
@@ -187,7 +195,7 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
         const xml = await res.text();
         const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
 
-        for (const rawItem of itemMatches.slice(0, 14)) {
+        for (const rawItem of itemMatches.slice(0, 24)) {
           const titleRaw = rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
           const descRaw =
             rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] || '';
@@ -327,29 +335,122 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
   return matches.sort((a, b) => b.score - a.score);
 }
 
-function selectTopThreeDistinctStories(candidates: CandidateStory[]): CandidateStory[] {
+function hasValidHdPhoto(img?: string): boolean {
+  if (!img) return false;
+  const trimmed = img.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (/spacer|pixel|1x1|blank\.gif|default[-_]?avatar/i.test(trimmed)) return false;
+  return true;
+}
+
+function isLikelyTeamCrestUrl(img?: string): boolean {
+  if (!img) return false;
+  return /\/teamlogos\/|\/crest|\/badge|\/logo/i.test(img);
+}
+
+function selectTopSevenDistinctStories(candidates: CandidateStory[]): CandidateStory[] {
   const chosen: CandidateStory[] = [];
   const usedClubs = new Set<string>();
 
-  // Pass 1: Prefer distinct clubs + real images
-  for (const cand of candidates) {
-    if (chosen.length >= 3) break;
-    if (!cand.img) continue;
-    if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) continue;
+  const tryPick = (cand: CandidateStory, enforceUniqueClub: boolean): boolean => {
+    if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) return false;
     const clubKey = normalizeForMatch(cand.club);
-    if (clubKey && clubKey !== 'pilka europejska' && usedClubs.has(clubKey)) continue;
+    if (
+      enforceUniqueClub &&
+      clubKey &&
+      clubKey !== 'pilka europejska' &&
+      usedClubs.has(clubKey)
+    ) {
+      return false;
+    }
     chosen.push(cand);
     if (clubKey && clubKey !== 'pilka europejska') usedClubs.add(clubKey);
+    return true;
+  };
+
+  // Slot #1 MUST have a valid HD photo (prefer editorial photo over team crest)
+  const heroEditorial = candidates.find(
+    (c) => hasValidHdPhoto(c.img) && !isLikelyTeamCrestUrl(c.img)
+  );
+  const heroFallback = candidates.find((c) => hasValidHdPhoto(c.img));
+  const heroPick = heroEditorial || heroFallback || candidates[0];
+  if (heroPick) {
+    tryPick(heroPick, false);
   }
 
-  // Pass 2: Distinct topics (even without image or repeating generic club)
+  // Pass 1: Prefer distinct clubs + real images
   for (const cand of candidates) {
-    if (chosen.length >= 3) break;
-    if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) continue;
-    chosen.push(cand);
+    if (chosen.length >= 7) break;
+    if (!hasValidHdPhoto(cand.img)) continue;
+    tryPick(cand, true);
   }
 
-  return chosen.slice(0, 3);
+  // Pass 2: Distinct topics with real images (allow repeating club if needed)
+  for (const cand of candidates) {
+    if (chosen.length >= 7) break;
+    if (!hasValidHdPhoto(cand.img)) continue;
+    tryPick(cand, false);
+  }
+
+  // Pass 3: Distinct topics even without image (Slides 2 & 3 render crisp club-accent badges)
+  for (const cand of candidates) {
+    if (chosen.length >= 7) break;
+    tryPick(cand, false);
+  }
+
+  return chosen.slice(0, 7);
+}
+
+function parseRequestBody(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  if (typeof raw === 'object') return raw as Record<string, unknown>;
+  return {};
+}
+
+function extractCustomStoriesFromBody(body: Record<string, unknown>): Daily4StoryInput[] | null {
+  if (!Array.isArray(body.stories) || body.stories.length < 7) return null;
+  const parsed: Daily4StoryInput[] = [];
+  for (const raw of body.stories.slice(0, 7)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const description =
+      (typeof obj.description === 'string' ? obj.description.trim() : '') ||
+      (typeof obj.subtitle === 'string' ? obj.subtitle.trim() : '');
+    const club =
+      (typeof obj.club === 'string' ? obj.club.trim() : '') ||
+      (typeof obj.clubName === 'string' ? obj.clubName.trim() : '') ||
+      'Piłka Europejska';
+    const img =
+      (typeof obj.img === 'string' ? obj.img.trim() : '') ||
+      (typeof obj.imageUrl === 'string' ? obj.imageUrl.trim() : '') ||
+      undefined;
+    const articleUrl =
+      (typeof obj.articleUrl === 'string' ? obj.articleUrl.trim() : '') ||
+      (typeof obj.url === 'string' ? obj.url.trim() : '') ||
+      undefined;
+    const accent =
+      (typeof obj.accent === 'string' ? obj.accent.trim() : '') ||
+      (typeof obj.accentHex === 'string' ? obj.accentHex.trim() : '') ||
+      undefined;
+    if (!title) continue;
+    parsed.push({
+      title,
+      description: description || title,
+      club,
+      img,
+      articleUrl,
+      accent,
+    });
+  }
+  return parsed.length === 7 ? parsed : null;
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -419,64 +520,87 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
     }
 
-    const rssCandidates = await fetchRssCandidates();
-    let pool = rssCandidates;
-    if (selectTopThreeDistinctStories(pool).length < 3) {
-      const matchBackfill = await fetchEspnMatchBackfill();
-      pool = [...rssCandidates, ...matchBackfill];
+    const reqBody = isForce && req.method === 'POST' ? parseRequestBody(req.body) : {};
+    const customStories = extractCustomStoriesFromBody(reqBody);
+    const customCaptionRaw =
+      typeof reqBody.caption === 'string' ? reqBody.caption.trim() : '';
+
+    let rawSeven: Daily4StoryInput[] = [];
+
+    if (customStories) {
+      rawSeven = customStories;
+    } else {
+      const rssCandidates = await fetchRssCandidates();
+      let pool = rssCandidates;
+      if (selectTopSevenDistinctStories(pool).length < 7) {
+        const matchBackfill = await fetchEspnMatchBackfill();
+        pool = curateTopNews([...rssCandidates, ...matchBackfill]);
+      }
+
+      const selected = selectTopSevenDistinctStories(pool);
+      if (selected.length < 7) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'Nie udało się zebrać 7 różnych wiadomości piłkarskich do Podsumowania Dnia.',
+        });
+        return;
+      }
+
+      rawSeven = selected.map((item) => ({
+        title: item.title,
+        description:
+          item.description ||
+          item.subtitle ||
+          'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.',
+        club: item.club,
+        img: item.img,
+        articleUrl: item.articleUrl,
+        sourceName: item.sourceName,
+      }));
     }
 
-    const selected = selectTopThreeDistinctStories(pool);
-    if (selected.length < 3) {
-      res.status(503).json({
-        ok: false,
-        error: 'Nie udało się zebrać 3 różnych wiadomości piłkarskich do Podsumowania Dnia.',
-      });
-      return;
+    // Translate all 7 headlines + concise descriptions to natural Polish in parallel via ensurePolishBatch
+    const batchInputs: string[] = [];
+    for (const st of rawSeven) {
+      batchInputs.push(st.title);
+      batchInputs.push(st.description || st.subtitle || '');
     }
+    const batchTranslated = await ensurePolishBatch(batchInputs, { concurrency: 6 });
 
-    // Translate every selected headline & full description into clean Polish BEFORE building OG URLs & caption
-    const translatedStories = await Promise.all(
-      selected.map(async (item): Promise<RoundupStoryInput> => {
-        const [plTitleRaw, plSubRaw] = await Promise.all([
-          ensurePolish(item.title),
-          item.subtitle ? ensurePolish(item.subtitle) : Promise.resolve(''),
-        ]);
-        const title = fitCleanText(plTitleRaw || item.title, 110);
-        const description = fitCleanText(
-          plSubRaw || 'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.',
-          220
-        );
-        const subtitle = fitCleanText(description, 150);
-        return {
-          title,
-          subtitle,
-          description,
-          club: truncateWords(item.club, 32),
-          badge: truncateWords(item.badge, 24),
-          img: item.img,
-          articleUrl: item.articleUrl,
-          sourceName: item.sourceName,
-        };
-      })
-    );
-
-    const storiesTuple: [RoundupStoryInput, RoundupStoryInput, RoundupStoryInput] = [
-      translatedStories[0],
-      translatedStories[1],
-      translatedStories[2],
-    ];
-
-    const imageUrls = buildRoundupOgImageUrls({
-      dateLabel: todayPl,
-      stories: storiesTuple,
-      handle: '@velogoal3k',
+    const translatedStories: Daily4StoryInput[] = rawSeven.map((item, idx) => {
+      const plTitleRaw = batchTranslated[idx * 2] || item.title;
+      const plDescRaw = batchTranslated[idx * 2 + 1] || item.description || '';
+      const isHero = idx === 0;
+      const title = fitCleanText(plTitleRaw || item.title, isHero ? 110 : 74);
+      const description = fitCleanText(
+        plDescRaw || 'Najważniejsze szczegóły i statystyki czekają na VeloGoal.',
+        isHero ? 125 : 116
+      );
+      return {
+        title,
+        description,
+        subtitle: description,
+        club: truncateWords(item.club || 'Piłka Europejska', isHero ? 28 : 26),
+        img: item.img,
+        articleUrl: item.articleUrl,
+        accent: item.accent,
+        sourceName: item.sourceName,
+      };
     });
 
-    const caption = buildRoundupCaption({
+    const imageUrls = buildDaily4OgImageUrls({
       dateLabel: todayPl,
-      stories: storiesTuple,
+      stories: translatedStories,
+      handle: INSTAGRAM_HANDLE,
     });
+
+    const caption = customCaptionRaw
+      ? sanitizeTikTokCaption(await ensurePolish(customCaptionRaw))
+      : buildDaily4Caption({
+          dateLabel: todayPl,
+          stories: translatedStories,
+        });
 
     const publishResult = await publishInstagramCarousel({
       imageUrls,
@@ -489,12 +613,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ok: false,
         mode: publishResult.mode || 'carousel',
         status: publishResult.status || 502,
-        error: publishResult.error || 'Nie udało się opublikować 5-slajdowej karuzeli na Instagramie.',
+        error:
+          publishResult.error ||
+          'Nie udało się opublikować 4-slajdowej karuzeli (7 newsów) na Instagramie.',
         metaError: publishResult.metaError,
         imageUrl: publishResult.imageUrl,
         imageUrls: publishResult.imageUrls || imageUrls,
         date: todayPl,
-        titles: storiesTuple.map((s) => s.title),
+        slidesCount: 4,
+        storiesCount: 7,
+        titles: translatedStories.map((s) => s.title),
       });
       return;
     }
@@ -505,8 +633,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       igMediaId: publishResult.igMediaId,
       creationId: publishResult.creationId,
       date: todayPl,
-      slidesCount: 5,
-      titles: storiesTuple.map((s) => s.title),
+      slidesCount: 4,
+      storiesCount: 7,
+      titles: translatedStories.map((s) => s.title),
       imageUrls: publishResult.imageUrls || imageUrls,
     });
   } catch (err) {
