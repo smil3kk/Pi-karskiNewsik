@@ -200,3 +200,78 @@ export function safeSetJson(
     return false;
   }
 }
+
+function extractCacheTimestampMs(parsed: unknown): number | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  for (const field of ['ts', 'fetchedAt', 'cachedAt', 'savedAt', 'updatedAt']) {
+    const val = obj[field];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 1_000_000_000_000) {
+      return val;
+    }
+    if (typeof val === 'string' && val.trim()) {
+      const ms = Date.parse(val);
+      if (Number.isFinite(ms)) return ms;
+    }
+  }
+  return null;
+}
+
+/**
+ * Non-blocking startup cleanup that removes expired (>48h) or corrupted
+ * cache entries (`vg_*` and transient `pitchpulse_*` caches) while strictly
+ * preserving user preferences, followed clubs, bookmarks, reminders, and fan polls.
+ */
+export function cleanupExpiredStorageCaches(
+  maxAgeMs = 48 * 60 * 60 * 1000,
+  customStorage?: StorageLike | null,
+  nowMs = Date.now()
+): number {
+  const store = getSafeLocalStorage(customStorage);
+  if (!store) return 0;
+
+  let removed = 0;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const k = store.key(i);
+      if (k) keys.push(k);
+    }
+
+    for (const key of keys) {
+      if (PROTECTED_VG_KEYS.has(key)) continue;
+      if (!EVICTABLE_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        continue;
+      }
+
+      let raw: string | null = null;
+      try {
+        raw = store.getItem(key);
+      } catch {
+        continue;
+      }
+      if (!raw) continue;
+
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const tsMs = extractCacheTimestampMs(parsed);
+        if (tsMs !== null && nowMs - tsMs > maxAgeMs) {
+          store.removeItem(key);
+          removed += 1;
+        }
+      } catch {
+        // Corrupted JSON in a cache key -> evict cleanly
+        try {
+          store.removeItem(key);
+          removed += 1;
+        } catch {
+          // Ignore removal failure
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+  return removed;
+}
+

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -183,18 +183,21 @@ export const HomeView = memo(function HomeView({
     onOpenReportTab('digest');
   };
 
-  const setCardMode = (id: string, mode: 'tldr' | 'lead') => {
-    setCardModes((prev) => ({ ...prev, [id]: mode }));
-  };
+  const setCardMode = useCallback((id: string, mode: 'tldr' | 'lead') => {
+    setCardModes((prev) => (prev[id] === mode ? prev : { ...prev, [id]: mode }));
+  }, []);
 
-  const handleCopyShare = async (article: NewsArticle) => {
-    if (!onCopyArticleShare) return;
-    await onCopyArticleShare(article);
-    setCopiedArticleId(article.id);
-    window.setTimeout(() => {
-      setCopiedArticleId((curr) => (curr === article.id ? null : curr));
-    }, 1800);
-  };
+  const handleCopyShare = useCallback(
+    async (article: NewsArticle) => {
+      if (!onCopyArticleShare) return;
+      await onCopyArticleShare(article);
+      setCopiedArticleId(article.id);
+      window.setTimeout(() => {
+        setCopiedArticleId((curr) => (curr === article.id ? null : curr));
+      }, 1800);
+    },
+    [onCopyArticleShare]
+  );
 
   const bookmarkedNewsIds = useMemo(
     () => new Set(bookmarks.filter((b) => b.kind === 'news').map((b) => b.id)),
@@ -1385,283 +1388,25 @@ export const HomeView = memo(function HomeView({
             data-testid="news-grid"
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
           >
-            {activeStreamArticles.map((article) => {
-              const league = LEAGUES_BY_ID[article.leagueId];
-              const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
-              const cardMode = cardModes[article.id] ?? 'tldr';
-              const displayTitle = getArticleDisplayTitle(article, lang);
-              const displayLead = getArticleDisplaySummary(article, lang);
-              const pendingPl =
-                lang === 'pl' &&
-                isTranslating &&
-                articleNeedsTranslation(article, 'pl');
-              const bullets = buildCardTldrBullets(article, lang);
-              const saved = bookmarkedNewsIds.has(article.id);
-
-              return (
-                <article
-                  key={article.id}
-                  data-testid="home-news-card"
-                  onMouseMove={handleClubSpotlightMouseMove}
-                  style={
-                    {
-                      '--club-accent': resolveClubAccentHex(
-                        primaryClub?.id ?? article.clubIds[0],
-                        `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
-                        primaryClub?.primaryColor
-                      ),
-                    } as CSSProperties
-                  }
-                  className="h-full min-w-0 cv-news-card rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col group card-interactive"
-                >
-                  <div className="flex-1 min-w-0 flex flex-col">
-                    <div
-                      onClick={() => onOpenArticle(article, 'deep')}
-                      className="relative aspect-video w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.06] cursor-pointer shrink-0"
-                    >
-                      <MediaFrame
-                        src={article.imageUrl}
-                        alt={displayTitle}
-                        useTacticalVisual={article.useTacticalVisual}
-                        leagueId={article.leagueId}
-                        leagueLabel={league?.name[lang]}
-                        club={primaryClub}
-                        tacticalLabel={primaryClub?.name ?? league?.name[lang]}
-                        className="w-full h-full"
-                        imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-                      />
-                      {isAdminAuthenticated && onOpenSocialPack && (
-                        <button
-                          type="button"
-                          data-testid="card-admin-social-pack-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenSocialPack(article);
-                          }}
-                          aria-label={`Paczka IG / TT: ${displayTitle}`}
-                          title="Paczka IG / TT"
-                          className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
-                        >
-                          IG/TT
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 min-w-0 flex-1 flex flex-col">
-                      {/* Calm uniform neutral metadata + single focal accent only if fresh/breaking */}
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {primaryClub ? (
-                            <span
-                              data-testid="card-club-pill"
-                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[11px] font-medium max-w-full min-w-0"
-                            >
-                              <ClubCrest club={primaryClub} size="xs" />
-                              <span className="truncate">{primaryClub.name}</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 min-w-0">
-                              <LeagueLogo
-                                leagueId={article.leagueId}
-                                name={league?.name[lang]}
-                                size="xs"
-                              />
-                              <span className="truncate">{league?.name[lang]}</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                          {pendingPl && (
-                            <span
-                              data-testid="translating-pill"
-                              className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-medium animate-pulse whitespace-nowrap shrink-0"
-                            >
-                              Tłumaczenie...
-                            </span>
-                          )}
-                          {isFreshArticle(article.minutesAgo) ? (
-                            <span
-                              data-testid="fresh-nowe-badge"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[10px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0"
-                            >
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
-                              <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
-                            </span>
-                          ) : (
-                            <span className="font-mono-num tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                              {article.publishedAgo[lang]}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <h3
-                        onClick={() => onOpenArticle(article, 'deep')}
-                        className="font-display font-bold text-[17px] sm:text-[19px] leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors text-balance line-clamp-2 cursor-pointer"
-                      >
-                        {displayTitle}
-                      </h3>
-
-                      {/* Compact Apple segmented mini-toggle: W skrócie / TL;DR vs Opis / Lead */}
-                      <div className="space-y-3 min-w-0">
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <div
-                            data-testid="card-tldr-toggle"
-                            role="tablist"
-                            aria-label={t.home.tldrToggle}
-                            className="inline-flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0"
-                          >
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={cardMode === 'tldr'}
-                              onClick={() => setCardMode(article.id, 'tldr')}
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                                cardMode === 'tldr'
-                                  ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
-                              }`}
-                            >
-                              {t.home.tldrToggle}
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={cardMode === 'lead'}
-                              onClick={() => setCardMode(article.id, 'lead')}
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                                cardMode === 'lead'
-                                  ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
-                                  : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
-                              }`}
-                            >
-                              {t.home.leadToggle}
-                            </button>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
-                            {isOptaArticle(article) ? (
-                              <span
-                                data-testid="opta-gold-badge"
-                                className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340] whitespace-nowrap shrink-0"
-                              >
-                                OPTA
-                              </span>
-                            ) : (
-                              article.sourceTier === 1 &&
-                              !isFreshArticle(article.minutesAgo) && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/35 font-bold text-[#8A5200] dark:text-[#FFB340] whitespace-nowrap shrink-0">
-                                  T1
-                                </span>
-                              )
-                            )}
-                            <span className="text-slate-500 dark:text-slate-400 truncate">
-                              {article.sourceHandle || article.sourceName}
-                            </span>
-                          </div>
-                        </div>
-
-                        {cardMode === 'tldr' ? (
-                          <ul
-                            data-testid="card-tldr-list"
-                            className="rounded-2xl bg-black/[0.025] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] p-3.5 space-y-2 min-w-0"
-                          >
-                            {bullets.map((bullet, idx) => (
-                              <li
-                                key={`${article.id}-bullet-${idx}`}
-                                className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 leading-snug min-w-0"
-                              >
-                                <span className="mt-0.5 w-3.5 h-3.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
-                                  <Check className="w-2 h-2" aria-hidden="true" />
-                                </span>
-                                <span className="line-clamp-2 min-w-0">{bullet}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p
-                            data-testid="card-lead-text"
-                            className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3"
-                          >
-                            {displayLead}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-auto px-4 sm:px-6 pt-3 pb-4 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-2 min-w-0">
-                    <button
-                      type="button"
-                      data-testid="card-full-story-btn"
-                      onClick={() => onOpenArticle(article, 'deep')}
-                      aria-label={`${t.home.fullStoryBtn}: ${displayTitle}`}
-                      className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] active:scale-[0.97] text-xs font-semibold text-white transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_16px_-8px_rgba(10,132,255,0.65)]"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="sm:hidden">{lang === 'pl' ? 'Czytaj' : 'Read'}</span>
-                      <span className="hidden sm:inline">{t.home.fullStoryBtn}</span>
-                    </button>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {onCopyArticleShare && (
-                        <button
-                          type="button"
-                          data-testid="card-copy-share-btn"
-                          onClick={() => void handleCopyShare(article)}
-                          aria-label={`${t.shareCopy.copyArticleBtn}: ${displayTitle}`}
-                          title={t.shareCopy.copyArticleBtn}
-                          className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
-                            copiedArticleId === article.id
-                              ? 'bg-[#30D158]/18 border-[#30D158]/45 text-[#1C8D3E] dark:text-[#30D158]'
-                              : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {copiedArticleId === article.id ? (
-                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        data-testid="card-bookmark-btn"
-                        onClick={() => onToggleNewsBookmark(article)}
-                        aria-pressed={saved}
-                        aria-label={`${
-                          saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
-                        }: ${displayTitle}`}
-                        title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
-                        className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
-                          saved
-                            ? 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#9A5B00] dark:text-[#FFB340]'
-                            : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        <Bookmark
-                          className={`w-3.5 h-3.5 shrink-0 ${saved ? 'fill-current' : ''}`}
-                          aria-hidden="true"
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="card-studio-btn"
-                        onClick={() => onOpenStudio({ type: 'news', data: article })}
-                        aria-label={`${t.home.studioShortBtn}: ${displayTitle}`}
-                        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] active:scale-[0.97] border border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-200 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 opacity-75 shrink-0" aria-hidden="true" />
-                        <span className="sm:hidden">IG/TT</span>
-                        <span className="hidden sm:inline">{t.home.studioShortBtn}</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {activeStreamArticles.map((article) => (
+              <HomeNewsGridCard
+                key={article.id}
+                article={article}
+                lang={lang}
+                isTranslating={isTranslating}
+                cardMode={cardModes[article.id] ?? 'tldr'}
+                saved={bookmarkedNewsIds.has(article.id)}
+                isCopied={copiedArticleId === article.id}
+                hasCopyHandler={Boolean(onCopyArticleShare)}
+                isAdminAuthenticated={isAdminAuthenticated}
+                onOpenArticle={onOpenArticle}
+                onSetCardMode={setCardMode}
+                onCopyShare={handleCopyShare}
+                onToggleNewsBookmark={onToggleNewsBookmark}
+                onOpenStudio={onOpenStudio}
+                onOpenSocialPack={onOpenSocialPack}
+              />
+            ))}
           </div>
         ) : (
           /* LISTA: Ultra-Fast Scannable Sports-Wire Compact Stream (calm neutral glass tags + crisp hierarchy) */
@@ -1669,156 +1414,497 @@ export const HomeView = memo(function HomeView({
             data-testid="news-compact-list"
             className="rounded-[24px] glass-card overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
           >
-            {activeStreamArticles.map((article) => {
-              const league = LEAGUES_BY_ID[article.leagueId];
-              const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
-              const readMins = article.readingMinutes ?? 1;
-              const displayTitle = getArticleDisplayTitle(article, lang);
-              const pendingPl =
-                lang === 'pl' &&
-                isTranslating &&
-                articleNeedsTranslation(article, 'pl');
-              const saved = bookmarkedNewsIds.has(article.id);
-
-              return (
-                <article
-                  key={article.id}
-                  data-testid="news-compact-row"
-                  onClick={() => onOpenArticle(article, 'deep')}
-                  className="cv-news-row px-4 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3.5 sm:gap-4 hover:bg-black/[0.025] dark:hover:bg-white/[0.035] transition-colors group cursor-pointer"
-                >
-                  {/* Tiny Square Thumbnail on Left */}
-                  <div className="w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-[14px] overflow-hidden shrink-0 border border-black/[0.06] dark:border-white/[0.08] relative">
-                    <MediaFrame
-                      src={article.imageUrl}
-                      alt={displayTitle}
-                      useTacticalVisual={article.useTacticalVisual}
-                      leagueId={article.leagueId}
-                      leagueLabel={league?.name[lang]}
-                      club={primaryClub}
-                      fill
-                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-                    />
-                  </div>
-
-                  {/* Headline + Calm Neutral League / Time Pills on Right */}
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <h3 className="font-display font-bold text-[15px] sm:text-base leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2">
-                      {displayTitle}
-                    </h3>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span
-                        data-testid="compact-league-pill"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-medium"
-                      >
-                        {primaryClub ? (
-                          <ClubCrest club={primaryClub} size="xs" />
-                        ) : (
-                          <LeagueLogo
-                            leagueId={article.leagueId}
-                            name={league?.name[lang]}
-                            size="xs"
-                          />
-                        )}
-                        <span className="truncate max-w-[140px]">
-                          {league?.name[lang]}
-                        </span>
-                      </span>
-
-                      <span
-                        data-testid="compact-time-pill"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-mono-num"
-                      >
-                        <Clock className="w-2.5 h-2.5 opacity-70" aria-hidden="true" />
-                        <span>{article.publishedAgo[lang]}</span>
-                      </span>
-
-                      <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag truncate max-w-[180px]">
-                        {article.sourceName} · {readMins} min
-                      </span>
-
-                      {isOptaArticle(article) && (
-                        <span
-                          data-testid="opta-gold-badge"
-                          className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 text-[9.5px] font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340]"
-                        >
-                          OPTA
-                        </span>
-                      )}
-
-                      {isFreshArticle(article.minutesAgo) && (
-                        <span
-                          data-testid="fresh-nowe-badge"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[9.5px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482]"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
-                          <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
-                        </span>
-                      )}
-
-                      {pendingPl && (
-                        <span
-                          data-testid="translating-pill"
-                          className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[9.5px] font-medium animate-pulse"
-                        >
-                          Tłumaczenie...
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Minimalist Quick Bookmark + Chevron */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    {isAdminAuthenticated && onOpenSocialPack && (
-                      <button
-                        type="button"
-                        data-testid="list-admin-social-pack-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenSocialPack(article);
-                        }}
-                        aria-label={`Paczka IG / TT: ${displayTitle}`}
-                        title="Paczka IG / TT"
-                        className="px-2 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/20 text-[10px] font-extrabold tracking-wide text-white shadow-sm transition-all active:scale-95 cursor-pointer shrink-0"
-                      >
-                        IG/TT
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      data-testid="card-bookmark-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleNewsBookmark(article);
-                      }}
-                      aria-pressed={saved}
-                      aria-label={`${
-                        saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
-                      }: ${displayTitle}`}
-                      title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
-                        saved
-                          ? 'text-[#9A5B00] dark:text-[#FFB340] bg-[#FFB340]/15'
-                          : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <ChevronRight
-                      className="hidden sm:block w-4 h-4 text-[#86868B] dark:text-[#636366] group-hover:text-[#0A84FF] group-hover:translate-x-0.5 transition-all"
-                      aria-hidden="true"
-                    />
-                  </div>
-                </article>
-              );
-            })}
+            {activeStreamArticles.map((article) => (
+              <HomeNewsCompactRow
+                key={article.id}
+                article={article}
+                lang={lang}
+                isTranslating={isTranslating}
+                saved={bookmarkedNewsIds.has(article.id)}
+                isAdminAuthenticated={isAdminAuthenticated}
+                onOpenArticle={onOpenArticle}
+                onToggleNewsBookmark={onToggleNewsBookmark}
+                onOpenSocialPack={onOpenSocialPack}
+              />
+            ))}
           </div>
         )}
       </section>
     </div>
   );
 });
+
+interface HomeNewsGridCardProps {
+  article: NewsArticle;
+  lang: Language;
+  isTranslating: boolean;
+  cardMode: 'tldr' | 'lead';
+  saved: boolean;
+  isCopied: boolean;
+  hasCopyHandler: boolean;
+  isAdminAuthenticated: boolean;
+  onOpenArticle: (article: NewsArticle, mode?: ReaderMode) => void;
+  onSetCardMode: (id: string, mode: 'tldr' | 'lead') => void;
+  onCopyShare: (article: NewsArticle) => Promise<void>;
+  onToggleNewsBookmark: (article: NewsArticle) => void;
+  onOpenStudio: (item: StudioItem) => void;
+  onOpenSocialPack?: (article: NewsArticle) => void;
+}
+
+const HomeNewsGridCard = memo(function HomeNewsGridCard({
+  article,
+  lang,
+  isTranslating,
+  cardMode,
+  saved,
+  isCopied,
+  hasCopyHandler,
+  isAdminAuthenticated,
+  onOpenArticle,
+  onSetCardMode,
+  onCopyShare,
+  onToggleNewsBookmark,
+  onOpenStudio,
+  onOpenSocialPack,
+}: HomeNewsGridCardProps) {
+  const t = TRANSLATIONS[lang];
+  const league = LEAGUES_BY_ID[article.leagueId];
+  const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
+  const displayTitle = getArticleDisplayTitle(article, lang);
+  const displayLead = getArticleDisplaySummary(article, lang);
+  const pendingPl =
+    lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
+  const bullets = useMemo(
+    () => buildCardTldrBullets(article, lang),
+    [article, lang]
+  );
+
+  return (
+    <article
+      data-testid="home-news-card"
+      onMouseMove={handleClubSpotlightMouseMove}
+      style={
+        {
+          '--club-accent': resolveClubAccentHex(
+            primaryClub?.id ?? article.clubIds[0],
+            `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
+            primaryClub?.primaryColor
+          ),
+        } as CSSProperties
+      }
+      className="h-full min-w-0 cv-news-card rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col group card-interactive"
+    >
+      <div className="flex-1 min-w-0 flex flex-col">
+        <div
+          onClick={() => onOpenArticle(article, 'deep')}
+          className="relative aspect-video w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.06] cursor-pointer shrink-0"
+        >
+          <MediaFrame
+            src={article.imageUrl}
+            alt={displayTitle}
+            useTacticalVisual={article.useTacticalVisual}
+            leagueId={article.leagueId}
+            leagueLabel={league?.name[lang]}
+            club={primaryClub}
+            tacticalLabel={primaryClub?.name ?? league?.name[lang]}
+            className="w-full h-full"
+            imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+          />
+          {isAdminAuthenticated && onOpenSocialPack && (
+            <button
+              type="button"
+              data-testid="card-admin-social-pack-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSocialPack(article);
+              }}
+              aria-label={`Paczka IG / TT: ${displayTitle}`}
+              title="Paczka IG / TT"
+              className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+            >
+              IG/TT
+            </button>
+          )}
+        </div>
+
+        <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 min-w-0 flex-1 flex flex-col">
+          {/* Calm uniform neutral metadata + single focal accent only if fresh/breaking */}
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {primaryClub ? (
+                <span
+                  data-testid="card-club-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[11px] font-medium max-w-full min-w-0"
+                >
+                  <ClubCrest club={primaryClub} size="xs" />
+                  <span className="truncate">{primaryClub.name}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 min-w-0">
+                  <LeagueLogo
+                    leagueId={article.leagueId}
+                    name={league?.name[lang]}
+                    size="xs"
+                  />
+                  <span className="truncate">{league?.name[lang]}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              {pendingPl && (
+                <span
+                  data-testid="translating-pill"
+                  className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-medium animate-pulse whitespace-nowrap shrink-0"
+                >
+                  Tłumaczenie...
+                </span>
+              )}
+              {isFreshArticle(article.minutesAgo) ? (
+                <span
+                  data-testid="fresh-nowe-badge"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[10px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
+                  <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+                </span>
+              ) : (
+                <span className="font-mono-num tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  {article.publishedAgo[lang]}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <h3
+            onClick={() => onOpenArticle(article, 'deep')}
+            className="font-display font-bold text-[17px] sm:text-[19px] leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors text-balance line-clamp-2 cursor-pointer"
+          >
+            {displayTitle}
+          </h3>
+
+          {/* Compact Apple segmented mini-toggle: W skrócie / TL;DR vs Opis / Lead */}
+          <div className="space-y-3 min-w-0">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div
+                data-testid="card-tldr-toggle"
+                role="tablist"
+                aria-label={t.home.tldrToggle}
+                className="inline-flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cardMode === 'tldr'}
+                  onClick={() => onSetCardMode(article.id, 'tldr')}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    cardMode === 'tldr'
+                      ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
+                  }`}
+                >
+                  {t.home.tldrToggle}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cardMode === 'lead'}
+                  onClick={() => onSetCardMode(article.id, 'lead')}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    cardMode === 'lead'
+                      ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
+                  }`}
+                >
+                  {t.home.leadToggle}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
+                {isOptaArticle(article) ? (
+                  <span
+                    data-testid="opta-gold-badge"
+                    className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340] whitespace-nowrap shrink-0"
+                  >
+                    OPTA
+                  </span>
+                ) : (
+                  article.sourceTier === 1 &&
+                  !isFreshArticle(article.minutesAgo) && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/35 font-bold text-[#8A5200] dark:text-[#FFB340] whitespace-nowrap shrink-0">
+                      T1
+                    </span>
+                  )
+                )}
+                <span className="text-slate-500 dark:text-slate-400 truncate">
+                  {article.sourceHandle || article.sourceName}
+                </span>
+              </div>
+            </div>
+
+            {cardMode === 'tldr' ? (
+              <ul
+                data-testid="card-tldr-list"
+                className="rounded-2xl bg-black/[0.025] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] p-3.5 space-y-2 min-w-0"
+              >
+                {bullets.map((bullet, idx) => (
+                  <li
+                    key={`${article.id}-bullet-${idx}`}
+                    className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 leading-snug min-w-0"
+                  >
+                    <span className="mt-0.5 w-3.5 h-3.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                      <Check className="w-2 h-2" aria-hidden="true" />
+                    </span>
+                    <span className="line-clamp-2 min-w-0">{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p
+                data-testid="card-lead-text"
+                className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3"
+              >
+                {displayLead}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-auto px-4 sm:px-6 pt-3 pb-4 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-2 min-w-0">
+        <button
+          type="button"
+          data-testid="card-full-story-btn"
+          onClick={() => onOpenArticle(article, 'deep')}
+          aria-label={`${t.home.fullStoryBtn}: ${displayTitle}`}
+          className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] active:scale-[0.97] text-xs font-semibold text-white transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_16px_-8px_rgba(10,132,255,0.65)]"
+        >
+          <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="sm:hidden">{lang === 'pl' ? 'Czytaj' : 'Read'}</span>
+          <span className="hidden sm:inline">{t.home.fullStoryBtn}</span>
+        </button>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hasCopyHandler && (
+            <button
+              type="button"
+              data-testid="card-copy-share-btn"
+              onClick={() => void onCopyShare(article)}
+              aria-label={`${t.shareCopy.copyArticleBtn}: ${displayTitle}`}
+              title={t.shareCopy.copyArticleBtn}
+              className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+                isCopied
+                  ? 'bg-[#30D158]/18 border-[#30D158]/45 text-[#1C8D3E] dark:text-[#30D158]'
+                  : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {isCopied ? (
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="card-bookmark-btn"
+            onClick={() => onToggleNewsBookmark(article)}
+            aria-pressed={saved}
+            aria-label={`${
+              saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
+            }: ${displayTitle}`}
+            title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
+            className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+              saved
+                ? 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#9A5B00] dark:text-[#FFB340]'
+                : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Bookmark
+              className={`w-3.5 h-3.5 shrink-0 ${saved ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            type="button"
+            data-testid="card-studio-btn"
+            onClick={() => onOpenStudio({ type: 'news', data: article })}
+            aria-label={`${t.home.studioShortBtn}: ${displayTitle}`}
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] active:scale-[0.97] border border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-200 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 opacity-75 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">IG/TT</span>
+            <span className="hidden sm:inline">{t.home.studioShortBtn}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
+
+interface HomeNewsCompactRowProps {
+  article: NewsArticle;
+  lang: Language;
+  isTranslating: boolean;
+  saved: boolean;
+  isAdminAuthenticated: boolean;
+  onOpenArticle: (article: NewsArticle, mode?: ReaderMode) => void;
+  onToggleNewsBookmark: (article: NewsArticle) => void;
+  onOpenSocialPack?: (article: NewsArticle) => void;
+}
+
+const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
+  article,
+  lang,
+  isTranslating,
+  saved,
+  isAdminAuthenticated,
+  onOpenArticle,
+  onToggleNewsBookmark,
+  onOpenSocialPack,
+}: HomeNewsCompactRowProps) {
+  const t = TRANSLATIONS[lang];
+  const league = LEAGUES_BY_ID[article.leagueId];
+  const primaryClub = CLUBS_BY_ID[article.clubIds[0]];
+  const readMins = article.readingMinutes ?? 1;
+  const displayTitle = getArticleDisplayTitle(article, lang);
+  const pendingPl =
+    lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
+
+  return (
+    <article
+      data-testid="news-compact-row"
+      onClick={() => onOpenArticle(article, 'deep')}
+      className="cv-news-row px-4 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3.5 sm:gap-4 hover:bg-black/[0.025] dark:hover:bg-white/[0.035] transition-colors group cursor-pointer"
+    >
+      {/* Tiny Square Thumbnail on Left */}
+      <div className="w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-[14px] overflow-hidden shrink-0 border border-black/[0.06] dark:border-white/[0.08] relative">
+        <MediaFrame
+          src={article.imageUrl}
+          alt={displayTitle}
+          useTacticalVisual={article.useTacticalVisual}
+          leagueId={article.leagueId}
+          leagueLabel={league?.name[lang]}
+          club={primaryClub}
+          fill
+          imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+        />
+      </div>
+
+      {/* Headline + Calm Neutral League / Time Pills on Right */}
+      <div className="flex-1 min-w-0 space-y-2">
+        <h3 className="font-display font-bold text-[15px] sm:text-base leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2">
+          {displayTitle}
+        </h3>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span
+            data-testid="compact-league-pill"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-medium"
+          >
+            {primaryClub ? (
+              <ClubCrest club={primaryClub} size="xs" />
+            ) : (
+              <LeagueLogo
+                leagueId={article.leagueId}
+                name={league?.name[lang]}
+                size="xs"
+              />
+            )}
+            <span className="truncate max-w-[140px]">
+              {league?.name[lang]}
+            </span>
+          </span>
+
+          <span
+            data-testid="compact-time-pill"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-mono-num"
+          >
+            <Clock className="w-2.5 h-2.5 opacity-70" aria-hidden="true" />
+            <span>{article.publishedAgo[lang]}</span>
+          </span>
+
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag truncate max-w-[180px]">
+            {article.sourceName} · {readMins} min
+          </span>
+
+          {isOptaArticle(article) && (
+            <span
+              data-testid="opta-gold-badge"
+              className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 text-[9.5px] font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340]"
+            >
+              OPTA
+            </span>
+          )}
+
+          {isFreshArticle(article.minutesAgo) && (
+            <span
+              data-testid="fresh-nowe-badge"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[9.5px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482]"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
+              <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+            </span>
+          )}
+
+          {pendingPl && (
+            <span
+              data-testid="translating-pill"
+              className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[9.5px] font-medium animate-pulse"
+            >
+              Tłumaczenie...
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Minimalist Quick Bookmark + Chevron */}
+      <div className="flex items-center gap-1 shrink-0">
+        {isAdminAuthenticated && onOpenSocialPack && (
+          <button
+            type="button"
+            data-testid="list-admin-social-pack-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenSocialPack(article);
+            }}
+            aria-label={`Paczka IG / TT: ${displayTitle}`}
+            title="Paczka IG / TT"
+            className="px-2 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/20 text-[10px] font-extrabold tracking-wide text-white shadow-sm transition-all active:scale-95 cursor-pointer shrink-0"
+          >
+            IG/TT
+          </button>
+        )}
+        <button
+          type="button"
+          data-testid="card-bookmark-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleNewsBookmark(article);
+          }}
+          aria-pressed={saved}
+          aria-label={`${
+            saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
+          }: ${displayTitle}`}
+          title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
+          className={`w-8 h-8 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            saved
+              ? 'text-[#9A5B00] dark:text-[#FFB340] bg-[#FFB340]/15'
+              : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+          }`}
+        >
+          <Bookmark
+            className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+        <ChevronRight
+          className="hidden sm:block w-4 h-4 text-[#86868B] dark:text-[#636366] group-hover:text-[#0A84FF] group-hover:translate-x-0.5 transition-all"
+          aria-hidden="true"
+        />
+      </div>
+    </article>
+  );
+});
+

@@ -553,7 +553,6 @@ export function ArticleReaderModal({
                     club={primaryClub}
                     tacticalLabel={article.sourceName}
                     tacticalMetric={article.sourceTier === 1 ? 'TIER 1' : 'LIVE'}
-                    priority
                     className="w-full h-full"
                   />
                   <div

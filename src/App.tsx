@@ -169,6 +169,7 @@ import { ToastStack } from './components/ToastStack';
 import { BrandLogo } from './components/BrandLogo';
 import { BackToTopButton } from './components/BackToTopButton';
 import { SectionErrorBoundary } from './components/ui/SectionErrorBoundary';
+import { cleanupExpiredStorageCaches } from './utils/safeStorage';
 
 declare global {
   interface Window {
@@ -1939,7 +1940,73 @@ export default function App() {
     [mensMatchPicks]
   );
 
-  // Silent 45s background refresh for live scores on "Mecze i Typy" (no spinner, pauses when tab hidden)
+  // Non-blocking startup cleanup of expired (>48h) localStorage cache entries
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let idleId: number | null = null;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const runCleanup = () => {
+      cleanupExpiredStorageCaches(48 * 60 * 60 * 1000);
+    };
+    const timerId = window.setTimeout(() => {
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(runCleanup, { timeout: 3000 });
+      } else {
+        runCleanup();
+      }
+    }, 1500);
+    return () => {
+      window.clearTimeout(timerId);
+      if (idleId !== null && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
+    };
+  }, []);
+
+  // Silent idle prefetch for StatsPicksView chunk only on good connections (never prefetches admin/social modals)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const navConn = (
+      navigator as Navigator & {
+        connection?: { saveData?: boolean; effectiveType?: string };
+      }
+    ).connection;
+    if (navConn?.saveData) return;
+    if (navConn?.effectiveType === 'slow-2g' || navConn?.effectiveType === '2g') {
+      return;
+    }
+
+    let idleId: number | null = null;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const warmStatsChunk = () => {
+      void import('./components/StatsPicksView').catch(() => {
+        // Ignore silent chunk warm failure
+      });
+    };
+
+    const timerId = window.setTimeout(() => {
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(warmStatsChunk, { timeout: 3000 });
+      } else {
+        warmStatsChunk();
+      }
+    }, 2200);
+
+    return () => {
+      window.clearTimeout(timerId);
+      if (idleId !== null && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
+    };
+  }, []);
+
+  // Silent 45s background refresh for live scores on "Mecze i Typy" (preserves unchanged pick references for React.memo)
   useEffect(() => {
     if (activeTab !== 'stats' || !hasLiveMatches) return;
     let isCancelled = false;
@@ -1952,7 +2019,27 @@ export default function App() {
       try {
         const espnResult = await fetchEspnMatches(true);
         if (!isCancelled && espnResult.picks.length > 0) {
-          setMatchPicks(espnResult.picks);
+          setMatchPicks((prev) => {
+            const prevById = new Map(prev.map((p) => [p.id, p]));
+            let anyChanged = prev.length !== espnResult.picks.length;
+            const merged = espnResult.picks.map((nextPick) => {
+              const oldPick = prevById.get(nextPick.id);
+              if (
+                oldPick &&
+                oldPick.matchState === nextPick.matchState &&
+                oldPick.homeScore === nextPick.homeScore &&
+                oldPick.awayScore === nextPick.awayScore &&
+                oldPick.liveClock === nextPick.liveClock &&
+                oldPick.homeShootoutScore === nextPick.homeShootoutScore &&
+                oldPick.awayShootoutScore === nextPick.awayShootoutScore
+              ) {
+                return oldPick;
+              }
+              anyChanged = true;
+              return nextPick;
+            });
+            return anyChanged ? merged : prev;
+          });
         }
       } catch {
         // Silent background poll — never interrupt user UI on transient failure
@@ -1970,6 +2057,46 @@ export default function App() {
       window.clearInterval(intervalId);
     };
   }, [activeTab, hasLiveMatches]);
+
+  // Stabilized callbacks so React.memo on HomeView, DailyReportHubView & StatsPicksView never invalidates on unrelated ticks
+  const handleFetchLiveManual = useCallback(() => {
+    void loadDirectFeeds(true, false);
+  }, [loadDirectFeeds]);
+
+  const handleToggleMyClubsOnly = useCallback(() => {
+    setMyClubsOnly((prev) => !prev);
+  }, []);
+
+  const handleNavigateStats = useCallback(() => {
+    handleSelectTab('stats');
+  }, [handleSelectTab]);
+
+  const handleManageClubs = useCallback(() => {
+    openProfileSheet('clubs');
+  }, [openProfileSheet]);
+
+  const handleOpenJournal = useCallback(() => {
+    setIsJournalOpen(true);
+  }, []);
+
+  const handleOpenValueCalc = useCallback(() => {
+    setIsValueCalcOpen(true);
+  }, []);
+
+  const handleToggleMatchReminderCallback = useCallback(
+    (p: MatchPick) => {
+      void handleToggleMatchReminder(p);
+    },
+    [handleToggleMatchReminder]
+  );
+
+  const handleRefreshHighlightsManual = useCallback(() => {
+    void loadVideoHighlights(true);
+  }, [loadVideoHighlights]);
+
+  const handleOpenVideoSettings = useCallback(() => {
+    openProfileSheet('video');
+  }, [openProfileSheet]);
 
   const activeSheetPick = useMemo(
     () =>
@@ -2070,25 +2197,23 @@ export default function App() {
                 isLoading={isLoadingLive}
                 isTranslating={isTranslatingFeed}
                 error={liveError}
-                onFetchLive={() => {
-                  void loadDirectFeeds(true, false);
-                }}
+                onFetchLive={handleFetchLiveManual}
                 selectedLeague={selectedLeague}
                 onSelectLeague={setSelectedLeague}
                 myClubsOnly={myClubsOnly}
-                onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                onToggleMyClubsOnly={handleToggleMyClubsOnly}
                 followedClubIds={followedClubIds}
                 trackedKeywords={trackedKeywords}
                 onOpenArticle={handleOpenArticle}
                 onOpenMatch={handleOpenMatchSheet}
                 onOpenStudio={setStudioItem}
                 onOpenReportTab={handleOpenReportTab}
-                onNavigateStats={() => handleSelectTab('stats')}
+                onNavigateStats={handleNavigateStats}
                 bookmarks={bookmarks}
                 onToggleNewsBookmark={handleToggleNewsBookmark}
                 onToggleTransferBookmark={handleToggleTransferBookmark}
                 onCopyArticleShare={handleCopyArticleShare}
-                onManageClubs={() => openProfileSheet('clubs')}
+                onManageClubs={handleManageClubs}
                 isAdminAuthenticated={isAdminAuthenticated}
                 onOpenSocialPack={handleOpenSocialPackForArticle}
               />
@@ -2106,14 +2231,14 @@ export default function App() {
                 isLoading={isLoadingLive}
                 isTranslating={isTranslatingFeed}
                 error={liveError}
-                onFetchLive={() => void loadDirectFeeds(true, false)}
+                onFetchLive={handleFetchLiveManual}
                 followedClubIds={followedClubIds}
                 trackedKeywords={trackedKeywords}
                 myClubsOnly={myClubsOnly}
-                onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                onToggleMyClubsOnly={handleToggleMyClubsOnly}
                 onOpenArticle={handleOpenArticle}
                 onOpenTransfer={setActiveTransfer}
-                onManageClubs={() => openProfileSheet('clubs')}
+                onManageClubs={handleManageClubs}
                 bookmarks={bookmarks}
                 onToggleTransferBookmark={handleToggleTransferBookmark}
                 onNotify={showToast}
@@ -2137,28 +2262,28 @@ export default function App() {
                   picks={mensMatchPicks}
                   isLoading={isLoadingLive || isLoadingMatches}
                   error={matchesError ?? liveError}
-                  onFetchLive={() => void loadDirectFeeds(true, false)}
+                  onFetchLive={handleFetchLiveManual}
                   onOpenStudio={setStudioItem}
                   sharedAnalyticsMap={analyticsByMatchId}
                   onOpenMatchSheet={handleOpenMatchSheet}
                   myClubsOnly={myClubsOnly}
-                  onToggleMyClubsOnly={() => setMyClubsOnly((prev) => !prev)}
+                  onToggleMyClubsOnly={handleToggleMyClubsOnly}
                   followedClubIds={followedClubIds}
                   trackedKeywords={trackedKeywords}
                   slipLegs={slipLegs}
                   onToggleSlipLeg={handleToggleSlipLeg}
                   journalCount={journalSlips.length}
-                  onOpenJournal={() => setIsJournalOpen(true)}
-                  onOpenValueCalc={() => setIsValueCalcOpen(true)}
+                  onOpenJournal={handleOpenJournal}
+                  onOpenValueCalc={handleOpenValueCalc}
                   matchReminders={matchReminders}
-                  onToggleMatchReminder={(p) => void handleToggleMatchReminder(p)}
+                  onToggleMatchReminder={handleToggleMatchReminderCallback}
                   onCopyTopMatches={handleCopyTopMatches}
                   onToggleFollowClub={handleToggleFollowClub}
                   videoHighlights={videoHighlights}
                   isLoadingHighlights={isLoadingHighlights}
                   onPlayVideo={setActiveTheaterVideo}
-                  onRefreshHighlights={() => void loadVideoHighlights(true)}
-                  onOpenVideoSettings={() => openProfileSheet('video')}
+                  onRefreshHighlights={handleRefreshHighlightsManual}
+                  onOpenVideoSettings={handleOpenVideoSettings}
                   customGoalSiteUrl={customGoalSiteUrl}
                 />
               </Suspense>

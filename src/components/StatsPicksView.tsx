@@ -1420,356 +1420,25 @@ export const StatsPicksView = memo(function StatsPicksView({
                     {!isCollapsed && (
                       <div className="space-y-3">
                         {group.picks.map((pick) => {
-                          const home = resolveClubDisplay(
-                            pick.homeClubId,
-                            pick.homeTeamName,
-                            CLUBS_BY_ID,
-                            lang
-                          );
-                          const away = resolveClubDisplay(
-                            pick.awayClubId,
-                            pick.awayTeamName,
-                            CLUBS_BY_ID,
-                            lang
-                          );
-                          const math = analyticsByMatchId[pick.id];
                           const isLive = pick.matchState === 'in';
-                          const isFinished = pick.matchState === 'post';
-                          const homeScoreNum = isFinished
-                            ? parseNumericScore(pick.homeScore)
-                            : null;
-                          const awayScoreNum = isFinished
-                            ? parseNumericScore(pick.awayScore)
-                            : null;
-                          const homeWon =
-                            homeScoreNum !== null &&
-                            awayScoreNum !== null &&
-                            homeScoreNum > awayScoreNum;
-                          const awayWon =
-                            homeScoreNum !== null &&
-                            awayScoreNum !== null &&
-                            awayScoreNum > homeScoreNum;
-                          const homeEdgeHex = getClubAccent(
-                            home.id,
-                            home.name,
-                            home.primaryColor
-                          );
-                          const awayEdgeHex = getClubAccent(
-                            away.id,
-                            away.name,
-                            away.primaryColor
-                          );
-                          const primaryPickLabel =
-                            math.bestValue?.label[lang] ||
-                            pick.recommendedPick[lang];
-                          const primaryPickEvalLabel =
-                            math.bestValue?.label.pl ||
-                            pick.recommendedPick.pl ||
-                            primaryPickLabel;
-                          const settledOutcome = isFinished
-                            ? evaluateBetOutcome(
-                                primaryPickEvalLabel,
-                                pick.homeScore,
-                                pick.awayScore,
-                                home.name,
-                                away.name
-                              )
-                            : 'unknown';
-                          const countdownState = formatLiveCountdown(
-                            pick.kickoffIso,
-                            pick.matchState,
-                            pick.liveClock,
-                            lang,
-                            nowMs
-                          );
                           const isGoalFlash = isLive && Boolean(goalFlashIds[pick.id]);
+                          const isReminderArmed =
+                            Boolean(onToggleMatchReminder) &&
+                            isMatchReminderActive(matchReminders, pick.id);
 
                           return (
-                            <article
+                            <MatchFixtureRow
                               key={pick.id}
-                              data-testid="match-card"
-                              data-match-id={pick.id}
-                              data-match-state={pick.matchState ?? 'pre'}
-                              data-goal-flash={isGoalFlash ? 'true' : undefined}
-                              className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.985] ${
-                                isGoalFlash
-                                  ? 'ring-1 ring-emerald-400/60 !bg-emerald-500/[0.08] border-emerald-400/50'
-                                  : isLive
-                                    ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
-                                    : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
-                              }`}
-                            >
-                              {/* Ultra-subtle 2px Vertical Team-Color Edge Accents (softly illuminated on hover) */}
-                              <span
-                                aria-hidden="true"
-                                data-testid="home-edge-accent"
-                                className="pointer-events-none absolute left-0 inset-y-3.5 w-[2px] rounded-r-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
-                                style={{
-                                  backgroundColor: homeEdgeHex,
-                                  boxShadow: `0 0 10px ${homeEdgeHex}66`,
-                                }}
-                              />
-                              <span
-                                aria-hidden="true"
-                                data-testid="away-edge-accent"
-                                className="pointer-events-none absolute right-0 inset-y-3.5 w-[2px] rounded-l-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
-                                style={{
-                                  backgroundColor: awayEdgeHex,
-                                  boxShadow: `0 0 10px ${awayEdgeHex}66`,
-                                }}
-                              />
-
-                              {/* Soft Coral Top Hairline Accent for LIVE Matches */}
-                              {isLive && (
-                                <span
-                                  aria-hidden="true"
-                                  data-testid="live-top-hairline"
-                                  className="pointer-events-none absolute inset-x-8 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FF375F]/85 to-transparent"
-                                />
-                              )}
-
-                              {/* Quiet Broadcast Micro-Header */}
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <div className="flex items-center gap-2 min-w-0 text-[#6E6E73] dark:text-[#8E8E93]">
-                                  {countdownState.mode === 'upcoming' && (
-                                    <span className="inline-flex items-center gap-1 font-mono-num tabular-nums font-medium whitespace-nowrap">
-                                      <Clock
-                                        className="w-3 h-3 opacity-70 shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                      <span>{countdownState.label}</span>
-                                    </span>
-                                  )}
-                                  {isFinished && settledOutcome !== 'unknown' && (
-                                    <button
-                                      type="button"
-                                      data-testid={
-                                        settledOutcome === 'won'
-                                          ? 'match-bet-outcome-won'
-                                          : 'match-bet-outcome-lost'
-                                      }
-                                      onClick={() => handleOpenMatchSheet(pick, 'picks')}
-                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold transition-colors cursor-pointer min-w-0 max-w-[230px] sm:max-w-[320px] ${
-                                        settledOutcome === 'won'
-                                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/22'
-                                          : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-400 hover:bg-rose-500/22'
-                                      }`}
-                                    >
-                                      <span className="shrink-0">
-                                        {settledOutcome === 'won'
-                                          ? lang === 'pl'
-                                            ? '✓ Trafiony'
-                                            : '✓ Won'
-                                          : lang === 'pl'
-                                            ? '✕ Pudło'
-                                            : '✕ Lost'}
-                                      </span>
-                                      <span className="opacity-50 shrink-0" aria-hidden="true">
-                                        ·
-                                      </span>
-                                      <span className="truncate font-semibold opacity-90">
-                                        {primaryPickLabel}
-                                      </span>
-                                    </button>
-                                  )}
-                                  {pick.venue && (
-                                    <span
-                                      data-testid="match-venue"
-                                      className="hidden sm:inline-flex items-center gap-1 truncate max-w-[260px]"
-                                    >
-                                      {(countdownState.mode === 'upcoming' ||
-                                        (isFinished && settledOutcome !== 'unknown')) && (
-                                        <span
-                                          className="text-black/20 dark:text-white/20"
-                                          aria-hidden="true"
-                                        >
-                                          ·
-                                        </span>
-                                      )}
-                                      <MapPin
-                                        className="w-3 h-3 opacity-70 shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                      <span className="truncate">{pick.venue}</span>
-                                    </span>
-                                  )}
-                                  {math.isHotMatch && !isFinished && (
-                                    <span
-                                      data-testid="hot-match-badge"
-                                      title={math.hotMatchReason?.[lang]}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0"
-                                    >
-                                      <span
-                                        className="text-black/20 dark:text-white/20"
-                                        aria-hidden="true"
-                                      >
-                                        ·
-                                      </span>
-                                      <Flame
-                                        className="w-3 h-3 shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                      <span>{t.stats.hotMatchBadge}</span>
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {onToggleMatchReminder &&
-                                    isUpcomingMatchForReminder(pick, nowMs) &&
-                                    (() => {
-                                      const armed = isMatchReminderActive(
-                                        matchReminders,
-                                        pick.id
-                                      );
-                                      return (
-                                        <button
-                                          type="button"
-                                          data-testid="match-reminder-btn"
-                                          onClick={() => onToggleMatchReminder(pick)}
-                                          aria-pressed={armed}
-                                          title={
-                                            armed
-                                              ? t.reminders.activeTitle
-                                              : t.reminders.setTitle
-                                          }
-                                          aria-label={`${
-                                            armed
-                                              ? t.reminders.unsetAria
-                                              : t.reminders.setAria
-                                          }: ${home.name} vs ${away.name}`}
-                                          className={`w-7 h-7 rounded-full inline-flex items-center justify-center border transition-all active:scale-95 cursor-pointer shrink-0 ${
-                                            armed
-                                              ? 'bg-[#FFB340]/20 border-[#FFB340]/50 text-[#9A5B00] dark:text-[#FFB340]'
-                                              : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.09] text-[#6E6E73] dark:text-[#A1A1AA]'
-                                          }`}
-                                        >
-                                          {armed ? (
-                                            <BellRing
-                                              className="w-3.5 h-3.5"
-                                              aria-hidden="true"
-                                            />
-                                          ) : (
-                                            <Bell
-                                              className="w-3.5 h-3.5"
-                                              aria-hidden="true"
-                                            />
-                                          )}
-                                        </button>
-                                      );
-                                    })()}
-
-                                  <button
-                                    type="button"
-                                    aria-label={t.stats.studioBtn}
-                                    title={t.stats.studioBtn}
-                                    onClick={() =>
-                                      onOpenStudio({ type: 'pick', data: pick })
-                                    }
-                                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] hover:bg-[#0A84FF] hover:text-white text-[#515154] dark:text-[#CBD5E1] text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
-                                  >
-                                    <Sparkles className="w-3 h-3" aria-hidden="true" />
-                                    <span className="hidden sm:inline">IG/TT</span>
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Flagship Broadcast Center Scoreboard */}
-                              <button
-                                type="button"
-                                data-testid="open-match-sheet-trigger"
-                                aria-label={`${t.stats.openMatchDetailsAria}: ${home.name} vs ${away.name}`}
-                                onClick={() => handleOpenMatchSheet(pick)}
-                                className="w-full py-3.5 sm:py-4 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF] rounded-xl"
-                              >
-                                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-5">
-                                  <div
-                                    className={`flex items-center justify-end gap-2 sm:gap-3 min-w-0 transition-opacity ${
-                                      awayWon ? 'opacity-65' : ''
-                                    }`}
-                                  >
-                                    <h3
-                                      className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-right group-hover:text-[#0A84FF] transition-colors ${
-                                        homeWon
-                                          ? 'font-extrabold text-[#1D1D1F] dark:text-white'
-                                          : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
-                                      }`}
-                                    >
-                                      {home.name}
-                                    </h3>
-                                    <ClubCrest
-                                      club={home}
-                                      logoUrl={pick.homeLogoUrl}
-                                      size="md"
-                                    />
-                                  </div>
-
-                                  <BroadcastCenterPill
-                                    pick={pick}
-                                    lang={lang}
-                                    nowMs={nowMs}
-                                    liveLabel={t.stats.liveScoreBadge}
-                                    finalLabel={t.stats.finalScoreBadge}
-                                    isGoalFlash={isGoalFlash}
-                                  />
-
-                                  <div
-                                    className={`flex items-center justify-start gap-2 sm:gap-3 min-w-0 transition-opacity ${
-                                      homeWon ? 'opacity-65' : ''
-                                    }`}
-                                  >
-                                    <ClubCrest
-                                      club={away}
-                                      logoUrl={pick.awayLogoUrl}
-                                      size="md"
-                                    />
-                                    <h3
-                                      className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-left group-hover:text-[#0A84FF] transition-colors ${
-                                        awayWon
-                                          ? 'font-extrabold text-[#1D1D1F] dark:text-white'
-                                          : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
-                                      }`}
-                                    >
-                                      {away.name}
-                                    </h3>
-                                  </div>
-                                </div>
-                              </button>
-
-                              {/* Clean Bottom Strip: Form Dots + Quiet Match Sheet Navigation */}
-                              <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-4 min-w-0">
-                                <TinyFormDots
-                                  form={math.homeForm}
-                                  letters={t.stats.formLetters}
-                                  teamName={home.name}
-                                />
-
-                                <div className="flex justify-center min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenMatchSheet(pick)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] dark:hover:text-[#0A84FF] transition-colors cursor-pointer truncate"
-                                  >
-                                    <span className="truncate">
-                                      {t.matchSheet.tabTimeline} · {t.matchSheet.tabLineups} ·{' '}
-                                      {t.matchSheet.tabStats} · {t.matchSheet.tabPicks}
-                                    </span>
-                                    <ChevronRight
-                                      className="w-3 h-3 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                  </button>
-                                </div>
-
-                                <div className="flex justify-end">
-                                  <TinyFormDots
-                                    form={math.awayForm}
-                                    letters={t.stats.formLetters}
-                                    teamName={away.name}
-                                  />
-                                </div>
-                              </div>
-                            </article>
+                              pick={pick}
+                              math={analyticsByMatchId[pick.id]}
+                              lang={lang}
+                              nowMs={pick.matchState === 'pre' ? nowMs : 0}
+                              isGoalFlash={isGoalFlash}
+                              isReminderArmed={isReminderArmed}
+                              onOpenMatchSheet={handleOpenMatchSheet}
+                              onOpenStudio={onOpenStudio}
+                              onToggleMatchReminder={onToggleMatchReminder}
+                            />
                           );
                         })}
                       </div>
@@ -1863,3 +1532,329 @@ export const StatsPicksView = memo(function StatsPicksView({
     </div>
   );
 });
+
+interface MatchFixtureRowProps {
+  pick: MatchPick;
+  math: MatchMathAnalytics;
+  lang: Language;
+  nowMs: number;
+  isGoalFlash: boolean;
+  isReminderArmed: boolean;
+  onOpenMatchSheet: (pick: MatchPick, initialTab?: MatchSheetTab) => void;
+  onOpenStudio: (item: StudioItem) => void;
+  onToggleMatchReminder?: (pick: MatchPick) => void;
+}
+
+const MatchFixtureRow = memo(function MatchFixtureRow({
+  pick,
+  math,
+  lang,
+  nowMs,
+  isGoalFlash,
+  isReminderArmed,
+  onOpenMatchSheet,
+  onOpenStudio,
+  onToggleMatchReminder,
+}: MatchFixtureRowProps) {
+  const t = TRANSLATIONS[lang];
+  const home = resolveClubDisplay(
+    pick.homeClubId,
+    pick.homeTeamName,
+    CLUBS_BY_ID,
+    lang
+  );
+  const away = resolveClubDisplay(
+    pick.awayClubId,
+    pick.awayTeamName,
+    CLUBS_BY_ID,
+    lang
+  );
+  const isLive = pick.matchState === 'in';
+  const isFinished = pick.matchState === 'post';
+  const homeScoreNum = isFinished ? parseNumericScore(pick.homeScore) : null;
+  const awayScoreNum = isFinished ? parseNumericScore(pick.awayScore) : null;
+  const homeWon =
+    homeScoreNum !== null &&
+    awayScoreNum !== null &&
+    homeScoreNum > awayScoreNum;
+  const awayWon =
+    homeScoreNum !== null &&
+    awayScoreNum !== null &&
+    awayScoreNum > homeScoreNum;
+  const homeEdgeHex = getClubAccent(home.id, home.name, home.primaryColor);
+  const awayEdgeHex = getClubAccent(away.id, away.name, away.primaryColor);
+  const primaryPickLabel =
+    math.bestValue?.label[lang] || pick.recommendedPick[lang];
+  const primaryPickEvalLabel =
+    math.bestValue?.label.pl || pick.recommendedPick.pl || primaryPickLabel;
+  const settledOutcome = isFinished
+    ? evaluateBetOutcome(
+        primaryPickEvalLabel,
+        pick.homeScore,
+        pick.awayScore,
+        home.name,
+        away.name
+      )
+    : 'unknown';
+  const effectiveNowMs = nowMs > 0 ? nowMs : Date.now();
+  const countdownState = formatLiveCountdown(
+    pick.kickoffIso,
+    pick.matchState,
+    pick.liveClock,
+    lang,
+    effectiveNowMs
+  );
+
+  return (
+    <article
+      data-testid="match-card"
+      data-match-id={pick.id}
+      data-match-state={pick.matchState ?? 'pre'}
+      data-goal-flash={isGoalFlash ? 'true' : undefined}
+      className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.985] ${
+        isGoalFlash
+          ? 'ring-1 ring-emerald-400/60 !bg-emerald-500/[0.08] border-emerald-400/50'
+          : isLive
+            ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
+            : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
+      }`}
+    >
+      {/* Ultra-subtle 2px Vertical Team-Color Edge Accents (softly illuminated on hover) */}
+      <span
+        aria-hidden="true"
+        data-testid="home-edge-accent"
+        className="pointer-events-none absolute left-0 inset-y-3.5 w-[2px] rounded-r-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+        style={{
+          backgroundColor: homeEdgeHex,
+          boxShadow: `0 0 10px ${homeEdgeHex}66`,
+        }}
+      />
+      <span
+        aria-hidden="true"
+        data-testid="away-edge-accent"
+        className="pointer-events-none absolute right-0 inset-y-3.5 w-[2px] rounded-l-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+        style={{
+          backgroundColor: awayEdgeHex,
+          boxShadow: `0 0 10px ${awayEdgeHex}66`,
+        }}
+      />
+
+      {/* Soft Coral Top Hairline Accent for LIVE Matches */}
+      {isLive && (
+        <span
+          aria-hidden="true"
+          data-testid="live-top-hairline"
+          className="pointer-events-none absolute inset-x-8 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FF375F]/85 to-transparent"
+        />
+      )}
+
+      {/* Quiet Broadcast Micro-Header */}
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-2 min-w-0 text-[#6E6E73] dark:text-[#8E8E93]">
+          {countdownState.mode === 'upcoming' && (
+            <span className="inline-flex items-center gap-1 font-mono-num tabular-nums font-medium whitespace-nowrap">
+              <Clock className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
+              <span>{countdownState.label}</span>
+            </span>
+          )}
+          {isFinished && settledOutcome !== 'unknown' && (
+            <button
+              type="button"
+              data-testid={
+                settledOutcome === 'won'
+                  ? 'match-bet-outcome-won'
+                  : 'match-bet-outcome-lost'
+              }
+              onClick={() => onOpenMatchSheet(pick, 'picks')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold transition-colors cursor-pointer min-w-0 max-w-[230px] sm:max-w-[320px] ${
+                settledOutcome === 'won'
+                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/22'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-400 hover:bg-rose-500/22'
+              }`}
+            >
+              <span className="shrink-0">
+                {settledOutcome === 'won'
+                  ? lang === 'pl'
+                    ? '✓ Trafiony'
+                    : '✓ Won'
+                  : lang === 'pl'
+                    ? '✕ Pudło'
+                    : '✕ Lost'}
+              </span>
+              <span className="opacity-50 shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <span className="truncate font-semibold opacity-90">
+                {primaryPickLabel}
+              </span>
+            </button>
+          )}
+          {pick.venue && (
+            <span
+              data-testid="match-venue"
+              className="hidden sm:inline-flex items-center gap-1 truncate max-w-[260px]"
+            >
+              {(countdownState.mode === 'upcoming' ||
+                (isFinished && settledOutcome !== 'unknown')) && (
+                <span
+                  className="text-black/20 dark:text-white/20"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+              )}
+              <MapPin className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
+              <span className="truncate">{pick.venue}</span>
+            </span>
+          )}
+          {math.isHotMatch && !isFinished && (
+            <span
+              data-testid="hot-match-badge"
+              title={math.hotMatchReason?.[lang]}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0"
+            >
+              <span
+                className="text-black/20 dark:text-white/20"
+                aria-hidden="true"
+              >
+                ·
+              </span>
+              <Flame className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>{t.stats.hotMatchBadge}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onToggleMatchReminder &&
+            isUpcomingMatchForReminder(pick, effectiveNowMs) && (
+              <button
+                type="button"
+                data-testid="match-reminder-btn"
+                onClick={() => onToggleMatchReminder(pick)}
+                aria-pressed={isReminderArmed}
+                title={
+                  isReminderArmed
+                    ? t.reminders.activeTitle
+                    : t.reminders.setTitle
+                }
+                aria-label={`${
+                  isReminderArmed
+                    ? t.reminders.unsetAria
+                    : t.reminders.setAria
+                }: ${home.name} vs ${away.name}`}
+                className={`w-7 h-7 rounded-full inline-flex items-center justify-center border transition-all active:scale-95 cursor-pointer shrink-0 ${
+                  isReminderArmed
+                    ? 'bg-[#FFB340]/20 border-[#FFB340]/50 text-[#9A5B00] dark:text-[#FFB340]'
+                    : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.09] text-[#6E6E73] dark:text-[#A1A1AA]'
+                }`}
+              >
+                {isReminderArmed ? (
+                  <BellRing className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
+
+          <button
+            type="button"
+            aria-label={t.stats.studioBtn}
+            title={t.stats.studioBtn}
+            onClick={() => onOpenStudio({ type: 'pick', data: pick })}
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] hover:bg-[#0A84FF] hover:text-white text-[#515154] dark:text-[#CBD5E1] text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3 h-3" aria-hidden="true" />
+            <span className="hidden sm:inline">IG/TT</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Flagship Broadcast Center Scoreboard */}
+      <button
+        type="button"
+        data-testid="open-match-sheet-trigger"
+        aria-label={`${t.stats.openMatchDetailsAria}: ${home.name} vs ${away.name}`}
+        onClick={() => onOpenMatchSheet(pick)}
+        className="w-full py-3.5 sm:py-4 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A84FF] rounded-xl"
+      >
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-5">
+          <div
+            className={`flex items-center justify-end gap-2 sm:gap-3 min-w-0 transition-opacity ${
+              awayWon ? 'opacity-65' : ''
+            }`}
+          >
+            <h3
+              className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-right group-hover:text-[#0A84FF] transition-colors ${
+                homeWon
+                  ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                  : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+              }`}
+            >
+              {home.name}
+            </h3>
+            <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="md" />
+          </div>
+
+          <BroadcastCenterPill
+            pick={pick}
+            lang={lang}
+            nowMs={effectiveNowMs}
+            liveLabel={t.stats.liveScoreBadge}
+            finalLabel={t.stats.finalScoreBadge}
+            isGoalFlash={isGoalFlash}
+          />
+
+          <div
+            className={`flex items-center justify-start gap-2 sm:gap-3 min-w-0 transition-opacity ${
+              homeWon ? 'opacity-65' : ''
+            }`}
+          >
+            <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
+            <h3
+              className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-left group-hover:text-[#0A84FF] transition-colors ${
+                awayWon
+                  ? 'font-extrabold text-[#1D1D1F] dark:text-white'
+                  : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
+              }`}
+            >
+              {away.name}
+            </h3>
+          </div>
+        </div>
+      </button>
+
+      {/* Clean Bottom Strip: Form Dots + Quiet Match Sheet Navigation */}
+      <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-4 min-w-0">
+        <TinyFormDots
+          form={math.homeForm}
+          letters={t.stats.formLetters}
+          teamName={home.name}
+        />
+
+        <div className="flex justify-center min-w-0">
+          <button
+            type="button"
+            onClick={() => onOpenMatchSheet(pick)}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] dark:hover:text-[#0A84FF] transition-colors cursor-pointer truncate"
+          >
+            <span className="truncate">
+              {t.matchSheet.tabTimeline} · {t.matchSheet.tabLineups} ·{' '}
+              {t.matchSheet.tabStats} · {t.matchSheet.tabPicks}
+            </span>
+            <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex justify-end">
+          <TinyFormDots
+            form={math.awayForm}
+            letters={t.stats.formLetters}
+            teamName={away.name}
+          />
+        </div>
+      </div>
+    </article>
+  );
+});
+
