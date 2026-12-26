@@ -50,7 +50,6 @@ import {
 } from './ui/Skeletons';
 import type { FreeInsiderRadarItem } from '../../services/insiderRadar';
 import { isFreshArticle } from '../../services/ambientTheme';
-import { buildCardTldrBullets } from '../../services/deepArticleEngine';
 import { selectTopStories } from '../../services/directFeeds';
 import {
   readStoredNewsViewMode,
@@ -112,6 +111,80 @@ interface HomeViewProps {
   onOpenSocialPack?: (article: NewsArticle) => void;
 }
 
+interface SmartEditorialBadge {
+  id: 'official' | 'transfer' | 'injury' | 'ucl';
+  label: string;
+  overlayClass: string;
+  surfaceClass: string;
+}
+
+const OFFICIAL_BADGE_RE =
+  /\b(oficjaln[aeyio]|komunikat|ogłosi[łl]|podpisa[łl]|nowy\s+kontrakt|przedłuży[łl]|zatwierdzon|official|confirmed|announced|contract\s+extension|new\s+deal|here\s+we\s+go)\b/i;
+const INJURY_BADGE_RE =
+  /\b(kontuzj\w*|uraz\w*|operacj\w*|rehabilitacj\w*|zerwan\w*|wi[ęe]zad\w*|pauzuj\w*|wypad[łl]\s+z\s+gry|nie\s+zagra|injur\w*|ruled\s+out|sidelined|hamstring|\bacl\b|surgery|muscle\s+tear)\b/i;
+const TRANSFER_BADGE_RE =
+  /\b(transfer\w*|wypo[żz]yczen\w*|klauzul\w*|ofert[ayę]|negocjacj\w*|cel\s+transferow|odej[śs]ci\w*|wzmocnien\w*|wolny\s+agent|okienk\w*|loan\s+deal|signing|release\s+clause|free\s+agent|transfer\s+target|swap\s+deal)\b/i;
+const UCL_BADGE_RE =
+  /\b(lig[aie]\s+mistrz[óo]w|champions\s+league|\bucl\b)\b/i;
+
+function getSmartEditorialBadge(
+  article: NewsArticle,
+  lang: Language
+): SmartEditorialBadge | null {
+  const extraCategory =
+    'category' in article &&
+    typeof (article as unknown as Record<string, unknown>).category === 'string'
+      ? String((article as unknown as Record<string, unknown>).category)
+      : '';
+  const haystack = `${article.title.pl ?? ''} ${article.title.en ?? ''} ${extraCategory}`;
+
+  if (OFFICIAL_BADGE_RE.test(haystack)) {
+    return {
+      id: 'official',
+      label: lang === 'pl' ? '⚡ OFICJALNIE' : '⚡ OFFICIAL',
+      overlayClass:
+        'bg-emerald-950/88 border-emerald-400/50 text-emerald-200 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.65)]',
+      surfaceClass:
+        'bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
+    };
+  }
+
+  if (INJURY_BADGE_RE.test(haystack)) {
+    return {
+      id: 'injury',
+      label: lang === 'pl' ? '🏥 KONTUZJA' : '🏥 INJURY',
+      overlayClass:
+        'bg-amber-950/88 border-amber-400/50 text-amber-200 shadow-[0_6px_18px_-6px_rgba(245,158,11,0.6)]',
+      surfaceClass:
+        'bg-amber-500/12 border-amber-500/35 text-amber-800 dark:text-amber-300',
+    };
+  }
+
+  if (TRANSFER_BADGE_RE.test(haystack)) {
+    return {
+      id: 'transfer',
+      label: '🔄 TRANSFER',
+      overlayClass:
+        'bg-sky-950/88 border-sky-400/50 text-sky-200 shadow-[0_6px_18px_-6px_rgba(14,165,233,0.6)]',
+      surfaceClass:
+        'bg-sky-500/12 border-sky-500/35 text-sky-700 dark:text-sky-300',
+    };
+  }
+
+  if (article.leagueId === 'ucl' || UCL_BADGE_RE.test(haystack)) {
+    return {
+      id: 'ucl',
+      label: lang === 'pl' ? '🏆 LIGA MISTRZÓW' : '🏆 CHAMPIONS LEAGUE',
+      overlayClass:
+        'bg-indigo-950/88 border-indigo-400/50 text-indigo-200 shadow-[0_6px_18px_-6px_rgba(99,102,241,0.65)]',
+      surfaceClass:
+        'bg-indigo-500/12 border-indigo-500/35 text-indigo-700 dark:text-indigo-300',
+    };
+  }
+
+  return null;
+}
+
 function renderHighlightedTitle(title: string, highlight: string) {
   if (!highlight) return title;
   const idx = title.toUpperCase().indexOf(highlight.toUpperCase());
@@ -165,7 +238,6 @@ export const HomeView = memo(function HomeView({
     readStoredNewsViewMode()
   );
   const [activeTrendId, setActiveTrendId] = useState<string | null>(null);
-  const [cardModes, setCardModes] = useState<Record<string, 'tldr' | 'lead'>>({});
   const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -182,10 +254,6 @@ export const HomeView = memo(function HomeView({
     triggerHaptic(10);
     onOpenReportTab('digest');
   };
-
-  const setCardMode = useCallback((id: string, mode: 'tldr' | 'lead') => {
-    setCardModes((prev) => (prev[id] === mode ? prev : { ...prev, [id]: mode }));
-  }, []);
 
   const handleCopyShare = useCallback(
     async (article: NewsArticle) => {
@@ -435,8 +503,7 @@ export const HomeView = memo(function HomeView({
     heroPrimaryClub?.primaryColor
   );
 
-  const hasRightBentoColumn =
-    secondaryStories.length > 0 || Boolean(featuredMatch);
+  const heroSmartBadge = getSmartEditorialBadge(heroStory, lang);
 
   return (
     <div className="space-y-8 sm:space-y-12">
@@ -507,23 +574,24 @@ export const HomeView = memo(function HomeView({
         </div>
       )}
 
-      {/* 1. APPLE BENTO HERO SECTION (Hidden cleanly while a Trending Topic chip filters the Home stream directly above the fold) */}
+      {/* 1. FLAGSHIP EDITORIAL HERO (#1) + SECONDARY FEATURE ROW (#2 & #3) */}
       {!activeTrend && (
       <section
         data-testid="home-bento-hero"
         aria-label={t.home.storyOfDay}
-        className="relative grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch"
+        className="relative space-y-5 lg:space-y-6"
       >
-        {/* Subtle stationary GPU-friendly ambient club glow behind Hero (14% opacity) */}
+        {/* Subtle stationary GPU-friendly ambient club glow behind Hero */}
         <div
           aria-hidden="true"
           data-testid="hero-club-ambient-glow"
           className="pointer-events-none absolute -inset-x-6 -top-8 -bottom-6 -z-10 rounded-[40px]"
           style={{
-            background: `radial-gradient(ellipse 68% 64% at 32% 42%, ${heroAccentHex}24 0%, ${heroAccentHex}0A 44%, transparent 74%)`,
+            background: `radial-gradient(ellipse 68% 64% at 32% 36%, ${heroAccentHex}24 0%, ${heroAccentHex}0A 44%, transparent 74%)`,
           }}
         />
-        {/* Left (2/3 width): Massive Featured Hero News Card */}
+
+        {/* #1 FLAGSHIP HERO STORY: Full-width editorial spread (aspect-[16/10] media on mobile, 60/40 media+content split on desktop) */}
         <article
           data-testid="bento-hero-card"
           onMouseMove={handleClubSpotlightMouseMove}
@@ -532,225 +600,280 @@ export const HomeView = memo(function HomeView({
               '--club-accent': heroAccentHex,
             } as CSSProperties
           }
-          className={`${
-            hasRightBentoColumn ? 'lg:col-span-8' : 'lg:col-span-12'
-          } relative rounded-[28px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#050507] min-h-[430px] sm:min-h-[490px] lg:min-h-[536px] flex flex-col justify-between group club-spotlight card-featured-glow shadow-[0_20px_48px_-26px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_22px_52px_-26px_rgba(0,0,0,0.82)]`}
+          className="relative w-full rounded-[26px] sm:rounded-[28px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#07080D] text-white group club-spotlight card-featured-glow shadow-[0_24px_56px_-26px_rgba(0,0,0,0.48)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_26px_60px_-26px_rgba(0,0,0,0.88)]"
         >
-          <MediaFrame
-            src={heroStory.imageUrl}
-            alt={heroStory.imageAlt[lang]}
-            useTacticalVisual={heroStory.useTacticalVisual}
-            leagueId={heroStory.leagueId}
-            leagueLabel={heroLeague?.name[lang]}
-            club={heroPrimaryClub}
-            surfaceTone="dark"
-            priority
-            fill
-            imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-          />
-
-          {/* Subtle top edge vignette for top-left glass pill legibility */}
-          <div
-            className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#050507]/55 via-[#050507]/20 to-transparent pointer-events-none"
-            aria-hidden="true"
-          />
-
-          {/* Deep cinematic bottom gradient fade */}
-          <div
-            className="absolute inset-0 bg-gradient-to-t from-[#050507] via-[#050507]/70 to-transparent pointer-events-none"
-            aria-hidden="true"
-          />
-
-          {/* Top-Left: Crisp League + Source Tinted Pill */}
-          <div className="relative z-10 p-5 sm:p-7 flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            {/* Hero Media Frame (60% desktop / aspect-[16/10] mobile) — STRICTLY priority / fetchPriority="high" + loading="eager" */}
             <div
-              data-testid="bento-hero-glass-pill"
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0B0C12]/84 border border-white/[0.18] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.65)] text-xs font-semibold text-white max-w-full"
-            >
-              <LeagueLogo
-                leagueId={heroStory.leagueId}
-                name={heroLeague?.name[lang]}
-                size="xs"
-              />
-              <span className="truncate">{heroLeague?.name[lang]}</span>
-              <span className="text-white/40" aria-hidden="true">
-                ·
-              </span>
-              <span className="text-white/85 truncate">
-                {heroStory.sourceName}
-              </span>
-            </div>
-
-            {isOptaArticle(heroStory) && (
-              <span
-                data-testid="opta-gold-badge"
-                className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#2A1F08]/90 border border-[#FFB340]/55 text-[10px] font-extrabold tracking-wider text-[#FFB340]"
-              >
-                OPTA
-              </span>
-            )}
-
-            {isFreshArticle(heroStory.minutesAgo) && (
-              <span
-                data-testid="fresh-nowe-badge"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#240B12]/88 border border-[#FF375F]/45 text-[10px] font-extrabold tracking-wider text-[#FF859E]"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
-                <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
-              </span>
-            )}
-
-            {heroPendingPl && (
-              <span
-                data-testid="translating-pill"
-                className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#10131C]/86 border border-white/[0.14] text-[10px] font-semibold text-slate-200 animate-pulse"
-              >
-                Tłumaczenie...
-              </span>
-            )}
-
-            {isAdminAuthenticated && onOpenSocialPack && (
-              <button
-                type="button"
-                data-testid="hero-admin-social-pack-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSocialPack(heroStory);
-                }}
-                aria-label={`Paczka IG / TT: ${heroTitle}`}
-                title="Paczka IG / TT"
-                className="ml-auto inline-flex items-center px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
-              >
-                IG/TT
-              </button>
-            )}
-          </div>
-
-          {/* Bottom: Huge Bold Headline + Subtle Reading-Time Footer */}
-          <div className="relative z-10 p-6 sm:p-8 lg:p-9 pt-12 flex flex-col gap-4 max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-white/80">
-              <span className="text-[#FFB340]">{t.home.storyOfDay}</span>
-              {heroPrimaryClub && (
-                <>
-                  <span className="text-white/35" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-white/90">
-                    <ClubCrest club={heroPrimaryClub} size="xs" />
-                    <span>{heroPrimaryClub.name}</span>
-                  </span>
-                </>
-              )}
-            </div>
-
-            <h1
               onClick={() => onOpenArticle(heroStory, 'deep')}
-              className="font-display font-bold text-2xl sm:text-4xl lg:text-[42px] leading-[1.08] tracking-[-0.028em] text-white text-balance line-clamp-3 cursor-pointer group-hover:text-white/95 transition-colors"
+              className="relative lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[430px] xl:min-h-[468px] overflow-hidden bg-[#050507] cursor-pointer"
             >
-              {renderHighlightedTitle(heroTitle, heroStory.highlightWord[lang])}
-            </h1>
+              <MediaFrame
+                src={heroStory.imageUrl}
+                alt={heroStory.imageAlt[lang]}
+                useTacticalVisual={heroStory.useTacticalVisual}
+                leagueId={heroStory.leagueId}
+                leagueLabel={heroLeague?.name[lang]}
+                club={heroPrimaryClub}
+                surfaceTone="dark"
+                priority
+                fill
+                imgClassName="object-cover !object-[50%_20%] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+              />
 
-            <p className="text-sm sm:text-[15px] text-white/80 leading-relaxed line-clamp-2 max-w-2xl">
-              {heroLead}
-            </p>
+              {/* Rich dark gradient overlays for editorial depth & crisp pill legibility */}
+              <div
+                className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#07080D]/70 via-[#07080D]/22 to-transparent pointer-events-none"
+                aria-hidden="true"
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-t from-[#07080D] via-[#07080D]/30 to-transparent lg:via-[#07080D]/15 pointer-events-none"
+                aria-hidden="true"
+              />
+              <div
+                className="hidden lg:block absolute inset-y-0 right-0 w-36 bg-gradient-to-r from-transparent via-[#07080D]/65 to-[#07080D] pointer-events-none"
+                aria-hidden="true"
+              />
 
-            {/* Subtle Reading-Time Footer & Clean Action Row */}
-            <div className="pt-3.5 mt-1 border-t border-white/[0.12] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-white/70 font-mono-num">
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
-                  <span>
-                    {heroReadMins} {t.home.readingTimeSuffix}
-                  </span>
-                </span>
-                <span className="text-white/30" aria-hidden="true">
-                  ·
-                </span>
-                <span>{heroStory.publishedAgo[lang]}</span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="hero-full-story-btn"
-                  onClick={() => onOpenArticle(heroStory, 'deep')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#2997FF] active:scale-[0.98] text-white text-xs sm:text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shadow-[0_10px_24px_-8px_rgba(10,132,255,0.75)]"
+              {/* Top Floating Editorial Pills: Glowing "🔥 TEMAT DNIA" + Smart Highlight Badge + Live/Admin indicators */}
+              <div className="relative z-10 p-4 sm:p-6 flex flex-wrap items-center gap-2">
+                <span
+                  data-testid="hero-temat-dnia-pill"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1C0E08]/88 border border-[#FF8A3D]/60 text-[11px] font-extrabold tracking-[0.06em] uppercase text-[#FFE3BF] shadow-[0_0_24px_-3px_rgba(255,115,45,0.82)] backdrop-blur-md whitespace-nowrap"
                 >
-                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t.home.fullStoryBtn}</span>
-                </button>
+                  <span>{lang === 'pl' ? '🔥 TEMAT DNIA' : '🔥 TOP STORY'}</span>
+                </span>
 
-                <button
-                  type="button"
-                  data-testid="hero-studio-btn"
-                  onClick={() => onOpenStudio({ type: 'news', data: heroStory })}
-                  aria-label={`${t.home.studioShortBtn}: ${heroTitle}`}
-                  title={t.home.studioShortBtn}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#10131C]/84 hover:bg-[#1C2130]/92 active:scale-[0.98] border border-white/[0.16] text-white text-xs font-semibold transition-transform duration-150 cursor-pointer whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-white/80" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t.home.studioShortBtn}</span>
-                </button>
-
-                {onCopyArticleShare && (
-                  <button
-                    type="button"
-                    data-testid="hero-copy-share-btn"
-                    onClick={() => void handleCopyShare(heroStory)}
-                    aria-label={`${t.shareCopy.copyArticleBtn}: ${heroTitle}`}
-                    title={t.shareCopy.copyArticleBtn}
-                    className={`w-9 h-9 rounded-full flex items-center justify-center border transition-transform active:scale-95 cursor-pointer shrink-0 ${
-                      copiedArticleId === heroStory.id
-                        ? 'bg-[#30D158]/22 border-[#30D158]/50 text-[#30D158]'
-                        : 'bg-[#10131C]/84 hover:bg-[#1C2130]/92 border-white/[0.16] text-white/90'
-                    }`}
+                {heroSmartBadge && (
+                  <span
+                    data-testid="smart-highlight-badge"
+                    className={`inline-flex items-center px-2.5 py-1 rounded-full border text-[10.5px] font-extrabold tracking-[0.05em] backdrop-blur-md whitespace-nowrap ${heroSmartBadge.overlayClass}`}
                   >
-                    {copiedArticleId === heroStory.id ? (
-                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    )}
-                  </button>
+                    {heroSmartBadge.label}
+                  </span>
                 )}
 
-                <button
-                  type="button"
-                  data-testid="hero-bookmark-btn"
-                  onClick={() => onToggleNewsBookmark(heroStory)}
-                  aria-pressed={heroSaved}
-                  aria-label={`${
-                    heroSaved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
-                  }: ${heroTitle}`}
-                  title={heroSaved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center border transition-transform active:scale-95 cursor-pointer shrink-0 ${
-                    heroSaved
-                      ? 'bg-[#FFB340]/22 border-[#FFB340]/50 text-[#FFB340]'
-                      : 'bg-[#10131C]/84 hover:bg-[#1C2130]/92 border-white/[0.16] text-white/90'
-                  }`}
+                {isOptaArticle(heroStory) && (
+                  <span
+                    data-testid="opta-gold-badge"
+                    className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#2A1F08]/90 border border-[#FFB340]/55 text-[10px] font-extrabold tracking-wider text-[#FFB340]"
+                  >
+                    OPTA
+                  </span>
+                )}
+
+                {isFreshArticle(heroStory.minutesAgo) && (
+                  <span
+                    data-testid="fresh-nowe-badge"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#240B12]/88 border border-[#FF375F]/45 text-[10px] font-extrabold tracking-wider text-[#FF859E]"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
+                    <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+                  </span>
+                )}
+
+                {heroPendingPl && (
+                  <span
+                    data-testid="translating-pill"
+                    className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#10131C]/86 border border-white/[0.14] text-[10px] font-semibold text-slate-200 animate-pulse"
+                  >
+                    Tłumaczenie...
+                  </span>
+                )}
+
+                {isAdminAuthenticated && onOpenSocialPack && (
+                  <button
+                    type="button"
+                    data-testid="hero-admin-social-pack-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenSocialPack(heroStory);
+                    }}
+                    aria-label={`Paczka IG / TT: ${heroTitle}`}
+                    title="Paczka IG / TT"
+                    className="ml-auto inline-flex items-center px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+                  >
+                    IG/TT
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Hero Editorial Content Column (40% desktop / full-width below media on mobile) */}
+            <div className="relative z-10 lg:col-span-5 p-5 sm:p-7 lg:p-8 xl:p-9 flex flex-col justify-between gap-5 bg-gradient-to-b from-[#07080D] via-[#090B12] to-[#0B0D16] min-w-0">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-85"
+                style={{
+                  background: `radial-gradient(circle at 90% 10%, ${heroAccentHex}1F 0%, transparent 58%)`,
+                }}
+              />
+
+              <div className="relative z-10 space-y-4 min-w-0">
+                {/* Club-Colored Badge + Crisp Relative Timestamp */}
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div
+                    data-testid="bento-hero-glass-pill"
+                    style={{
+                      backgroundColor: `${heroAccentHex}20`,
+                      borderColor: `${heroAccentHex}55`,
+                    }}
+                    className="inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-semibold text-white max-w-full min-w-0"
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: heroAccentHex,
+                        boxShadow: `0 0 10px ${heroAccentHex}`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    {heroPrimaryClub ? (
+                      <>
+                        <ClubCrest club={heroPrimaryClub} size="xs" />
+                        <span className="truncate">{heroPrimaryClub.name}</span>
+                      </>
+                    ) : (
+                      <>
+                        <LeagueLogo
+                          leagueId={heroStory.leagueId}
+                          name={heroLeague?.name[lang]}
+                          size="xs"
+                        />
+                        <span className="truncate">{heroLeague?.name[lang]}</span>
+                      </>
+                    )}
+                  </div>
+
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono-num tabular-nums text-white/70 shrink-0 whitespace-nowrap">
+                    <Clock className="w-3.5 h-3.5 text-white/55" aria-hidden="true" />
+                    <span>{heroStory.publishedAgo[lang]}</span>
+                  </span>
+                </div>
+
+                {/* Bold High-Contrast Editorial Headline */}
+                <h1
+                  onClick={() => onOpenArticle(heroStory, 'deep')}
+                  className="font-display font-bold text-[24px] sm:text-[30px] lg:text-[31px] xl:text-[35px] leading-[1.12] tracking-tight text-white text-balance line-clamp-3 cursor-pointer group-hover:text-white/95 transition-colors"
                 >
-                  <Bookmark
-                    className={`w-4 h-4 ${heroSaved ? 'fill-current' : ''}`}
-                    aria-hidden="true"
-                  />
-                </button>
+                  {renderHighlightedTitle(heroTitle, heroStory.highlightWord[lang])}
+                </h1>
+
+                {/* Clean 2-Line Polish Lead Excerpt */}
+                <p className="text-sm sm:text-[15px] text-white/75 leading-relaxed line-clamp-2">
+                  {heroLead}
+                </p>
+              </div>
+
+              {/* Clean Footer Meta + Action Row */}
+              <div className="relative z-10 pt-4 border-t border-white/[0.1] flex flex-col gap-3.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-white/65 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-white/85 truncate max-w-full">
+                    <LeagueLogo
+                      leagueId={heroStory.leagueId}
+                      name={heroLeague?.name[lang]}
+                      size="xs"
+                    />
+                    <span className="truncate">{heroStory.sourceName}</span>
+                  </span>
+                  <span className="text-white/30" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono-num tabular-nums shrink-0">
+                    {heroReadMins} {t.home.readingTimeSuffix}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="hero-full-story-btn"
+                    onClick={() => onOpenArticle(heroStory, 'deep')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A84FF] hover:bg-[#2997FF] active:scale-[0.98] text-white text-xs sm:text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shadow-[0_10px_24px_-8px_rgba(10,132,255,0.75)]"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t.home.fullStoryBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="hero-studio-btn"
+                    onClick={() => onOpenStudio({ type: 'news', data: heroStory })}
+                    aria-label={`${t.home.studioShortBtn}: ${heroTitle}`}
+                    title={t.home.studioShortBtn}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-[0.98] border border-white/[0.14] text-white text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-white/80" aria-hidden="true" />
+                    <span className="hidden sm:inline">{t.home.studioShortBtn}</span>
+                  </button>
+
+                  {onCopyArticleShare && (
+                    <button
+                      type="button"
+                      data-testid="hero-copy-share-btn"
+                      onClick={() => void handleCopyShare(heroStory)}
+                      aria-label={`${t.shareCopy.copyArticleBtn}: ${heroTitle}`}
+                      title={t.shareCopy.copyArticleBtn}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all active:scale-95 cursor-pointer shrink-0 ${
+                        copiedArticleId === heroStory.id
+                          ? 'bg-[#30D158]/22 border-[#30D158]/50 text-[#30D158]'
+                          : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.14] text-white/90'
+                      }`}
+                    >
+                      {copiedArticleId === heroStory.id ? (
+                        <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="hero-bookmark-btn"
+                    onClick={() => onToggleNewsBookmark(heroStory)}
+                    aria-pressed={heroSaved}
+                    aria-label={`${
+                      heroSaved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
+                    }: ${heroTitle}`}
+                    title={heroSaved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all active:scale-95 cursor-pointer shrink-0 ${
+                      heroSaved
+                        ? 'bg-[#FFB340]/22 border-[#FFB340]/50 text-[#FFB340]'
+                        : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.14] text-white/90'
+                    }`}
+                  >
+                    <Bookmark
+                      className={`w-4 h-4 ${heroSaved ? 'fill-current' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </article>
 
-        {/* Right (1/3 width): 2 Stacked Secondary Highlight Cards + Slim "Hit Dnia (Top Value)" Mini Scoreboard Tile */}
-        {hasRightBentoColumn && (
-          <div className="lg:col-span-4 flex flex-col gap-4">
+        {/* #2 & #3 SECONDARY FEATURE ROW: Balanced 2-column featured grid on desktop, stacked cleanly on mobile */}
+        {secondaryStories.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
             {secondaryStories.map((story) => {
               const sLeague = LEAGUES_BY_ID[story.leagueId];
               const sClub = CLUBS_BY_ID[story.clubIds[0]];
               const sTitle = getArticleDisplayTitle(story, lang);
+              const sLead = getArticleDisplaySummary(story, lang);
               const sReadMins = story.readingMinutes ?? 1;
               const sSaved = bookmarkedNewsIds.has(story.id);
               const sPendingPl =
                 lang === 'pl' &&
                 isTranslating &&
                 articleNeedsTranslation(story, 'pl');
+              const sAccentHex = resolveClubAccentHex(
+                sClub?.id ?? story.clubIds[0],
+                `${sClub?.name ?? ''} ${sTitle} ${story.title.en ?? ''}`,
+                sClub?.primaryColor
+              );
+              const sSmartBadge = getSmartEditorialBadge(story, lang);
 
               return (
                 <article
@@ -760,17 +883,13 @@ export const HomeView = memo(function HomeView({
                   onMouseMove={handleClubSpotlightMouseMove}
                   style={
                     {
-                      '--club-accent': resolveClubAccentHex(
-                        sClub?.id ?? story.clubIds[0],
-                        `${sClub?.name ?? ''} ${sTitle} ${story.title.en ?? ''}`,
-                        sClub?.primaryColor
-                      ),
+                      '--club-accent': sAccentHex,
                     } as CSSProperties
                   }
-                  className="flex-1 rounded-[22px] glass-card club-spotlight overflow-hidden flex items-stretch group card-interactive cursor-pointer min-h-[126px]"
+                  className="rounded-[24px] glass-card club-spotlight border border-black/[0.08] dark:border-white/[0.08] overflow-hidden flex flex-col group card-interactive cursor-pointer min-w-0"
                 >
-                  {/* Compact Horizontal Image */}
-                  <div className="w-[116px] sm:w-[140px] lg:w-[122px] xl:w-[136px] shrink-0 relative overflow-hidden border-r border-black/[0.06] dark:border-white/[0.07]">
+                  {/* 16:9 Featured Media Header */}
+                  <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.08] bg-[#07080D] shrink-0">
                     <MediaFrame
                       src={story.imageUrl}
                       alt={sTitle}
@@ -779,65 +898,131 @@ export const HomeView = memo(function HomeView({
                       leagueLabel={sLeague?.name[lang]}
                       club={sClub}
                       fill
-                      imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                      imgClassName="object-cover !object-[50%_20%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                     />
-                    {isAdminAuthenticated && onOpenSocialPack && (
-                      <button
-                        type="button"
-                        data-testid="bento-admin-social-pack-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenSocialPack(story);
-                        }}
-                        aria-label={`Paczka IG / TT: ${sTitle}`}
-                        title="Paczka IG / TT"
-                        className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[9.5px] font-extrabold tracking-wide text-white shadow-md transition-all active:scale-95 cursor-pointer"
-                      >
-                        IG/TT
-                      </button>
-                    )}
-                  </div>
 
-                  {/* Crisp 2-Line Title + Neutral Metadata */}
-                  <div className="flex-1 min-w-0 p-4 sm:p-5 flex flex-col justify-between gap-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-                      {sClub ? (
-                        <span
-                          data-testid="card-club-pill"
-                          className="inline-flex items-center gap-1.5 min-w-0 font-semibold text-slate-700 dark:text-slate-300"
-                        >
-                          <ClubCrest club={sClub} size="xs" />
-                          <span className="truncate">{sClub.name}</span>
-                        </span>
-                      ) : (
-                        <span className="truncate font-medium text-slate-500 dark:text-slate-400">
-                          {story.sourceName}
-                        </span>
-                      )}
-                      <span className="font-mono-num shrink-0 text-[10.5px]">
-                        {story.publishedAgo[lang]}
-                      </span>
-                    </div>
+                    {/* Subtle dark gradient scrim for crisp badge legibility */}
+                    <div
+                      className="absolute inset-0 bg-gradient-to-t from-[#07080D]/80 via-[#07080D]/15 to-transparent pointer-events-none"
+                      aria-hidden="true"
+                    />
 
-                    <h2 className="font-display font-bold text-[15px] sm:text-[15.5px] leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2">
-                      {sTitle}
-                    </h2>
-
-                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    {/* Top Floating Smart Badge / Live Indicators + Admin IG/TT */}
+                    <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        {sSmartBadge && (
+                          <span
+                            data-testid="smart-highlight-badge"
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold tracking-[0.05em] backdrop-blur-md whitespace-nowrap ${sSmartBadge.overlayClass}`}
+                          >
+                            {sSmartBadge.label}
+                          </span>
+                        )}
                         {isOptaArticle(story) && (
                           <span
                             data-testid="opta-gold-badge"
-                            className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/18 border border-[#FFB340]/45 text-[9.5px] font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340] shrink-0"
+                            className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#2A1F08]/90 border border-[#FFB340]/55 text-[9.5px] font-extrabold tracking-wider text-[#FFB340]"
                           >
                             OPTA
                           </span>
                         )}
-                        <span className="truncate font-medium">
+                        {isFreshArticle(story.minutesAgo) && (
+                          <span
+                            data-testid="fresh-nowe-badge"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#240B12]/88 border border-[#FF375F]/45 text-[9.5px] font-extrabold tracking-wider text-[#FF859E]"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
+                            <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {isAdminAuthenticated && onOpenSocialPack && (
+                        <button
+                          type="button"
+                          data-testid="bento-admin-social-pack-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSocialPack(story);
+                          }}
+                          aria-label={`Paczka IG / TT: ${sTitle}`}
+                          title="Paczka IG / TT"
+                          className="px-2.5 py-0.5 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-md transition-all active:scale-95 cursor-pointer shrink-0"
+                        >
+                          IG/TT
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Bottom-Left Overlay Pills: Clear Club Tag + Source Tag */}
+                    <div className="absolute bottom-3 inset-x-3 z-10 flex flex-wrap items-center gap-1.5">
+                      {sClub ? (
+                        <span
+                          data-testid="card-club-pill"
+                          style={{
+                            borderColor: `${sAccentHex}66`,
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#090B12]/82 border text-[11px] font-semibold text-white backdrop-blur-md max-w-[65%] min-w-0"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: sAccentHex }}
+                            aria-hidden="true"
+                          />
+                          <ClubCrest club={sClub} size="xs" />
+                          <span className="truncate">{sClub.name}</span>
+                        </span>
+                      ) : (
+                        <span
+                          data-testid="card-club-pill"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#090B12]/82 border border-white/[0.16] text-[11px] font-semibold text-white backdrop-blur-md max-w-[65%] min-w-0"
+                        >
+                          <LeagueLogo
+                            leagueId={story.leagueId}
+                            name={sLeague?.name[lang]}
+                            size="xs"
+                          />
+                          <span className="truncate">{sLeague?.name[lang]}</span>
+                        </span>
+                      )}
+
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#090B12]/76 border border-white/[0.14] text-[10.5px] font-medium text-white/85 backdrop-blur-md truncate max-w-[45%]">
+                        {story.sourceName}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Editorial Card Body */}
+                  <div className="flex-1 min-w-0 p-5 sm:p-6 flex flex-col justify-between gap-3.5">
+                    <div className="space-y-2.5 min-w-0">
+                      <h2 className="font-display font-bold text-[18px] sm:text-[20px] leading-[1.18] tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2 text-balance">
+                        {sTitle}
+                      </h2>
+
+                      <p className="text-[13.5px] text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
+                        {sLead}
+                      </p>
+                    </div>
+
+                    {/* Clean Bottom Meta Footer */}
+                    <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-slate-400 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: sAccentHex }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate font-medium text-slate-700 dark:text-slate-300">
                           {story.sourceName}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono-num shrink-0">
+                        <span className="font-mono-num tabular-nums shrink-0 whitespace-nowrap">
+                          {story.publishedAgo[lang]}
+                        </span>
+                        <span className="hidden sm:inline" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="hidden sm:inline font-mono-num tabular-nums shrink-0 whitespace-nowrap">
                           {sReadMins} min
                         </span>
                         {sPendingPl && (
@@ -857,7 +1042,7 @@ export const HomeView = memo(function HomeView({
                         aria-label={`${
                           sSaved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
                         }: ${sTitle}`}
-                        className={`w-7 h-7 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0 ${
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0 ${
                           sSaved
                             ? 'text-[#9A5B00] dark:text-[#FFB340] bg-[#FFB340]/15'
                             : 'text-slate-500 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
@@ -873,131 +1058,134 @@ export const HomeView = memo(function HomeView({
                 </article>
               );
             })}
+          </div>
+        )}
 
-            {/* Slim Featured "Hit Dnia (Top Value)" Mini Scoreboard Tile */}
-            {featuredMatch && (
-              <button
-                type="button"
-                data-testid="bento-hit-of-day-tile"
-                onClick={() => {
-                  triggerHaptic(10);
-                  if (onOpenMatch) {
-                    onOpenMatch(featuredMatch);
-                  } else {
-                    onNavigateStats();
-                  }
-                }}
-                className="w-full text-left rounded-[22px] glass-card-gold glass-spotlight p-5 card-interactive group cursor-pointer relative overflow-hidden active:scale-[0.99] transition-all"
-              >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#9A5B00] dark:text-[#FFB340] min-w-0">
-                    <LeagueLogo
-                      leagueId={featuredMatch.leagueId}
-                      logoUrl={featuredMatch.leagueLogoUrl}
-                      name={featuredLeague?.name[lang]}
-                      size="xs"
-                    />
-                    <span className="truncate">{t.home.hitOfDayLabel}</span>
+        {/* Slim Featured "Hit Dnia (Top Value)" Horizontal Mini Scoreboard Strip */}
+        {featuredMatch && (
+          <button
+            type="button"
+            data-testid="bento-hit-of-day-tile"
+            onClick={() => {
+              triggerHaptic(10);
+              if (onOpenMatch) {
+                onOpenMatch(featuredMatch);
+              } else {
+                onNavigateStats();
+              }
+            }}
+            className="w-full text-left rounded-[22px] glass-card-gold glass-spotlight px-5 py-4 card-interactive group cursor-pointer relative overflow-hidden active:scale-[0.99] transition-all"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+              {/* Left: League Label + Live/Kickoff Time */}
+              <div className="flex items-center justify-between lg:justify-start gap-3 shrink-0">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#9A5B00] dark:text-[#FFB340] min-w-0">
+                  <LeagueLogo
+                    leagueId={featuredMatch.leagueId}
+                    logoUrl={featuredMatch.leagueLogoUrl}
+                    name={featuredLeague?.name[lang]}
+                    size="xs"
+                  />
+                  <span className="truncate">{t.home.hitOfDayLabel}</span>
+                </span>
+
+                {featuredMatch.matchState === 'in' ? (
+                  <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF6482] shrink-0">
+                    <span className="relative flex h-2 w-2 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+                    </span>
+                    <span>{featuredMatch.liveClock || 'LIVE'}</span>
                   </span>
+                ) : (
+                  <span className="font-mono-num tabular-nums text-[11px] text-[#6E6E73] dark:text-[#98989D] shrink-0">
+                    {featuredMatch.kickoff[lang]}
+                  </span>
+                )}
+              </div>
 
-                  {featuredMatch.matchState === 'in' ? (
-                    <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF6482] shrink-0">
-                      <span className="relative flex h-2 w-2 shrink-0">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
-                      </span>
-                      <span>{featuredMatch.liveClock || 'LIVE'}</span>
+              {/* Center: Compact Mini Scoreboard Row */}
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 flex-1 lg:max-w-md">
+                <div className="flex items-center gap-2 min-w-0 lg:justify-end">
+                  {featuredHome && (
+                    <ClubCrest
+                      club={featuredHome}
+                      logoUrl={featuredMatch.homeLogoUrl}
+                      size="sm"
+                    />
+                  )}
+                  <span className="font-display font-bold text-[13.5px] sm:text-sm text-[#1D1D1F] dark:text-white truncate">
+                    {featuredHome?.name}
+                  </span>
+                </div>
+
+                <div className="px-2.5 py-1 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] font-mono-num tabular-nums text-xs font-bold text-[#1D1D1F] dark:text-white shrink-0">
+                  {featuredMatch.matchState === 'in' ||
+                  featuredMatch.matchState === 'post'
+                    ? `${featuredMatch.homeScore ?? 0} : ${featuredMatch.awayScore ?? 0}`
+                    : 'vs'}
+                </div>
+
+                <div className="flex items-center justify-end lg:justify-start gap-2 min-w-0">
+                  <span className="font-display font-bold text-[13.5px] sm:text-sm text-[#1D1D1F] dark:text-white truncate text-right lg:text-left">
+                    {featuredAway?.name}
+                  </span>
+                  {featuredAway && (
+                    <ClubCrest
+                      club={featuredAway}
+                      logoUrl={featuredMatch.awayLogoUrl}
+                      size="sm"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Top Value Strip + CTA */}
+              <div className="pt-2.5 lg:pt-0 border-t lg:border-t-0 border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between lg:justify-end gap-3 text-xs shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <TrendingUp
+                    className="w-3.5 h-3.5 text-[#1C8D3E] dark:text-[#30D158] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                    {topValuePick
+                      ? `${topValuePick.shortMarket} (${topValuePick.ratioText})`
+                      : featuredMatch.recommendedPick[lang]}
+                  </span>
+                  {featuredBetOutcome === 'won' ? (
+                    <span
+                      data-testid="hit-of-day-bet-won"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
+                    >
+                      ✓ {lang === 'pl' ? 'Trafiony' : 'Won'}
+                    </span>
+                  ) : featuredBetOutcome === 'lost' ? (
+                    <span
+                      data-testid="hit-of-day-bet-lost"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-400 shrink-0 whitespace-nowrap"
+                    >
+                      ✕ {lang === 'pl' ? 'Pudło' : 'Lost'}
                     </span>
                   ) : (
-                    <span className="font-mono-num tabular-nums text-[11px] text-[#6E6E73] dark:text-[#98989D] shrink-0">
-                      {featuredMatch.kickoff[lang]}
-                    </span>
+                    featuredBestValue &&
+                    featuredBestValue.edgePct > 0 && (
+                      <span className="font-mono-num tabular-nums text-[11px] font-bold text-[#1C8D3E] dark:text-[#30D158] shrink-0">
+                        +{Math.round(featuredBestValue.edgePct)}%
+                      </span>
+                    )
                   )}
                 </div>
 
-                {/* Compact Mini Scoreboard Row */}
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {featuredHome && (
-                      <ClubCrest
-                        club={featuredHome}
-                        logoUrl={featuredMatch.homeLogoUrl}
-                        size="sm"
-                      />
-                    )}
-                    <span className="font-display font-bold text-[13.5px] sm:text-sm text-[#1D1D1F] dark:text-white truncate">
-                      {featuredHome?.name}
-                    </span>
-                  </div>
-
-                  <div className="px-2.5 py-1 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] font-mono-num tabular-nums text-xs font-bold text-[#1D1D1F] dark:text-white shrink-0">
-                    {featuredMatch.matchState === 'in' ||
-                    featuredMatch.matchState === 'post'
-                      ? `${featuredMatch.homeScore ?? 0} : ${featuredMatch.awayScore ?? 0}`
-                      : 'vs'}
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 min-w-0">
-                    <span className="font-display font-bold text-[13.5px] sm:text-sm text-[#1D1D1F] dark:text-white truncate text-right">
-                      {featuredAway?.name}
-                    </span>
-                    {featuredAway && (
-                      <ClubCrest
-                        club={featuredAway}
-                        logoUrl={featuredMatch.awayLogoUrl}
-                        size="sm"
-                      />
-                    )}
-                  </div>
-                </div>
-
-                {/* Slim Top Value Strip */}
-                <div className="mt-3 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <TrendingUp
-                      className="w-3.5 h-3.5 text-[#1C8D3E] dark:text-[#30D158] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                      {topValuePick
-                        ? `${topValuePick.shortMarket} (${topValuePick.ratioText})`
-                        : featuredMatch.recommendedPick[lang]}
-                    </span>
-                    {featuredBetOutcome === 'won' ? (
-                      <span
-                        data-testid="hit-of-day-bet-won"
-                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
-                      >
-                        ✓ {lang === 'pl' ? 'Trafiony' : 'Won'}
-                      </span>
-                    ) : featuredBetOutcome === 'lost' ? (
-                      <span
-                        data-testid="hit-of-day-bet-lost"
-                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-700 dark:text-rose-400 shrink-0 whitespace-nowrap"
-                      >
-                        ✕ {lang === 'pl' ? 'Pudło' : 'Lost'}
-                      </span>
-                    ) : (
-                      featuredBestValue &&
-                      featuredBestValue.edgePct > 0 && (
-                        <span className="font-mono-num tabular-nums text-[11px] font-bold text-[#1C8D3E] dark:text-[#30D158] shrink-0">
-                          +{Math.round(featuredBestValue.edgePct)}%
-                        </span>
-                      )
-                    )}
-                  </div>
-
-                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#0071E3] dark:text-[#5AC8FA] shrink-0">
-                    <span>{t.home.hitOfDayCta}</span>
-                    <ChevronRight
-                      className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
-                      aria-hidden="true"
-                    />
-                  </span>
-                </div>
-              </button>
-            )}
-          </div>
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#0071E3] dark:text-[#5AC8FA] shrink-0">
+                  <span>{t.home.hitOfDayCta}</span>
+                  <ChevronRight
+                    className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+              </div>
+            </div>
+          </button>
         )}
       </section>
       )}
@@ -1383,10 +1571,10 @@ export const HomeView = memo(function HomeView({
             }}
           />
         ) : layoutMode === 'grid' ? (
-          /* SIATKA: Airy 3-Column Visual Cards with Sharp 16:9 Photos */
+          /* SIATKA: Crisp 3-Column Editorial Cards on Desktop, Thumb-Friendly Compact Cards on Mobile */
           <div
             data-testid="news-grid"
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6"
           >
             {activeStreamArticles.map((article) => (
               <HomeNewsGridCard
@@ -1394,13 +1582,11 @@ export const HomeView = memo(function HomeView({
                 article={article}
                 lang={lang}
                 isTranslating={isTranslating}
-                cardMode={cardModes[article.id] ?? 'tldr'}
                 saved={bookmarkedNewsIds.has(article.id)}
                 isCopied={copiedArticleId === article.id}
                 hasCopyHandler={Boolean(onCopyArticleShare)}
                 isAdminAuthenticated={isAdminAuthenticated}
                 onOpenArticle={onOpenArticle}
-                onSetCardMode={setCardMode}
                 onCopyShare={handleCopyShare}
                 onToggleNewsBookmark={onToggleNewsBookmark}
                 onOpenStudio={onOpenStudio}
@@ -1409,10 +1595,10 @@ export const HomeView = memo(function HomeView({
             ))}
           </div>
         ) : (
-          /* LISTA: Ultra-Fast Scannable Sports-Wire Compact Stream (calm neutral glass tags + crisp hierarchy) */
+          /* LISTA: Ultra-Fast Scannable Sports-Wire Compact Stream */
           <div
             data-testid="news-compact-list"
-            className="rounded-[24px] glass-card overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
+            className="rounded-[24px] glass-card border border-black/[0.08] dark:border-white/[0.08] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.06]"
           >
             {activeStreamArticles.map((article) => (
               <HomeNewsCompactRow
@@ -1438,13 +1624,11 @@ interface HomeNewsGridCardProps {
   article: NewsArticle;
   lang: Language;
   isTranslating: boolean;
-  cardMode: 'tldr' | 'lead';
   saved: boolean;
   isCopied: boolean;
   hasCopyHandler: boolean;
   isAdminAuthenticated: boolean;
   onOpenArticle: (article: NewsArticle, mode?: ReaderMode) => void;
-  onSetCardMode: (id: string, mode: 'tldr' | 'lead') => void;
   onCopyShare: (article: NewsArticle) => Promise<void>;
   onToggleNewsBookmark: (article: NewsArticle) => void;
   onOpenStudio: (item: StudioItem) => void;
@@ -1455,13 +1639,11 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
   article,
   lang,
   isTranslating,
-  cardMode,
   saved,
   isCopied,
   hasCopyHandler,
   isAdminAuthenticated,
   onOpenArticle,
-  onSetCardMode,
   onCopyShare,
   onToggleNewsBookmark,
   onOpenStudio,
@@ -1474,31 +1656,29 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
   const displayLead = getArticleDisplaySummary(article, lang);
   const pendingPl =
     lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
-  const bullets = useMemo(
-    () => buildCardTldrBullets(article, lang),
-    [article, lang]
+  const cardAccentHex = resolveClubAccentHex(
+    primaryClub?.id ?? article.clubIds[0],
+    `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
+    primaryClub?.primaryColor
   );
+  const smartBadge = getSmartEditorialBadge(article, lang);
 
   return (
     <article
       data-testid="home-news-card"
+      onClick={() => onOpenArticle(article, 'deep')}
       onMouseMove={handleClubSpotlightMouseMove}
       style={
         {
-          '--club-accent': resolveClubAccentHex(
-            primaryClub?.id ?? article.clubIds[0],
-            `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
-            primaryClub?.primaryColor
-          ),
+          '--club-accent': cardAccentHex,
         } as CSSProperties
       }
-      className="h-full min-w-0 cv-news-card rounded-[24px] glass-card club-spotlight overflow-hidden flex flex-col group card-interactive"
+      className="h-full min-w-0 cv-news-card rounded-[22px] sm:rounded-[24px] glass-card club-spotlight border border-black/[0.08] dark:border-white/[0.08] overflow-hidden flex flex-col group card-interactive cursor-pointer"
     >
-      <div className="flex-1 min-w-0 flex flex-col">
-        <div
-          onClick={() => onOpenArticle(article, 'deep')}
-          className="relative aspect-video w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.06] cursor-pointer shrink-0"
-        >
+      {/* Responsive Body: Side Thumbnail on Mobile (375px-safe), Uniform 16:10 Media Header on Desktop */}
+      <div className="flex-1 min-w-0 flex flex-row sm:flex-col items-start sm:items-stretch gap-3.5 sm:gap-0 p-3.5 sm:p-0">
+        {/* Media Frame — strictly lazy-loaded (no priority) with head-safe framing and soft hover zoom */}
+        <div className="relative w-[104px] h-[86px] rounded-[14px] sm:w-full sm:h-auto sm:aspect-[16/10] sm:rounded-none overflow-hidden bg-[#07080D] border border-black/[0.06] dark:border-white/[0.08] sm:border-0 sm:border-b sm:border-black/[0.06] dark:sm:border-white/[0.08] shrink-0">
           <MediaFrame
             src={article.imageUrl}
             alt={displayTitle}
@@ -1507,9 +1687,45 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
             leagueLabel={league?.name[lang]}
             club={primaryClub}
             tacticalLabel={primaryClub?.name ?? league?.name[lang]}
-            className="w-full h-full"
-            imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+            fill
+            imgClassName="object-cover !object-[50%_20%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
           />
+
+          {/* Subtle dark top vignette for desktop floating badges */}
+          <div
+            className="hidden sm:block absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#07080D]/60 via-[#07080D]/15 to-transparent pointer-events-none"
+            aria-hidden="true"
+          />
+
+          {/* Desktop Top-Left Floating Badges */}
+          <div className="hidden sm:flex absolute top-2.5 left-2.5 right-12 z-10 flex-wrap items-center gap-1.5 pointer-events-none">
+            {smartBadge && (
+              <span
+                data-testid="smart-highlight-badge"
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold tracking-[0.04em] backdrop-blur-md whitespace-nowrap ${smartBadge.overlayClass}`}
+              >
+                {smartBadge.label}
+              </span>
+            )}
+            {isOptaArticle(article) && (
+              <span
+                data-testid="opta-gold-badge"
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#2A1F08]/90 border border-[#FFB340]/55 text-[9.5px] font-extrabold tracking-wider text-[#FFB340]"
+              >
+                OPTA
+              </span>
+            )}
+            {isFreshArticle(article.minutesAgo) && (
+              <span
+                data-testid="fresh-nowe-badge"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#240B12]/88 border border-[#FF375F]/45 text-[9.5px] font-extrabold tracking-wider text-[#FF859E]"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
+                <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+              </span>
+            )}
+          </div>
+
           {isAdminAuthenticated && onOpenSocialPack && (
             <button
               type="button"
@@ -1520,181 +1736,121 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
               }}
               aria-label={`Paczka IG / TT: ${displayTitle}`}
               title="Paczka IG / TT"
-              className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
+              className="absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 z-20 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-[#0A84FF]/92 hover:bg-[#2997FF] border border-white/25 text-[9px] sm:text-[10px] font-extrabold tracking-wide text-white shadow-[0_6px_16px_-4px_rgba(10,132,255,0.85)] transition-all active:scale-95 cursor-pointer"
             >
               IG/TT
             </button>
           )}
         </div>
 
-        <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 min-w-0 flex-1 flex flex-col">
-          {/* Calm uniform neutral metadata + single focal accent only if fresh/breaking */}
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {primaryClub ? (
-                <span
-                  data-testid="card-club-pill"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[11px] font-medium max-w-full min-w-0"
-                >
-                  <ClubCrest club={primaryClub} size="xs" />
-                  <span className="truncate">{primaryClub.name}</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 min-w-0">
-                  <LeagueLogo
-                    leagueId={article.leagueId}
-                    name={league?.name[lang]}
-                    size="xs"
-                  />
-                  <span className="truncate">{league?.name[lang]}</span>
+        {/* Editorial Content Stack */}
+        <div className="flex-1 min-w-0 sm:p-5 flex flex-col gap-2 sm:gap-2.5">
+          {/* Club / League Tag Row + Mobile Inline Smart Highlight Badge */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs min-w-0">
+            {primaryClub ? (
+              <span
+                data-testid="card-club-pill"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full apple-meta-tag text-[11px] font-semibold max-w-full min-w-0"
+              >
+                <ClubCrest club={primaryClub} size="xs" />
+                <span className="truncate">{primaryClub.name}</span>
+              </span>
+            ) : (
+              <span
+                data-testid="card-club-pill"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full apple-meta-tag text-[11px] font-medium max-w-full min-w-0"
+              >
+                <LeagueLogo
+                  leagueId={article.leagueId}
+                  name={league?.name[lang]}
+                  size="xs"
+                />
+                <span className="truncate">{league?.name[lang]}</span>
+              </span>
+            )}
+
+            {smartBadge && (
+              <span
+                className={`sm:hidden inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold tracking-[0.04em] whitespace-nowrap ${smartBadge.surfaceClass}`}
+              >
+                {smartBadge.label}
+              </span>
+            )}
+
+            {isFreshArticle(article.minutesAgo) && (
+              <span className="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[9.5px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482] whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
+                <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
+              </span>
+            )}
+
+            {!isOptaArticle(article) &&
+              article.sourceTier === 1 &&
+              !isFreshArticle(article.minutesAgo) && (
+                <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#FFB340]/14 border border-[#FFB340]/35 text-[10px] font-bold text-[#8A5200] dark:text-[#FFB340] whitespace-nowrap shrink-0">
+                  T1
                 </span>
               )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-              {pendingPl && (
-                <span
-                  data-testid="translating-pill"
-                  className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-medium animate-pulse whitespace-nowrap shrink-0"
-                >
-                  Tłumaczenie...
-                </span>
-              )}
-              {isFreshArticle(article.minutesAgo) ? (
-                <span
-                  data-testid="fresh-nowe-badge"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/14 border border-[#FF375F]/35 text-[10px] font-bold tracking-wider text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot shrink-0" />
-                  <span>{lang === 'pl' ? 'NOWE' : 'NEW'}</span>
-                </span>
-              ) : (
-                <span className="font-mono-num tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                  {article.publishedAgo[lang]}
-                </span>
-              )}
-            </div>
+
+            {pendingPl && (
+              <span
+                data-testid="translating-pill"
+                className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-medium animate-pulse whitespace-nowrap shrink-0"
+              >
+                Tłumaczenie...
+              </span>
+            )}
           </div>
 
-          <h3
-            onClick={() => onOpenArticle(article, 'deep')}
-            className="font-display font-bold text-[17px] sm:text-[19px] leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors text-balance line-clamp-2 cursor-pointer"
-          >
+          {/* 2-Line Clamped Bold Editorial Headline */}
+          <h3 className="font-display font-bold text-[15.5px] sm:text-[17.5px] leading-[1.28] sm:leading-[1.2] tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors text-balance line-clamp-2">
             {displayTitle}
           </h3>
 
-          {/* Compact Apple segmented mini-toggle: W skrócie / TL;DR vs Opis / Lead */}
-          <div className="space-y-3 min-w-0">
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div
-                data-testid="card-tldr-toggle"
-                role="tablist"
-                aria-label={t.home.tldrToggle}
-                className="inline-flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08] shrink-0"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cardMode === 'tldr'}
-                  onClick={() => onSetCardMode(article.id, 'tldr')}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    cardMode === 'tldr'
-                      ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
-                  }`}
-                >
-                  {t.home.tldrToggle}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cardMode === 'lead'}
-                  onClick={() => onSetCardMode(article.id, 'lead')}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    cardMode === 'lead'
-                      ? 'bg-white dark:bg-[#1E202B] text-[#1D1D1F] dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-[#1D1D1F] dark:hover:text-white'
-                  }`}
-                >
-                  {t.home.leadToggle}
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
-                {isOptaArticle(article) ? (
-                  <span
-                    data-testid="opta-gold-badge"
-                    className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/20 border border-[#FFB340]/45 font-extrabold tracking-wider text-[#9A5B00] dark:text-[#FFB340] whitespace-nowrap shrink-0"
-                  >
-                    OPTA
-                  </span>
-                ) : (
-                  article.sourceTier === 1 &&
-                  !isFreshArticle(article.minutesAgo) && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/35 font-bold text-[#8A5200] dark:text-[#FFB340] whitespace-nowrap shrink-0">
-                      T1
-                    </span>
-                  )
-                )}
-                <span className="text-slate-500 dark:text-slate-400 truncate">
-                  {article.sourceHandle || article.sourceName}
-                </span>
-              </div>
-            </div>
-
-            {cardMode === 'tldr' ? (
-              <ul
-                data-testid="card-tldr-list"
-                className="rounded-2xl bg-black/[0.025] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] p-3.5 space-y-2 min-w-0"
-              >
-                {bullets.map((bullet, idx) => (
-                  <li
-                    key={`${article.id}-bullet-${idx}`}
-                    className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 leading-snug min-w-0"
-                  >
-                    <span className="mt-0.5 w-3.5 h-3.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
-                      <Check className="w-2 h-2" aria-hidden="true" />
-                    </span>
-                    <span className="line-clamp-2 min-w-0">{bullet}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p
-                data-testid="card-lead-text"
-                className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3"
-              >
-                {displayLead}
-              </p>
-            )}
-          </div>
+          {/* 2-Line Subtle Muted Summary */}
+          <p
+            data-testid="card-lead-text"
+            className="text-[13px] sm:text-[13.5px] text-slate-600 dark:text-slate-400 leading-[1.45] sm:leading-relaxed line-clamp-2"
+          >
+            {displayLead}
+          </p>
         </div>
       </div>
 
-      <div className="mt-auto px-4 sm:px-6 pt-3 pb-4 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-2 min-w-0">
-        <button
-          type="button"
-          data-testid="card-full-story-btn"
-          onClick={() => onOpenArticle(article, 'deep')}
-          aria-label={`${t.home.fullStoryBtn}: ${displayTitle}`}
-          className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] active:scale-[0.97] text-xs font-semibold text-white transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_16px_-8px_rgba(10,132,255,0.65)]"
-        >
-          <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span className="sm:hidden">{lang === 'pl' ? 'Czytaj' : 'Read'}</span>
-          <span className="hidden sm:inline">{t.home.fullStoryBtn}</span>
-        </button>
+      {/* Clean Bottom Meta Footer: Club/League Accent Dot + Source + Relative Timestamp + Quick Actions */}
+      <div className="mt-auto px-3.5 sm:px-5 py-2.5 sm:py-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 dark:text-slate-400 min-w-0">
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: cardAccentHex }}
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium text-slate-700 dark:text-slate-300">
+            {article.sourceName}
+          </span>
+          <span className="opacity-50 shrink-0" aria-hidden="true">
+            ·
+          </span>
+          <span className="font-mono-num tabular-nums shrink-0 whitespace-nowrap">
+            {article.publishedAgo[lang]}
+          </span>
+        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {hasCopyHandler && (
             <button
               type="button"
               data-testid="card-copy-share-btn"
-              onClick={() => void onCopyShare(article)}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onCopyShare(article);
+              }}
               aria-label={`${t.shareCopy.copyArticleBtn}: ${displayTitle}`}
               title={t.shareCopy.copyArticleBtn}
-              className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-95 cursor-pointer shrink-0 ${
                 isCopied
                   ? 'bg-[#30D158]/18 border-[#30D158]/45 text-[#1C8D3E] dark:text-[#30D158]'
-                  : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+                  : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.11] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
               }`}
             >
               {isCopied ? (
@@ -1708,16 +1864,19 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
           <button
             type="button"
             data-testid="card-bookmark-btn"
-            onClick={() => onToggleNewsBookmark(article)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleNewsBookmark(article);
+            }}
             aria-pressed={saved}
             aria-label={`${
               saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria
             }: ${displayTitle}`}
             title={saved ? t.bookmarks.unsaveAria : t.bookmarks.saveAria}
-            className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-all duration-150 active:scale-95 cursor-pointer shrink-0 ${
               saved
                 ? 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#9A5B00] dark:text-[#FFB340]'
-                : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+                : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.11] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
             }`}
           >
             <Bookmark
@@ -1729,13 +1888,15 @@ const HomeNewsGridCard = memo(function HomeNewsGridCard({
           <button
             type="button"
             data-testid="card-studio-btn"
-            onClick={() => onOpenStudio({ type: 'news', data: article })}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenStudio({ type: 'news', data: article });
+            }}
             aria-label={`${t.home.studioShortBtn}: ${displayTitle}`}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] active:scale-[0.97] border border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-200 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+            title={t.home.studioShortBtn}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.11] border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-slate-300 transition-all duration-150 active:scale-95 cursor-pointer shrink-0"
           >
-            <Sparkles className="w-3.5 h-3.5 opacity-75 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">IG/TT</span>
-            <span className="hidden sm:inline">{t.home.studioShortBtn}</span>
+            <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -1771,15 +1932,21 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
   const displayTitle = getArticleDisplayTitle(article, lang);
   const pendingPl =
     lang === 'pl' && isTranslating && articleNeedsTranslation(article, 'pl');
+  const rowAccentHex = resolveClubAccentHex(
+    primaryClub?.id ?? article.clubIds[0],
+    `${primaryClub?.name ?? ''} ${displayTitle} ${article.title.en ?? ''}`,
+    primaryClub?.primaryColor
+  );
+  const smartBadge = getSmartEditorialBadge(article, lang);
 
   return (
     <article
       data-testid="news-compact-row"
       onClick={() => onOpenArticle(article, 'deep')}
-      className="cv-news-row px-4 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3.5 sm:gap-4 hover:bg-black/[0.025] dark:hover:bg-white/[0.035] transition-colors group cursor-pointer"
+      className="cv-news-row px-3.5 py-3.5 sm:px-5 sm:py-4 flex items-center gap-3 sm:gap-4 hover:bg-black/[0.025] dark:hover:bg-white/[0.035] transition-colors group cursor-pointer min-w-0"
     >
-      {/* Tiny Square Thumbnail on Left */}
-      <div className="w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-[14px] overflow-hidden shrink-0 border border-black/[0.06] dark:border-white/[0.08] relative">
+      {/* Crisp Side Thumbnail on Left */}
+      <div className="w-16 h-16 sm:w-[76px] sm:h-[60px] rounded-[14px] overflow-hidden shrink-0 border border-black/[0.06] dark:border-white/[0.08] bg-[#07080D] relative">
         <MediaFrame
           src={article.imageUrl}
           alt={displayTitle}
@@ -1788,21 +1955,35 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
           leagueLabel={league?.name[lang]}
           club={primaryClub}
           fill
-          imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+          imgClassName="object-cover !object-[50%_20%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
         />
       </div>
 
-      {/* Headline + Calm Neutral League / Time Pills on Right */}
+      {/* Headline + Clean Editorial Meta Row */}
       <div className="flex-1 min-w-0 space-y-2">
-        <h3 className="font-display font-bold text-[15px] sm:text-base leading-[1.18] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2">
+        <h3 className="font-display font-bold text-[15px] sm:text-base leading-[1.24] tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] transition-colors line-clamp-2">
           {displayTitle}
         </h3>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
+          {smartBadge && (
+            <span
+              data-testid="smart-highlight-badge"
+              className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold tracking-[0.04em] whitespace-nowrap ${smartBadge.surfaceClass}`}
+            >
+              {smartBadge.label}
+            </span>
+          )}
+
           <span
             data-testid="compact-league-pill"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-medium"
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full apple-meta-tag font-medium max-w-[160px]"
           >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: rowAccentHex }}
+              aria-hidden="true"
+            />
             {primaryClub ? (
               <ClubCrest club={primaryClub} size="xs" />
             ) : (
@@ -1812,14 +1993,14 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
                 size="xs"
               />
             )}
-            <span className="truncate max-w-[140px]">
-              {league?.name[lang]}
+            <span className="truncate">
+              {primaryClub?.name ?? league?.name[lang]}
             </span>
           </span>
 
           <span
             data-testid="compact-time-pill"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-mono-num"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full apple-meta-tag font-mono-num tabular-nums whitespace-nowrap"
           >
             <Clock className="w-2.5 h-2.5 opacity-70" aria-hidden="true" />
             <span>{article.publishedAgo[lang]}</span>
