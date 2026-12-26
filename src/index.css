@@ -693,3 +693,17 @@ button:not(:disabled):active {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Native top-layer modal scroll containment & dark-glass backdrop for AdminLoginModal */
+dialog.vg-admin-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.vg-admin-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(3, 5, 10, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+

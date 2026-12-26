@@ -11,6 +11,7 @@ import {
   Flag,
   Heart,
   Link2,
+  Lock,
   Play,
   Plus,
   RotateCcw,
@@ -78,6 +79,7 @@ interface ProfilePreferencesSheetProps {
   customYouTubeChannels?: YouTubeChannelConfig[];
   onAddYouTubeChannel?: (idOrUrl: string, name?: string) => boolean;
   onRemoveYouTubeChannel?: (channelId: string) => void;
+  onRequestAdminAccess?: () => Promise<void> | void;
 }
 
 export function ProfilePreferencesSheet({
@@ -108,6 +110,7 @@ export function ProfilePreferencesSheet({
   customYouTubeChannels = [],
   onAddYouTubeChannel,
   onRemoveYouTubeChannel,
+  onRequestAdminAccess,
 }: ProfilePreferencesSheetProps) {
   const t = TRANSLATIONS[lang];
 
@@ -123,6 +126,7 @@ export function ProfilePreferencesSheet({
   const [ytChannelInput, setYtChannelInput] = useState('');
   const [ytChannelNameInput, setYtChannelNameInput] = useState('');
   const [ytChannelError, setYtChannelError] = useState(false);
+  const [isCheckingAdmin, setIsCheckingAdmin] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -646,6 +650,29 @@ export function ProfilePreferencesSheet({
                       </div>
                     )}
                   </section>
+
+                  {/* Discreet Owner Entry in Subtle Footer Corner of Followed Club Selector */}
+                  {onRequestAdminAccess && (
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="button"
+                        data-testid="profile-hidden-admin-trigger"
+                        disabled={isCheckingAdmin}
+                        onClick={() => {
+                          if (isCheckingAdmin) return;
+                          setIsCheckingAdmin(true);
+                          void Promise.resolve(onRequestAdminAccess()).finally(() => {
+                            setIsCheckingAdmin(false);
+                          });
+                        }}
+                        aria-label="VeloGoal v4"
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-[#86868B] dark:text-[#71717A] opacity-25 hover:opacity-70 focus-visible:opacity-80 transition-opacity cursor-pointer select-none disabled:cursor-wait"
+                      >
+                        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>VeloGoal v4</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

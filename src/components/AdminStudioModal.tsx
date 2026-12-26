@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Database,
   Download,
   Film,
   Image as ImageIcon,
@@ -13,8 +15,11 @@ import {
   Loader2,
   Lock,
   LogOut,
+  RefreshCw,
   Send,
   Share2,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   Unlock,
   X,
@@ -56,6 +61,7 @@ const ADMIN_AUTH_CHANGE_EVENT = 'vg-admin-auth-change';
 type ExportMode = 'instagram' | 'tiktok';
 type DailyCategory = 'news' | 'transfer' | 'match';
 type SlideNum = 1 | 2 | 3;
+type AdminDashboardTab = 'daily-9x16' | 'instagram-4x5' | 'system';
 
 interface AdminStudioModalProps {
   isOpen: boolean;
@@ -63,10 +69,12 @@ interface AdminStudioModalProps {
   articles: NewsArticle[];
   transfers: TransferRumor[];
   matches?: MatchPick[];
+  fetchedAt?: string | null;
   initialAuthenticated?: boolean;
   onClose: () => void;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
   onOpenSocialPack?: (item: SocialPackInput) => void;
+  onRefreshFeeds?: () => Promise<void> | void;
 }
 
 interface DailyPostItem {
@@ -2017,18 +2025,613 @@ function Daily4RoundupSection({
   );
 }
 
+interface BootstrapHealthState {
+  status: 'idle' | 'loading' | 'ok' | 'error';
+  httpStatus?: number;
+  latencyMs?: number;
+  generatedAt?: string;
+  newsCount?: number;
+  transfersCount?: number;
+  matchesCount?: number;
+  checkedAt?: string;
+  error?: string;
+}
+
+function formatAdminTimestamp(iso?: string | null): string {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString('pl-PL', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function Daily9x16TabContainer({
+  dailyPack,
+  newsCount,
+  transfersCount,
+  matchesCount,
+  onSwitchToInstagram,
+}: {
+  dailyPack: DailyPostItem[];
+  newsCount: number;
+  transfersCount: number;
+  matchesCount: number;
+  onSwitchToInstagram: () => void;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      id="admin-tabpanel-daily-9x16"
+      aria-labelledby="admin-tab-daily-9x16"
+      data-testid="admin-panel-daily-9x16"
+      className="space-y-5"
+    >
+      {/* Hero Container Ready for Prompt 6 — Vertical 9:16 Daily Pack Studio */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#0A84FF]/[0.14] via-[#131829]/90 to-[#10121A] border border-[#0A84FF]/30 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="w-11 h-11 rounded-2xl bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[#64D2FF] flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display font-bold text-base sm:text-lg text-white">
+                  VeloGoal Daily 9:16 Studio
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#30D158]/16 border border-[#30D158]/35 text-[10px] font-bold uppercase tracking-wider text-[#6EE7B7]">
+                  Gotowy kontener · 1080×1920
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
+                Pionowy generator dziennych paczek dla TikTok, Instagram Reels i Stories (9:16).
+                Pula aktualnych materiałów z dzisiejszego wydania jest gotowa do podpięcia w kolejnym kroku.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSwitchToInstagram}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            <Instagram className="w-3.5 h-3.5 text-[#64D2FF]" aria-hidden="true" />
+            <span>Otwórz Instagram 4:5</span>
+          </button>
+        </div>
+
+        {/* Live Pool Readiness KPIs */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Paczka 9:16
+            </p>
+            <p className="font-mono-num text-lg font-bold text-white mt-0.5">
+              {dailyPack.length} kart
+            </p>
+          </div>
+          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Newsy w puli
+            </p>
+            <p className="font-mono-num text-lg font-bold text-[#64D2FF] mt-0.5">
+              {newsCount}
+            </p>
+          </div>
+          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Transfery
+            </p>
+            <p className="font-mono-num text-lg font-bold text-[#FFB340] mt-0.5">
+              {transfersCount}
+            </p>
+          </div>
+          <div className="rounded-xl bg-black/30 border border-white/[0.08] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Mecze
+            </p>
+            <p className="font-mono-num text-lg font-bold text-[#30D158] mt-0.5">
+              {matchesCount}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Curated Vertical Queue Preview */}
+      <section className="rounded-2xl bg-white/[0.025] border border-white/[0.08] p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-bold text-white">
+              Kolejka tematów na dziś (9:16 Daily Pack)
+            </h4>
+            <p className="text-xs text-slate-400">
+              Automatycznie wyselekcjonowane karty gotowe pod eksport TikTok / Reels / Stories
+            </p>
+          </div>
+          <span className="font-mono-num text-xs font-semibold text-slate-400 shrink-0">
+            {dailyPack.length} / 5
+          </span>
+        </div>
+
+        {dailyPack.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {dailyPack.map((item, idx) => (
+              <div
+                key={item.id}
+                className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: item.accentHex }}
+                    />
+                    <span className="truncate">{item.badge}</span>
+                  </span>
+                  <span className="font-mono-num text-[10px] font-bold text-slate-500 shrink-0">
+                    #{idx + 1}
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-white line-clamp-2 leading-snug">
+                  {item.title}
+                </p>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {item.clubName} · {item.sourceName}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-6 text-center text-xs text-slate-400">
+            Ładowanie aktualnej puli newsów, transferów i meczów…
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function AdminSystemStatusTab({
+  articlesCount,
+  transfersCount,
+  matchesCount,
+  fetchedAt,
+  onLogout,
+  onRefreshFeeds,
+  onSessionExpired,
+  onNotify,
+}: {
+  articlesCount: number;
+  transfersCount: number;
+  matchesCount: number;
+  fetchedAt?: string | null;
+  onLogout: () => Promise<void>;
+  onRefreshFeeds?: () => Promise<void> | void;
+  onSessionExpired: () => void;
+  onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
+}) {
+  const [authStatus, setAuthStatus] = useState<{
+    checking: boolean;
+    authenticated: boolean;
+    checkedAt: string;
+  }>(() => ({
+    checking: false,
+    authenticated: true,
+    checkedAt: new Date().toISOString(),
+  }));
+
+  const [bootstrapHealth, setBootstrapHealth] = useState<BootstrapHealthState>({
+    status: 'idle',
+  });
+  const [isRefreshingCache, setIsRefreshingCache] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const checkBootstrapHealth = useCallback(async (force = false) => {
+    setBootstrapHealth((prev) => ({
+      ...prev,
+      status: 'loading',
+      error: undefined,
+    }));
+    const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
+      const url = force ? '/api/feeds/bootstrap?force=1' : '/api/feeds/bootstrap';
+      const res = await fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const elapsed = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started
+      );
+      if (!res.ok) {
+        setBootstrapHealth({
+          status: 'error',
+          httpStatus: res.status,
+          latencyMs: elapsed,
+          checkedAt: new Date().toISOString(),
+          error: `HTTP ${res.status}`,
+        });
+        return false;
+      }
+      const payload = (await res.json()) as {
+        generatedAt?: string;
+        news?: unknown[];
+        transfers?: unknown[];
+        matches?: unknown[];
+      };
+      setBootstrapHealth({
+        status: 'ok',
+        httpStatus: res.status,
+        latencyMs: elapsed,
+        generatedAt: payload.generatedAt,
+        newsCount: Array.isArray(payload.news) ? payload.news.length : 0,
+        transfersCount: Array.isArray(payload.transfers) ? payload.transfers.length : 0,
+        matchesCount: Array.isArray(payload.matches) ? payload.matches.length : 0,
+        checkedAt: new Date().toISOString(),
+      });
+      return true;
+    } catch (err) {
+      const elapsed = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started
+      );
+      setBootstrapHealth({
+        status: 'error',
+        latencyMs: elapsed,
+        checkedAt: new Date().toISOString(),
+        error: err instanceof Error ? err.message : 'Błąd połączenia z /api/feeds/bootstrap',
+      });
+      return false;
+    }
+  }, []);
+
+  const handleRecheckAuth = useCallback(async () => {
+    setAuthStatus((prev) => ({ ...prev, checking: true }));
+    try {
+      const res = await fetch('/api/admin-auth', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = res.ok
+        ? ((await res.json()) as { authenticated?: boolean })
+        : { authenticated: false };
+      const ok = Boolean(data.authenticated);
+      setAuthStatus({
+        checking: false,
+        authenticated: ok,
+        checkedAt: new Date().toISOString(),
+      });
+      if (!ok) {
+        onSessionExpired();
+      } else {
+        onNotify?.('Sesja administratora zweryfikowana na serwerze', 'sapphire');
+      }
+    } catch {
+      setAuthStatus((prev) => ({
+        ...prev,
+        checking: false,
+        checkedAt: new Date().toISOString(),
+      }));
+      onNotify?.('Nie udało się zweryfikować sesji (błąd sieci)', 'gold');
+    }
+  }, [onNotify, onSessionExpired]);
+
+  const handleManualCacheRefresh = useCallback(async () => {
+    if (isRefreshingCache) return;
+    setIsRefreshingCache(true);
+    try {
+      const [healthOk] = await Promise.all([
+        checkBootstrapHealth(true),
+        Promise.resolve(onRefreshFeeds?.()),
+      ]);
+      onNotify?.(
+        healthOk
+          ? 'Odświeżono cache /api/feeds/bootstrap oraz bieżące feedy portalu'
+          : 'Odświeżono feedy klienta, ale /api/feeds/bootstrap zgłosił błąd',
+        healthOk ? 'sapphire' : 'gold'
+      );
+    } finally {
+      setIsRefreshingCache(false);
+    }
+  }, [checkBootstrapHealth, isRefreshingCache, onNotify, onRefreshFeeds]);
+
+  useEffect(() => {
+    void checkBootstrapHealth(false);
+  }, [checkBootstrapHealth]);
+
+  return (
+    <div
+      role="tabpanel"
+      id="admin-tabpanel-system"
+      aria-labelledby="admin-tab-system"
+      data-testid="admin-panel-system"
+      className="space-y-4"
+    >
+      {/* Row 1: Server Auth Status + Portal Counts */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Server Auth Card */}
+        <section className="rounded-2xl bg-white/[0.03] border border-white/[0.09] p-4 sm:p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-[#30D158]/16 border border-[#30D158]/35 text-[#30D158] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-white truncate">
+                  Autoryzacja serwerowa
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Endpoint: <code className="text-slate-300">/api/admin-auth</code>
+                </p>
+              </div>
+            </div>
+            <span
+              data-testid="admin-system-auth-badge"
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                authStatus.authenticated
+                  ? 'bg-[#30D158]/16 border border-[#30D158]/35 text-[#6EE7B7]'
+                  : 'bg-[#FF453A]/16 border border-[#FF453A]/35 text-[#FCA5A5]'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  authStatus.authenticated ? 'bg-[#30D158]' : 'bg-[#FF453A]'
+                }`}
+              />
+              <span>{authStatus.authenticated ? 'Aktywna' : 'Wygasła'}</span>
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-black/25 border border-white/[0.06] px-3.5 py-2.5 text-xs text-slate-300 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">Tryb sesji</span>
+              <span className="font-semibold text-white">HttpOnly Cookie</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">Ostatnia weryfikacja</span>
+              <span className="font-mono-num text-slate-200">
+                {formatAdminTimestamp(authStatus.checkedAt)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={authStatus.checking}
+              onClick={() => void handleRecheckAuth()}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] disabled:opacity-60 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${authStatus.checking ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Sprawdź sesję</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="admin-system-logout"
+              disabled={isLoggingOut}
+              onClick={() => {
+                setIsLoggingOut(true);
+                void onLogout().finally(() => setIsLoggingOut(false));
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FF375F]/16 hover:bg-[#FF375F]/26 border border-[#FF375F]/40 disabled:opacity-60 text-xs font-semibold text-[#FF85A1] inline-flex items-center gap-1.5 transition-colors cursor-pointer ml-auto"
+            >
+              {isLoggingOut ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>Wyloguj</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Current Portal Data Counts Card */}
+        <section className="rounded-2xl bg-white/[0.03] border border-white/[0.09] p-4 sm:p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-[#0A84FF]/16 border border-[#0A84FF]/35 text-[#64D2FF] flex items-center justify-center shrink-0">
+                <Database className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-white truncate">
+                  Aktualne dane w portalu
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Ostatni sync: <span className="font-mono-num text-slate-300">{formatAdminTimestamp(fetchedAt)}</span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="rounded-xl bg-black/25 border border-white/[0.07] p-3 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Newsy
+              </p>
+              <p
+                data-testid="admin-system-news-count"
+                className="font-mono-num text-xl font-bold text-white mt-1"
+              >
+                {articlesCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-black/25 border border-white/[0.07] p-3 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Transfery
+              </p>
+              <p
+                data-testid="admin-system-transfers-count"
+                className="font-mono-num text-xl font-bold text-[#FFB340] mt-1"
+              >
+                {transfersCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-black/25 border border-white/[0.07] p-3 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Mecze
+              </p>
+              <p
+                data-testid="admin-system-matches-count"
+                className="font-mono-num text-xl font-bold text-[#30D158] mt-1"
+              >
+                {matchesCount}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="admin-system-refresh-cache"
+            disabled={isRefreshingCache}
+            onClick={() => void handleManualCacheRefresh()}
+            className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            {isRefreshingCache ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Odświeżanie cache i feedów…</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                <span>Odśwież cache i feedy (force=1)</span>
+              </>
+            )}
+          </button>
+        </section>
+      </div>
+
+      {/* Row 2: Live /api/feeds/bootstrap Health Check */}
+      <section className="rounded-2xl bg-white/[0.03] border border-white/[0.09] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#FFB340]/16 border border-[#FFB340]/35 text-[#FFB340] flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-white truncate">
+                Live Health Check: /api/feeds/bootstrap
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Sprawdza żywotność endpointu Edge, opóźnienie odpowiedzi oraz świeżość snapshotu
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="admin-system-health-recheck"
+            disabled={bootstrapHealth.status === 'loading'}
+            onClick={() => void checkBootstrapHealth(false)}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] disabled:opacity-60 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                bootstrapHealth.status === 'loading' ? 'animate-spin' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span>Sprawdź ponownie</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-xl bg-black/25 border border-white/[0.07] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Status HTTP
+            </p>
+            <p
+              data-testid="admin-bootstrap-status"
+              className={`font-mono-num text-sm font-bold mt-1 ${
+                bootstrapHealth.status === 'ok'
+                  ? 'text-[#30D158]'
+                  : bootstrapHealth.status === 'error'
+                    ? 'text-[#FF6482]'
+                    : 'text-slate-300'
+              }`}
+            >
+              {bootstrapHealth.status === 'loading'
+                ? 'Sprawdzanie…'
+                : bootstrapHealth.status === 'ok'
+                  ? `${bootstrapHealth.httpStatus ?? 200} OK`
+                  : bootstrapHealth.status === 'error'
+                    ? bootstrapHealth.error || 'Błąd'
+                    : 'Oczekuje'}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-black/25 border border-white/[0.07] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Opóźnienie
+            </p>
+            <p className="font-mono-num text-sm font-bold text-white mt-1">
+              {typeof bootstrapHealth.latencyMs === 'number'
+                ? `${bootstrapHealth.latencyMs} ms`
+                : '—'}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-black/25 border border-white/[0.07] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Snapshot serwera
+            </p>
+            <p className="font-mono-num text-xs font-semibold text-slate-200 mt-1.5 truncate">
+              {formatAdminTimestamp(bootstrapHealth.generatedAt)}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-black/25 border border-white/[0.07] px-3.5 py-2.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Payload (N / T / M)
+            </p>
+            <p className="font-mono-num text-sm font-bold text-white mt-1">
+              {bootstrapHealth.status === 'ok'
+                ? `${bootstrapHealth.newsCount ?? 0} / ${bootstrapHealth.transfersCount ?? 0} / ${bootstrapHealth.matchesCount ?? 0}`
+                : '—'}
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const ADMIN_DASHBOARD_TABS: Array<{
+  id: AdminDashboardTab;
+  label: string;
+}> = [
+  { id: 'daily-9x16', label: '📱 VeloGoal Daily 9:16' },
+  { id: 'instagram-4x5', label: '📸 Instagram 4:5' },
+  { id: 'system', label: '⚙️ Status & System' },
+];
+
 export function AdminStudioModal({
   isOpen,
   lang,
   articles,
   transfers,
   matches = [],
+  fetchedAt = null,
   initialAuthenticated = false,
   onClose,
   onNotify,
   onOpenSocialPack,
+  onRefreshFeeds,
 }: AdminStudioModalProps) {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(initialAuthenticated);
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminDashboardTab>('instagram-4x5');
+  const tabRefs = useRef<Record<AdminDashboardTab, HTMLButtonElement | null>>({
+    'daily-9x16': null,
+    'instagram-4x5': null,
+    system: null,
+  });
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
@@ -2441,6 +3044,13 @@ export function AdminStudioModal({
           setAuthError(null);
           setPasswordInput('');
           broadcastAdminAuthChange(true);
+        } else if (res.status === 429) {
+          setAuthError(
+            data.error ||
+              'Zbyt wiele nieudanych prób logowania. Spróbuj ponownie za kilkanaście minut.'
+          );
+        } else if (res.status === 503) {
+          setAuthError('Logowanie administratora nie jest skonfigurowane na serwerze.');
         } else {
           setAuthError(data.error || 'Nieprawidłowe hasło.');
         }
@@ -2470,6 +3080,38 @@ export function AdminStudioModal({
     broadcastAdminAuthChange(false);
     onNotify?.('Wylogowano z Admin Studio', 'sapphire');
   }, [onNotify]);
+
+  const handleSelectAdminTab = useCallback((nextTab: AdminDashboardTab) => {
+    setActiveAdminTab(nextTab);
+    tabRefs.current[nextTab]?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }, []);
+
+  const handleTabListKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const idx = ADMIN_DASHBOARD_TABS.findIndex((t) => t.id === activeAdminTab);
+      if (idx === -1) return;
+      let nextIdx = idx;
+      if (e.key === 'ArrowRight') {
+        nextIdx = (idx + 1) % ADMIN_DASHBOARD_TABS.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIdx = (idx - 1 + ADMIN_DASHBOARD_TABS.length) % ADMIN_DASHBOARD_TABS.length;
+      } else if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = ADMIN_DASHBOARD_TABS.length - 1;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      const targetTab = ADMIN_DASHBOARD_TABS[nextIdx].id;
+      handleSelectAdminTab(targetTab);
+      tabRefs.current[targetTab]?.focus();
+    },
+    [activeAdminTab, handleSelectAdminTab]
+  );
 
   const handlePublishDailyRoundup = useCallback(
     async (customSlots: Daily4SlotDraft[], customCaption: string) => {
@@ -2596,7 +3238,7 @@ export function AdminStudioModal({
       }}
     >
       {!isUnlocked ? (
-        /* STRICT HIDDEN PASSWORD GATE — ZERO HINTS / ZERO PASSWORD TEXT */
+        /* STRICT SERVER-VERIFIED PASSWORD GATE — ZERO HINTS / ZERO CLIENT SECRETS */
         <div
           data-testid="admin-password-gate"
           className="ios-sheet-enter w-full max-w-sm m-auto mx-4 rounded-[26px] bg-[#12131A]/98 border border-white/[0.12] shadow-[0_32px_96px_rgba(0,0,0,0.65)] p-6 space-y-5 text-white"
@@ -2608,7 +3250,7 @@ export function AdminStudioModal({
               </span>
               <div>
                 <h2 className="font-display font-bold text-base">Admin Studio</h2>
-                <p className="text-[11px] text-slate-400">Dostęp autoryzowany</p>
+                <p className="text-[11px] text-slate-400">Dostęp autoryzowany · HttpOnly</p>
               </div>
             </div>
             <button
@@ -2635,16 +3277,17 @@ export function AdminStudioModal({
                 type="password"
                 autoComplete="current-password"
                 autoFocus
+                disabled={isSubmittingAuth}
                 value={passwordInput}
                 onChange={(e) => {
                   setPasswordInput(e.target.value);
                   setAuthError(null);
                 }}
                 placeholder="Wpisz hasło"
-                className="w-full min-h-[46px] px-4 py-3 rounded-2xl bg-white/[0.06] border border-white/[0.12] focus:border-[#0A84FF] outline-none text-sm text-white placeholder:text-slate-500"
+                className="w-full min-h-[46px] px-4 py-3 rounded-2xl bg-white/[0.06] border border-white/[0.12] focus:border-[#0A84FF] disabled:opacity-60 outline-none text-sm text-white placeholder:text-slate-500"
               />
               {authError && (
-                <p className="text-xs font-semibold text-[#FF6482]">
+                <p role="alert" className="text-xs font-semibold text-[#FF6482]">
                   {authError}
                 </p>
               )}
@@ -2656,237 +3299,320 @@ export function AdminStudioModal({
               data-testid="admin-password-submit"
               className="w-full min-h-[46px] py-3 rounded-2xl bg-[#0A84FF] hover:bg-[#2997FF] disabled:opacity-65 font-semibold text-sm text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
             >
-              <Unlock className="w-4 h-4" />
-              <span>Zaloguj się</span>
+              {isSubmittingAuth ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Weryfikacja…</span>
+                </>
+              ) : (
+                <>
+                  <Unlock className="w-4 h-4" />
+                  <span>Zaloguj do Panelu</span>
+                </>
+              )}
             </button>
           </form>
         </div>
       ) : (
-        /* MOBILE-FIRST FULL-SCREEN SHEET / DESKTOP MODAL */
+        /* MOBILE-FIRST FULL-SCREEN SHEET / DESKTOP MULTI-TAB ADMIN DASHBOARD */
         <div
           data-testid="admin-studio-panel"
           className="ios-sheet-enter w-full h-[100dvh] md:h-auto md:max-h-[92dvh] md:max-w-5xl flex flex-col rounded-none md:rounded-[28px] bg-[#10121A] md:bg-[#10121A]/98 md:border md:border-white/[0.12] shadow-[0_36px_100px_rgba(0,0,0,0.7)] text-white overflow-hidden"
         >
-          {/* Sticky Top Header */}
-          <div className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 border-b border-white/[0.08] bg-[#10121A]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-9 h-9 rounded-2xl bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[#5AC8FA] flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="font-display font-bold text-sm sm:text-base leading-tight truncate">
-                  VeloGoal Admin Studio
-                </h2>
-                <p className="text-[11px] text-slate-400 truncate">
-                  Paczka na dziś · Karuzele 3-slajdowe
-                </p>
+          {/* Sticky Top Header + Multi-Tab Navigation Bar */}
+          <div className="sticky top-0 z-20 bg-[#10121A]/95 backdrop-blur-md border-b border-white/[0.08] shrink-0">
+            <div className="px-4 sm:px-6 pt-3.5 pb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-2xl bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[#5AC8FA] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="font-display font-bold text-sm sm:text-base leading-tight truncate">
+                    VeloGoal Admin Studio
+                  </h2>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Daily 9:16 · Instagram 4:5 · Status &amp; System
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Wyloguj</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Zamknij"
+                  className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center gap-1 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="hidden sm:inline">Zamknij</span>
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+            {/* Clean, Well-Spaced Single-Row Top Tabs */}
+            <div className="px-4 sm:px-6 pb-3">
+              <div
+                role="tablist"
+                aria-label="Sekcje panelu administratora"
+                onKeyDown={handleTabListKeyDown}
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-white/[0.045] border border-white/[0.08]"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Wyloguj</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Zamknij"
-                className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center gap-1 text-xs font-semibold text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-                <span className="hidden sm:inline">Zamknij</span>
-              </button>
+                {ADMIN_DASHBOARD_TABS.map((tab) => {
+                  const selected = activeAdminTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[tab.id] = el;
+                      }}
+                      id={`admin-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      tabIndex={selected ? 0 : -1}
+                      aria-selected={selected}
+                      data-testid={`admin-tab-${tab.id}`}
+                      onClick={() => handleSelectAdminTab(tab.id)}
+                      className={`relative flex-none sm:flex-1 min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        selected
+                          ? 'bg-[#0A84FF]/22 text-white border border-[#0A84FF]/45 after:content-[""] after:absolute after:inset-x-4 after:bottom-0.5 after:border-b-2 after:border-[#64D2FF]'
+                          : 'text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {/* Smooth Scrollable Body with Safe-Area Bottom Padding */}
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 pb-10 space-y-5">
-            {/* Shared Platform Switcher (Instagram vs TikTok Photo Mode) */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="text-xs font-semibold text-slate-400">
-                Platforma eksportu (Podsumowanie 4 slajdy + Paczka na dziś):
-              </div>
-              <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-white/[0.06] border border-white/[0.09] gap-1">
-                <button
-                  type="button"
-                  data-testid="daily-mode-instagram"
-                  onClick={() => setExportMode('instagram')}
-                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    exportMode === 'instagram'
-                      ? 'bg-[#0A84FF] text-white'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Instagram className="w-3.5 h-3.5" />
-                  <span>Instagram ({INSTAGRAM_HANDLE})</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="daily-mode-tiktok"
-                  onClick={() => setExportMode('tiktok')}
-                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    exportMode === 'tiktok'
-                      ? 'bg-[#0A84FF] text-white'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  <span>TikTok ({TIKTOK_NAME})</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Flagship 4-Slide / 7-News Daily Roundup Preview, Editor & Publisher */}
-            <Daily4RoundupSection
-              pool={dailyRoundupPool}
-              mode={exportMode}
-              isPublishing={publishingId === 'daily-roundup'}
-              isPublished={publishedIds.has('daily-roundup')}
-              status={roundupStatus}
-              onPublish={handlePublishDailyRoundup}
-              onNotify={onNotify}
-            />
-
-            {/* Daily Pack Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm sm:text-base font-bold text-white">
-                  Paczka na dziś (Gotowe posty · {dailyPack.length})
-                </h3>
-                <p className="text-xs text-slate-400">
-                  2 Top News · 1 Top Transfer · 1–2 Top Mecze
-                </p>
-              </div>
-            </div>
-
-            {/* Curated 4-5 Ready-to-Post Carousel Cards */}
-            {dailyPack.length > 0 ? (
-              <div className="space-y-4">
-                {dailyPack.map((item) => (
-                  <DailyPostCard
-                    key={item.id}
-                    item={item}
-                    mode={exportMode}
-                    isPublishing={publishingId === item.id}
-                    isPublished={publishedIds.has(item.id)}
-                    onTryAcquirePublishLock={handleTryAcquirePublishLock}
-                    onReleasePublishLock={handleReleasePublishLock}
-                    onMarkPublished={handleMarkPublished}
-                    onNotify={onNotify}
-                    onUnauthorized={handleSessionExpired}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-6 text-center text-xs text-slate-400">
-                {lang === 'pl'
-                  ? 'Trwa ładowanie aktualnych newsów, transferów i meczów...'
-                  : 'Loading live news, transfers, and matches...'}
-              </div>
+            {/* TAB 1: VeloGoal Daily 9:16 (Ready Container for Prompt 6) */}
+            {activeAdminTab === 'daily-9x16' && (
+              <Daily9x16TabContainer
+                dailyPack={dailyPack}
+                newsCount={newsItems.length}
+                transfersCount={transferItems.length}
+                matchesCount={matchItems.length}
+                onSwitchToInstagram={() => handleSelectAdminTab('instagram-4x5')}
+              />
             )}
 
-            {/* Collapsible Full News & Transfers List -> 1-Click Open SocialPackModal */}
-            {allManualItems.length > 0 && (
-              <div className="rounded-2xl bg-white/[0.025] border border-white/[0.08] overflow-hidden">
-                <button
-                  type="button"
-                  data-testid="admin-toggle-full-list"
-                  onClick={() => setShowManualPicker((prev) => !prev)}
-                  className="w-full min-h-[46px] px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
-                >
-                  <span>
-                    Pełna lista newsów i transferów — otwórz Paczkę IG / TT ({allManualItems.length} dostępnych)
-                  </span>
-                  {showManualPicker ? (
-                    <ChevronUp className="w-4 h-4" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4" />
-                  )}
-                </button>
-
-                {showManualPicker && (
-                  <div className="px-4 pb-4 space-y-4 border-t border-white/[0.07] pt-3.5">
-                    {onOpenSocialPack && (
-                      <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                        {[...newsItems, ...transferItems].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid="admin-full-list-item"
-                            onClick={() =>
-                              onOpenSocialPack({
-                                id: opt.id,
-                                title: opt.title,
-                                description: opt.description,
-                                summary: opt.subtitle,
-                                image: opt.imageUrl,
-                                url: opt.articleUrl,
-                                club: opt.clubName,
-                                accentHex: opt.accentHex,
-                                source: opt.sourceName,
-                                category: opt.category,
-                                badge: opt.badge,
-                                question: opt.question,
-                              })
-                            }
-                            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] hover:border-[#0A84FF]/45 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: opt.accentHex }}
-                                />
-                                <span className="truncate">{opt.badge}</span>
-                                <span>·</span>
-                                <span className="truncate text-slate-500">{opt.clubName}</span>
-                              </div>
-                              <p className="text-xs font-semibold text-white truncate mt-0.5">
-                                {opt.title}
-                              </p>
-                            </div>
-                            <span className="px-2.5 py-1 rounded-lg bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold text-[#64D2FF] whitespace-nowrap shrink-0">
-                              Paczka IG / TT
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <select
-                      value={manualItemId}
-                      onChange={(e) => setManualItemId(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#181B26] border border-white/[0.12] text-xs text-white outline-none focus:border-[#0A84FF]"
+            {/* TAB 2: Instagram 4:5 (Existing 4-Slide Daily Roundup & Single-Article Publisher — Untouched Functionality) */}
+            {activeAdminTab === 'instagram-4x5' && (
+              <div
+                role="tabpanel"
+                id="admin-tabpanel-instagram-4x5"
+                aria-labelledby="admin-tab-instagram-4x5"
+                data-testid="admin-panel-instagram-4x5"
+                className="space-y-5"
+              >
+                {/* Shared Platform Switcher (Instagram vs TikTok Photo Mode) */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs font-semibold text-slate-400">
+                    Platforma eksportu (Podsumowanie 4 slajdy + Paczka na dziś):
+                  </div>
+                  <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-white/[0.06] border border-white/[0.09] gap-1">
+                    <button
+                      type="button"
+                      data-testid="daily-mode-instagram"
+                      onClick={() => setExportMode('instagram')}
+                      className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        exportMode === 'instagram'
+                          ? 'bg-[#0A84FF] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      <option value="">— Lub otwórz kartę podglądu poniżej —</option>
-                      {allManualItems.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          [{opt.badge}] {opt.title.slice(0, 80)}
-                        </option>
-                      ))}
-                    </select>
+                      <Instagram className="w-3.5 h-3.5" />
+                      <span>Instagram ({INSTAGRAM_HANDLE})</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="daily-mode-tiktok"
+                      onClick={() => setExportMode('tiktok')}
+                      className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        exportMode === 'tiktok'
+                          ? 'bg-[#0A84FF] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      <span>TikTok ({TIKTOK_NAME})</span>
+                    </button>
+                  </div>
+                </div>
 
-                    {selectedManualItem && (
+                {/* Flagship 4-Slide / 7-News Daily Roundup Preview, Editor & Publisher */}
+                <Daily4RoundupSection
+                  pool={dailyRoundupPool}
+                  mode={exportMode}
+                  isPublishing={publishingId === 'daily-roundup'}
+                  isPublished={publishedIds.has('daily-roundup')}
+                  status={roundupStatus}
+                  onPublish={handlePublishDailyRoundup}
+                  onNotify={onNotify}
+                />
+
+                {/* Daily Pack Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white">
+                      Paczka na dziś (Gotowe posty · {dailyPack.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      2 Top News · 1 Top Transfer · 1–2 Top Mecze
+                    </p>
+                  </div>
+                </div>
+
+                {/* Curated 4-5 Ready-to-Post Carousel Cards */}
+                {dailyPack.length > 0 ? (
+                  <div className="space-y-4">
+                    {dailyPack.map((item) => (
                       <DailyPostCard
-                        item={selectedManualItem}
+                        key={item.id}
+                        item={item}
                         mode={exportMode}
-                        isPublishing={publishingId === selectedManualItem.id}
-                        isPublished={publishedIds.has(selectedManualItem.id)}
+                        isPublishing={publishingId === item.id}
+                        isPublished={publishedIds.has(item.id)}
                         onTryAcquirePublishLock={handleTryAcquirePublishLock}
                         onReleasePublishLock={handleReleasePublishLock}
                         onMarkPublished={handleMarkPublished}
                         onNotify={onNotify}
                         onUnauthorized={handleSessionExpired}
                       />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-6 text-center text-xs text-slate-400">
+                    {lang === 'pl'
+                      ? 'Trwa ładowanie aktualnych newsów, transferów i meczów...'
+                      : 'Loading live news, transfers, and matches...'}
+                  </div>
+                )}
+
+                {/* Collapsible Full News & Transfers List -> 1-Click Open SocialPackModal */}
+                {allManualItems.length > 0 && (
+                  <div className="rounded-2xl bg-white/[0.025] border border-white/[0.08] overflow-hidden">
+                    <button
+                      type="button"
+                      data-testid="admin-toggle-full-list"
+                      onClick={() => setShowManualPicker((prev) => !prev)}
+                      className="w-full min-h-[46px] px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <span>
+                        Pełna lista newsów i transferów — otwórz Paczkę IG / TT ({allManualItems.length} dostępnych)
+                      </span>
+                      {showManualPicker ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {showManualPicker && (
+                      <div className="px-4 pb-4 space-y-4 border-t border-white/[0.07] pt-3.5">
+                        {onOpenSocialPack && (
+                          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                            {[...newsItems, ...transferItems].map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                data-testid="admin-full-list-item"
+                                onClick={() =>
+                                  onOpenSocialPack({
+                                    id: opt.id,
+                                    title: opt.title,
+                                    description: opt.description,
+                                    summary: opt.subtitle,
+                                    image: opt.imageUrl,
+                                    url: opt.articleUrl,
+                                    club: opt.clubName,
+                                    accentHex: opt.accentHex,
+                                    source: opt.sourceName,
+                                    category: opt.category,
+                                    badge: opt.badge,
+                                    question: opt.question,
+                                  })
+                                }
+                                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] hover:border-[#0A84FF]/45 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: opt.accentHex }}
+                                    />
+                                    <span className="truncate">{opt.badge}</span>
+                                    <span>·</span>
+                                    <span className="truncate text-slate-500">{opt.clubName}</span>
+                                  </div>
+                                  <p className="text-xs font-semibold text-white truncate mt-0.5">
+                                    {opt.title}
+                                  </p>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-lg bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold text-[#64D2FF] whitespace-nowrap shrink-0">
+                                  Paczka IG / TT
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <select
+                          value={manualItemId}
+                          onChange={(e) => setManualItemId(e.target.value)}
+                          className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#181B26] border border-white/[0.12] text-xs text-white outline-none focus:border-[#0A84FF]"
+                        >
+                          <option value="">— Lub otwórz kartę podglądu poniżej —</option>
+                          {allManualItems.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              [{opt.badge}] {opt.title.slice(0, 80)}
+                            </option>
+                          ))}
+                        </select>
+
+                        {selectedManualItem && (
+                          <DailyPostCard
+                            item={selectedManualItem}
+                            mode={exportMode}
+                            isPublishing={publishingId === selectedManualItem.id}
+                            isPublished={publishedIds.has(selectedManualItem.id)}
+                            onTryAcquirePublishLock={handleTryAcquirePublishLock}
+                            onReleasePublishLock={handleReleasePublishLock}
+                            onMarkPublished={handleMarkPublished}
+                            onNotify={onNotify}
+                            onUnauthorized={handleSessionExpired}
+                          />
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
               </div>
+            )}
+
+            {/* TAB 3: Status & System */}
+            {activeAdminTab === 'system' && (
+              <AdminSystemStatusTab
+                articlesCount={articles.length}
+                transfersCount={transfers.length}
+                matchesCount={matches.length}
+                fetchedAt={fetchedAt}
+                onLogout={handleLogout}
+                onRefreshFeeds={onRefreshFeeds}
+                onSessionExpired={handleSessionExpired}
+                onNotify={onNotify}
+              />
             )}
           </div>
         </div>

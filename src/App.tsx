@@ -200,6 +200,11 @@ const SocialStudioModal = lazy(() =>
 const AdminStudioModal = lazy(() =>
   import('./components/AdminStudioModal').then((m) => ({ default: m.AdminStudioModal }))
 );
+const AdminLoginModal = lazy(() =>
+  import('./components/modals/AdminLoginModal').then((m) => ({
+    default: m.AdminLoginModal,
+  }))
+);
 const SocialPackModal = lazy(() =>
   import('./components/SocialPackModal').then((m) => ({ default: m.SocialPackModal }))
 );
@@ -226,6 +231,7 @@ export default function App() {
   );
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isAdminStudioOpen, setIsAdminStudioOpen] = useState(false);
+  const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [socialPackItem, setSocialPackItem] = useState<SocialPackInput | null>(null);
   const [slipLegs, setSlipLegs] = useState<SlipLeg[]>(() => readSlipDraft());
@@ -345,7 +351,34 @@ export default function App() {
     };
   }, []);
 
-  // Hidden Admin Studio triggers: Ctrl/Cmd + Shift + A, ?admin=1, AND #admin hash
+  // Server-verified admin entry: checks HttpOnly cookie via GET /api/admin-auth
+  // Already logged in -> opens lazy AdminStudioModal directly; otherwise -> opens AdminLoginModal
+  const handleRequestAdminAccess = useCallback(async () => {
+    setIsProfileOpen(false);
+    try {
+      const res = await fetch('/api/admin-auth', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { authenticated?: boolean };
+        if (data.authenticated) {
+          setIsAdminAuthenticated(true);
+          setIsAdminLoginOpen(false);
+          setIsAdminStudioOpen(true);
+          return;
+        }
+      }
+    } catch {
+      // Fall through to server-verified login modal on transient error
+    }
+    setIsAdminAuthenticated(false);
+    setIsAdminStudioOpen(false);
+    setIsAdminLoginOpen(true);
+  }, []);
+
+  // Hidden Admin Studio backup triggers: Ctrl/Cmd + Shift + A, ?admin=1, AND #admin hash
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const checkAdminUrl = () => {
@@ -359,7 +392,7 @@ export default function App() {
         h.startsWith('#admin?') ||
         h.startsWith('#admin/')
       ) {
-        setIsAdminStudioOpen(true);
+        void handleRequestAdminAccess();
       }
     };
     checkAdminUrl();
@@ -367,7 +400,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        setIsAdminStudioOpen(true);
+        void handleRequestAdminAccess();
       }
     };
 
@@ -381,7 +414,7 @@ export default function App() {
       window.removeEventListener('pageshow', checkAdminUrl);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [handleRequestAdminAccess]);
 
   // Verify existing server-side admin session on mount and stay in sync via vg-admin-auth-change
   useEffect(() => {
@@ -2400,6 +2433,32 @@ export default function App() {
         </SectionErrorBoundary>
       )}
 
+      {isAdminLoginOpen && (
+        <SectionErrorBoundary
+          compact
+          sectionName="Logowanie Admina"
+          resetKey={isAdminLoginOpen ? 'open' : 'closed'}
+          onReset={() => setIsAdminLoginOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <AdminLoginModal
+              isOpen={isAdminLoginOpen}
+              onClose={() => {
+                setIsAdminLoginOpen(false);
+                if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#admin') {
+                  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+                }
+              }}
+              onAuthenticated={() => {
+                setIsAdminAuthenticated(true);
+                setIsAdminLoginOpen(false);
+                setIsAdminStudioOpen(true);
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
+
       {isAdminStudioOpen && (
         <SectionErrorBoundary
           compact
@@ -2414,6 +2473,7 @@ export default function App() {
               articles={articles}
               transfers={transfers}
               matches={mensMatchPicks}
+              fetchedAt={fetchedAt}
               initialAuthenticated={isAdminAuthenticated}
               onClose={() => {
                 setIsAdminStudioOpen(false);
@@ -2423,6 +2483,7 @@ export default function App() {
               }}
               onNotify={showToast}
               onOpenSocialPack={handleOpenSocialPackDirect}
+              onRefreshFeeds={() => loadDirectFeeds(true, false)}
             />
           </Suspense>
         </SectionErrorBoundary>
@@ -2505,6 +2566,7 @@ export default function App() {
               customYouTubeChannels={customYouTubeChannels}
               onAddYouTubeChannel={handleAddYouTubeChannel}
               onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
+              onRequestAdminAccess={handleRequestAdminAccess}
             />
           </Suspense>
         </SectionErrorBoundary>
