@@ -548,5 +548,113 @@ test('api/og renders 9:16 match-story plus 4-slide daily4 and 3-slide standard m
   }
 });
 
+test('fetchJsonResilient retries once on 5xx/network drop, never retries 401/403/404, honors timeout and caller abort', async () => {
+  const {
+    fetchJsonResilient,
+    FRIENDLY_CONNECTION_ERROR_PL,
+    ResilientFetchError,
+  } = await import('./fetchResilient.ts');
+
+  // 1. Retries once on 503 and succeeds on 2nd attempt
+  let calls503 = 0;
+  const okAfterRetry = await fetchJsonResilient<{ ok: boolean }>('/api/test-503', {
+    retryDelayMs: 5,
+    fetchFn: async () => {
+      calls503 += 1;
+      if (calls503 === 1) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+  assert.equal(calls503, 2);
+  assert.deepEqual(okAfterRetry, { ok: true });
+
+  // 2. Retries once on network drop and succeeds on 2nd attempt
+  let callsNet = 0;
+  const okAfterNet = await fetchJsonResilient<{ items: number }>('/api/test-net', {
+    retryDelayMs: 5,
+    fetchFn: async () => {
+      callsNet += 1;
+      if (callsNet === 1) {
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response(JSON.stringify({ items: 7 }), { status: 200 });
+    },
+  });
+  assert.equal(callsNet, 2);
+  assert.deepEqual(okAfterNet, { items: 7 });
+
+  // 3. NEVER retries 401, 403, or 404 and exposes friendly Polish message
+  for (const status of [401, 403, 404]) {
+    let calls4xx = 0;
+    await assert.rejects(
+      () =>
+        fetchJsonResilient('/api/test-4xx', {
+          retryDelayMs: 5,
+          fetchFn: async () => {
+            calls4xx += 1;
+            return new Response('Error', { status });
+          },
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof ResilientFetchError);
+        assert.equal(err.status, status);
+        assert.equal(err.message, FRIENDLY_CONNECTION_ERROR_PL);
+        return true;
+      }
+    );
+    assert.equal(calls4xx, 1, `HTTP ${status} must not be retried`);
+  }
+
+  // 4. Aborts cleanly on caller AbortSignal without retrying
+  const caller = new AbortController();
+  let callsAbort = 0;
+  caller.abort();
+  await assert.rejects(
+    () =>
+      fetchJsonResilient('/api/test-abort', {
+        signal: caller.signal,
+        retryDelayMs: 5,
+        fetchFn: async () => {
+          callsAbort += 1;
+          return new Response('{}', { status: 200 });
+        },
+      }),
+    (err: unknown) => {
+      assert.equal((err as { name?: string })?.name, 'AbortError');
+      return true;
+    }
+  );
+  assert.equal(callsAbort, 0);
+
+  // 5. Enforces timeoutMs and surfaces friendly Polish error after retry
+  let callsTimeout = 0;
+  await assert.rejects(
+    () =>
+      fetchJsonResilient('/api/test-timeout', {
+        timeoutMs: 25,
+        retryDelayMs: 5,
+        fetchFn: (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            callsTimeout += 1;
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          }),
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ResilientFetchError);
+      assert.equal(err.isTimeout, true);
+      assert.equal(err.message, FRIENDLY_CONNECTION_ERROR_PL);
+      return true;
+    }
+  );
+  assert.equal(callsTimeout, 2);
+});
+
 
 

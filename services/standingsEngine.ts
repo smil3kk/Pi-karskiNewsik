@@ -18,6 +18,7 @@ import {
 import { getClubCrestUrl } from '../config/crests';
 import { formatSeasonLabel } from '../config/competitions';
 import { resolveClubId } from '../src/utils/clubResolver';
+import { fetchJsonResilient } from '../src/utils/fetchResilient';
 
 /* -------------------------------------------------------------------------- */
 /*  Live League Standings & League Leaders Engine (100% Free ESPN, Zero AI)   */
@@ -421,35 +422,26 @@ export async function fetchLiveLeagueStandings(
   // Primary: same-origin Express relay
   if (typeof window !== 'undefined') {
     try {
-      const controller = new AbortController();
-      const onExternalAbort = () => controller.abort();
-      options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
-      const timer = setTimeout(() => controller.abort(), 7500);
-      try {
-        const res = await fetch(
-          `/api/feeds/espn/standings?league=${encodeURIComponent(slug)}${
-            options?.forceRefresh ? '&force=1' : ''
-          }`,
-          { signal: controller.signal }
-        );
-        if (res.ok) {
-          const json = (await res.json()) as {
-            ok?: boolean;
-            data?: EspnStandingsPayload | null;
-          };
-          if (json.ok && json.data) {
-            const parsed = parseEspnStandings(json.data, leagueId, slug);
-            if (parsed && parsed.entries.length > 0) {
-              writeLiveStandingsCache(parsed);
-              return parsed;
-            }
-          }
-          if (json.ok === false) return null;
+      const json = await fetchJsonResilient<{
+        ok?: boolean;
+        data?: EspnStandingsPayload | null;
+      }>(
+        `/api/feeds/espn/standings?league=${encodeURIComponent(slug)}${
+          options?.forceRefresh ? '&force=1' : ''
+        }`,
+        {
+          timeoutMs: 6500,
+          signal: options?.signal,
         }
-      } finally {
-        clearTimeout(timer);
-        options?.signal?.removeEventListener('abort', onExternalAbort);
+      );
+      if (json.ok && json.data) {
+        const parsed = parseEspnStandings(json.data, leagueId, slug);
+        if (parsed && parsed.entries.length > 0) {
+          writeLiveStandingsCache(parsed);
+          return parsed;
+        }
       }
+      if (json.ok === false) return null;
     } catch (err) {
       if (options?.signal?.aborted) {
         throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError');
@@ -760,63 +752,54 @@ export async function fetchLeagueLeaders(
   // Primary: same-origin server endpoint (/api/feeds/espn/leaders — 3-tier ESPN fallback chain)
   if (typeof window !== 'undefined') {
     try {
-      const controller = new AbortController();
-      const onExternalAbort = () => controller.abort();
-      options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
-      const timer = setTimeout(() => controller.abort(), 11000);
-      try {
-        const res = await fetch(
-          `/api/feeds/espn/leaders?league=${encodeURIComponent(slug)}${
-            options?.forceRefresh ? '&force=1' : ''
-          }`,
-          { signal: controller.signal }
-        );
-        if (res.ok) {
-          const json = (await res.json()) as {
-            ok?: boolean;
-            seasonYear?: number;
-            seasonLabel?: string;
-            players?: LeagueLeaderPlayer[];
-            scorers?: LeagueLeaderPlayer[];
-            assists?: LeagueLeaderPlayer[];
-            canadian?: LeagueLeaderPlayer[];
-            cards?: LeagueLeaderPlayer[];
-          };
-          if (json.ok && Array.isArray(json.players)) {
-            const seasonYear = Number(json.seasonYear) || new Date().getUTCFullYear();
-            const normalizedPlayers = json.players.map(normalizePlayer);
-            const result: LeagueLeadersData = {
-              leagueId,
-              slug,
-              seasonYear,
-              seasonLabel:
-                typeof json.seasonLabel === 'string' && json.seasonLabel.trim()
-                  ? json.seasonLabel.trim()
-                  : formatSeasonLabel(slug, seasonYear),
-              fetchedAt: new Date().toISOString(),
-              players: normalizedPlayers,
-              scorers: Array.isArray(json.scorers)
-                ? json.scorers.map(normalizePlayer)
-                : undefined,
-              assists: Array.isArray(json.assists)
-                ? json.assists.map(normalizePlayer)
-                : undefined,
-              canadian: Array.isArray(json.canadian)
-                ? json.canadian.map(normalizePlayer)
-                : undefined,
-              cards: Array.isArray(json.cards)
-                ? json.cards.map(normalizePlayer)
-                : undefined,
-            };
-            if (normalizedPlayers.length > 0) {
-              writeLeagueLeadersCache(result);
-            }
-            return result;
-          }
+      const json = await fetchJsonResilient<{
+        ok?: boolean;
+        seasonYear?: number;
+        seasonLabel?: string;
+        players?: LeagueLeaderPlayer[];
+        scorers?: LeagueLeaderPlayer[];
+        assists?: LeagueLeaderPlayer[];
+        canadian?: LeagueLeaderPlayer[];
+        cards?: LeagueLeaderPlayer[];
+      }>(
+        `/api/feeds/espn/leaders?league=${encodeURIComponent(slug)}${
+          options?.forceRefresh ? '&force=1' : ''
+        }`,
+        {
+          timeoutMs: 8500,
+          signal: options?.signal,
         }
-      } finally {
-        clearTimeout(timer);
-        options?.signal?.removeEventListener('abort', onExternalAbort);
+      );
+      if (json.ok && Array.isArray(json.players)) {
+        const seasonYear = Number(json.seasonYear) || new Date().getUTCFullYear();
+        const normalizedPlayers = json.players.map(normalizePlayer);
+        const result: LeagueLeadersData = {
+          leagueId,
+          slug,
+          seasonYear,
+          seasonLabel:
+            typeof json.seasonLabel === 'string' && json.seasonLabel.trim()
+              ? json.seasonLabel.trim()
+              : formatSeasonLabel(slug, seasonYear),
+          fetchedAt: new Date().toISOString(),
+          players: normalizedPlayers,
+          scorers: Array.isArray(json.scorers)
+            ? json.scorers.map(normalizePlayer)
+            : undefined,
+          assists: Array.isArray(json.assists)
+            ? json.assists.map(normalizePlayer)
+            : undefined,
+          canadian: Array.isArray(json.canadian)
+            ? json.canadian.map(normalizePlayer)
+            : undefined,
+          cards: Array.isArray(json.cards)
+            ? json.cards.map(normalizePlayer)
+            : undefined,
+        };
+        if (normalizedPlayers.length > 0) {
+          writeLeagueLeadersCache(result);
+        }
+        return result;
       }
     } catch (err) {
       if (options?.signal?.aborted) {

@@ -26,6 +26,7 @@ import {
   type LineupExtractionSources,
 } from './lineupsEngine';
 import { COMPETITIONS_BY_ID } from '../config/competitions';
+import { fetchJsonResilient } from '../src/utils/fetchResilient';
 
 export const MATH_ANALYTICS_CACHE_PREFIX = 'velogoal_math_analytics_v4_';
 export const MATH_ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -2810,30 +2811,25 @@ export async function fetchMatchMathAnalytics(
         if (pick.awayTeamEspnId) params.set('awayTeamId', pick.awayTeamEspnId);
         if (options.forceRefresh || isLiveMatch) params.set('force', '1');
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 11000);
         try {
-          const res = await fetch(`/api/feeds/espn/match-bundle?${params.toString()}`, {
+          const payload = await fetchJsonResilient<
+            EspnMatchBundlePayload & { ok?: boolean }
+          >(`/api/feeds/espn/match-bundle?${params.toString()}`, {
             cache: isLiveMatch ? 'no-store' : 'default',
-            signal: controller.signal,
+            timeoutMs: 8500,
           });
-          if (res.ok) {
-            const payload = (await res.json()) as EspnMatchBundlePayload & {
-              ok?: boolean;
-            };
-            if (payload.ok) {
-              const computed = computeDeepMatchAnalytics(pick, payload);
-              if (!isLiveMatch) {
-                writeMathAnalyticsCache(cacheId, computed);
-              }
-              if (computed.lineups) {
-                writeLineupsCache(cacheId, computed.lineups);
-              }
-              return computed;
+          if (payload.ok) {
+            const computed = computeDeepMatchAnalytics(pick, payload);
+            if (!isLiveMatch) {
+              writeMathAnalyticsCache(cacheId, computed);
             }
+            if (computed.lineups) {
+              writeLineupsCache(cacheId, computed.lineups);
+            }
+            return computed;
           }
-        } finally {
-          clearTimeout(timer);
+        } catch {
+          // Fall through to direct public ESPN JSON endpoints
         }
       }
 

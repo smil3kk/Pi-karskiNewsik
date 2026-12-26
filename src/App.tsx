@@ -170,6 +170,10 @@ import { BrandLogo } from './components/BrandLogo';
 import { BackToTopButton } from './components/BackToTopButton';
 import { SectionErrorBoundary } from './components/ui/SectionErrorBoundary';
 import { cleanupExpiredStorageCaches } from './utils/safeStorage';
+import {
+  fetchJsonResilient,
+  formatFriendlyApiError,
+} from './utils/fetchResilient';
 
 declare global {
   interface Window {
@@ -785,26 +789,14 @@ export default function App() {
             );
           }
         } else {
-          const diag =
-            bundle.espnDiagnostic ||
-            (lang === 'pl'
-              ? 'ESPN zwróciło 0 meczów (brak zaplanowanych spotkań lub blokada CORS/sieci).'
-              : 'ESPN returned 0 matches (no scheduled fixtures or network/CORS block).');
-          setMatchesError(diag);
+          const friendly = formatFriendlyApiError(bundle.espnDiagnostic, lang);
+          setMatchesError(friendly);
           if (!silent) {
-            showToast(
-              lang === 'pl'
-                ? `Brak meczów z ESPN (0) — ${diag}`
-                : `No ESPN matches fetched (0) — ${diag}`,
-              'gold'
-            );
+            showToast(friendly, 'gold');
           }
         }
       } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to reach live RSS or ESPN feeds.';
+        const message = formatFriendlyApiError(err, lang);
         // Keep already-rendered instant/cached news visible on silent background refresh hiccups
         if (!silent || translationStateRef.current.rssArticles.length === 0) {
           setLiveError(message);
@@ -813,12 +805,7 @@ export default function App() {
           setMatchesError(message);
         }
         if (!silent) {
-          showToast(
-            lang === 'pl'
-              ? `Błąd pobierania danych ESPN: ${message}`
-              : `Live ESPN fetch error: ${message}`,
-            'gold'
-          );
+          showToast(message, 'gold');
         }
       } finally {
         setIsLoadingLive(false);
@@ -868,32 +855,17 @@ export default function App() {
             );
           }
         } else {
-          const diag =
-            espnResult.diagnosticError ||
-            (lang === 'pl'
-              ? 'ESPN zwróciło 0 meczów (brak zaplanowanych spotkań lub blokada CORS/sieci).'
-              : 'ESPN returned 0 matches (no scheduled fixtures or network/CORS block).');
-          setMatchesError(diag);
+          const friendly = formatFriendlyApiError(espnResult.diagnosticError, lang);
+          setMatchesError(friendly);
           if (!silent) {
-            showToast(
-              lang === 'pl'
-                ? `Brak meczów z ESPN (0) — ${diag}`
-                : `No ESPN matches fetched (0) — ${diag}`,
-              'gold'
-            );
+            showToast(friendly, 'gold');
           }
         }
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'ESPN network/CORS error.';
+        const message = formatFriendlyApiError(err, lang);
         setMatchesError(message);
         if (!silent) {
-          showToast(
-            lang === 'pl'
-              ? `Błąd ESPN: ${message}`
-              : `ESPN error: ${message}`,
-            'gold'
-          );
+          showToast(message, 'gold');
         }
       } finally {
         setIsLoadingMatches(false);
@@ -909,6 +881,7 @@ export default function App() {
     didInitFetchRef.current = true;
 
     let cancelled = false;
+    const bootstrapController = new AbortController();
 
     const runInstantHydration = async () => {
       // Step 1: Consume early pre-React Edge CDN bootstrap payload immediately if available
@@ -917,9 +890,9 @@ export default function App() {
           const bootPromise =
             typeof window !== 'undefined' && window.__VG_BOOTSTRAP__
               ? window.__VG_BOOTSTRAP__
-              : fetch('/api/feeds/bootstrap')
-                  .then((r) => (r.ok ? (r.json() as Promise<BootstrapFeedResponse>) : null))
-                  .catch(() => null);
+              : fetchJsonResilient<BootstrapFeedResponse>('/api/feeds/bootstrap', {
+                  signal: bootstrapController.signal,
+                }).catch(() => null);
 
           const bootPayload = await bootPromise;
           if (!cancelled && bootPayload) {
@@ -967,6 +940,7 @@ export default function App() {
     void runInstantHydration();
     return () => {
       cancelled = true;
+      bootstrapController.abort();
     };
   }, [initialCache, loadDirectFeeds, hydrateEspnMatchesOnly]);
 
@@ -1533,7 +1507,15 @@ export default function App() {
   const handleSelectTab = useCallback((tab: TabId) => {
     triggerHaptic(10);
     setActiveTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window !== 'undefined') {
+      const prefersReducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    }
   }, []);
 
   const handleOpenReportTab = useCallback(
@@ -2182,7 +2164,7 @@ export default function App() {
           />
         )}
 
-        <div key={activeTab} className="tab-fade-up">
+        <div key={activeTab} className="tab-fade-up min-h-[60vh]">
           {activeTab === 'home' && (
             <SectionErrorBoundary sectionName="Główna" resetKey={activeTab}>
               <HomeView
@@ -2253,7 +2235,7 @@ export default function App() {
             <SectionErrorBoundary sectionName="Mecze i Typy" resetKey={activeTab}>
               <Suspense
                 fallback={
-                  <div className="py-12 text-center text-sm text-white/50">
+                  <div className="min-h-[60vh] py-12 text-center text-sm text-[#6E6E73] dark:text-white/50">
                     Ładowanie...
                   </div>
                 }
@@ -2298,7 +2280,7 @@ export default function App() {
             >
               <Suspense
                 fallback={
-                  <div className="py-16 text-center text-sm text-[#6E6E73] dark:text-white/55">
+                  <div className="min-h-[60vh] py-16 text-center text-sm text-[#6E6E73] dark:text-white/55">
                     {lang === 'pl' ? 'Ładowanie Strefy Gier…' : 'Loading Games Hub…'}
                   </div>
                 }

@@ -295,9 +295,14 @@ export function LiveSyncBar({
         )}
 
         {error && (
-          <span className="text-[#D70039] dark:text-[#FF375F] font-medium truncate">
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={onRefresh}
+            className="text-left text-[#D70039] dark:text-[#FF375F] hover:underline font-medium truncate cursor-pointer disabled:opacity-60"
+          >
             · {error}
-          </span>
+          </button>
         )}
       </div>
 

@@ -19,6 +19,11 @@ import {
   safeSetJson,
 } from '../src/utils/safeStorage';
 import {
+  fetchJsonResilient,
+  FRIENDLY_CONNECTION_ERROR_PL,
+  ResilientFetchError,
+} from '../src/utils/fetchResilient';
+import {
   cleanRssText,
   computeArticleImpactScore,
   curateTopNews,
@@ -1172,26 +1177,22 @@ async function fetchSingleRssFeed(
       const budget = remaining();
       if (budget >= 400) {
         try {
-          const serverRes = await fetchWithTimeout(
-            `/api/feeds/rss?url=${encodeURIComponent(config.url)}`,
-            budget
-          );
-          if (serverRes.ok) {
-            const json = (await serverRes.json()) as {
-              ok?: boolean;
-              xml?: string;
-              rss2jsonItems?: Rss2JsonItem[];
-            };
-            if (json.ok && json.xml) {
-              const parsed = parseRssXmlToRawItems(json.xml, config);
-              if (parsed.length > 0) return parsed;
-            }
-            if (json.ok && Array.isArray(json.rss2jsonItems) && json.rss2jsonItems.length > 0) {
-              return mapRss2JsonItems(json.rss2jsonItems, config);
-            }
-            if (json.ok === false) {
-              return [];
-            }
+          const json = await fetchJsonResilient<{
+            ok?: boolean;
+            xml?: string;
+            rss2jsonItems?: Rss2JsonItem[];
+          }>(`/api/feeds/rss?url=${encodeURIComponent(config.url)}`, {
+            timeoutMs: Math.min(budget, RSS_FETCH_TIMEOUT_MS),
+          });
+          if (json.ok && json.xml) {
+            const parsed = parseRssXmlToRawItems(json.xml, config);
+            if (parsed.length > 0) return parsed;
+          }
+          if (json.ok && Array.isArray(json.rss2jsonItems) && json.rss2jsonItems.length > 0) {
+            return mapRss2JsonItems(json.rss2jsonItems, config);
+          }
+          if (json.ok === false) {
+            return [];
           }
         } catch {
           // Silently skip or fall through if static deployment without /api/feeds/rss
@@ -2011,46 +2012,42 @@ export async function fetchEspnMatches(forceRefresh = false): Promise<{
   // Strategy 1: Same-origin Express ESPN relay (strict 7-day Europe/Warsaw ?dates=YYYYMMDD-YYYYMMDD&limit=100)
   if (typeof window !== 'undefined') {
     try {
-      const res = await fetchWithTimeout(
-        `/api/feeds/espn${forceRefresh ? '?force=1' : ''}`,
-        9500
-      );
-      if (res.ok) {
-        const payload = (await res.json()) as {
-          ok?: boolean;
-          error?: string;
-          leagues?: Array<{
-            leagueId: Exclude<LeagueId, 'all'>;
-            slug?: string;
-            label: string;
-            data: EspnScoreboardPayload;
-          }>;
-        };
-        if (payload.ok && Array.isArray(payload.leagues)) {
-          for (const entry of payload.leagues) {
-            const parsed = parseEspnScoreboard(
-              entry.data,
-              entry.leagueId,
-              entry.slug
-            );
-            pushUniquePicks(
-              filterMatchesToSevenDayWindow(parsed, now),
-              entry.label
-            );
-          }
-        } else if (payload.error) {
-          diagnosticErrors.push(`/api/feeds/espn: ${payload.error}`);
+      const payload = await fetchJsonResilient<{
+        ok?: boolean;
+        error?: string;
+        leagues?: Array<{
+          leagueId: Exclude<LeagueId, 'all'>;
+          slug?: string;
+          label: string;
+          data: EspnScoreboardPayload;
+        }>;
+      }>(`/api/feeds/espn${forceRefresh ? '?force=1' : ''}`, {
+        timeoutMs: 6500,
+      });
+      if (payload.ok && Array.isArray(payload.leagues)) {
+        for (const entry of payload.leagues) {
+          const parsed = parseEspnScoreboard(
+            entry.data,
+            entry.leagueId,
+            entry.slug
+          );
+          pushUniquePicks(
+            filterMatchesToSevenDayWindow(parsed, now),
+            entry.label
+          );
         }
-      } else {
-        diagnosticErrors.push(`/api/feeds/espn: HTTP ${res.status}`);
+      } else if (payload.error) {
+        diagnosticErrors.push(`/api/feeds/espn: ${payload.error}`);
       }
     } catch (err) {
       const msg =
-        err instanceof Error
-          ? err.name === 'AbortError'
-            ? 'timeout'
-            : err.message
-          : 'network error';
+        err instanceof ResilientFetchError
+          ? err.technicalMessage
+          : err instanceof Error
+            ? err.name === 'AbortError'
+              ? 'timeout'
+              : err.message
+            : 'network error';
       diagnosticErrors.push(`/api/feeds/espn: ${msg}`);
     }
   }
@@ -2401,26 +2398,23 @@ export async function fetchLeagueStandings(
   // Primary: same-origin CORS-free Express relay
   if (typeof window !== 'undefined') {
     try {
-      const res = await fetchWithTimeout(
+      const json = await fetchJsonResilient<{
+        ok?: boolean;
+        data?: EspnStandingsPayload | null;
+      }>(
         `/api/feeds/espn/standings?league=${encodeURIComponent(slug)}${
           options?.forceRefresh ? '&force=1' : ''
         }`,
-        8000
+        { timeoutMs: 6500 }
       );
-      if (res.ok) {
-        const json = (await res.json()) as {
-          ok?: boolean;
-          data?: EspnStandingsPayload | null;
-        };
-        if (json.ok && json.data) {
-          const parsed = parseEspnStandings(json.data, leagueId, slug);
-          if (parsed) {
-            writeStandingsCache(parsed);
-            return parsed;
-          }
+      if (json.ok && json.data) {
+        const parsed = parseEspnStandings(json.data, leagueId, slug);
+        if (parsed) {
+          writeStandingsCache(parsed);
+          return parsed;
         }
-        if (json.ok === false) return null;
       }
+      if (json.ok === false) return null;
     } catch {
       // Fall through to direct fetch
     }
@@ -2428,14 +2422,12 @@ export async function fetchLeagueStandings(
 
   // Fallback for static deployments: direct ESPN public standings JSON
   try {
-    const res = await fetchWithTimeout(
+    const data = await fetchJsonResilient<EspnStandingsPayload>(
       `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(
         slug
       )}/standings`,
-      7500
+      { timeoutMs: 6500 }
     );
-    if (!res.ok) return null;
-    const data = (await res.json()) as EspnStandingsPayload;
     const parsed = parseEspnStandings(data, leagueId, slug);
     if (parsed) {
       writeStandingsCache(parsed);
@@ -2586,10 +2578,7 @@ export async function fetchDirectFootballFeeds(options?: {
   ) {
     writeDirectFeedsCache(bundle);
   } else {
-    throw new Error(
-      espnResult.diagnosticError ||
-        'Unable to reach live RSS or ESPN endpoints right now. Please try refreshing in a moment.'
-    );
+    throw new Error(FRIENDLY_CONNECTION_ERROR_PL);
   }
 
   return bundle;
