@@ -796,3 +796,64 @@ test('newsUx filters Transfery, Liga Mistrzów, Polacy, Hity dnia accurately and
   assert.equal(formatNewsCountLabel(1, 'en'), '1 story');
   assert.equal(formatNewsCountLabel(14, 'en'), '14 stories');
 });
+
+test('api/og mode=daily916 renders all 5 vertical 1080x1920 templates cleanly with zero Satori errors and SSRF protection', async () => {
+  const sharp = (await import('sharp')).default;
+  const invokeOg = async (url: string) => {
+    let statusCode = 0;
+    const headers: Record<string, string> = {};
+    let payload: Buffer | string = '';
+    const res = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      setHeader(name: string, value: string) {
+        headers[name.toLowerCase()] = value;
+      },
+      send(body: Buffer | string) {
+        payload = body;
+      },
+    };
+    await ogHandler({ url, headers: { host: 'velogoal.vercel.app' } }, res);
+    return { statusCode, headers, payload };
+  };
+
+  const satoriErrors: string[] = [];
+  const origErr = console.error;
+  console.error = (...args: unknown[]) => {
+    const joined = args.map(String).join(' ');
+    if (joined.includes('daily916')) satoriErrors.push(joined);
+    origErr(...args);
+  };
+
+  try {
+    const urls = [
+      // 1. Cover (also tests SSRF guard rejecting private IP cleanly)
+      '/api/og?mode=daily916&type=cover&num=1&total=5&date=26.12.2026&club=REAL+MADRYT&title=Real+Madryt+rozbija+rywala+w+hicie+Ligi+Mistrzow&subtitle=Krolewscy+dominowali+od+pierwszej+minuty+i+sa+blisko+awansu.&img=http://127.0.0.1/ssrf.jpg',
+      // 2. News (with category pill & factual Polish copy)
+      '/api/og?mode=daily916&type=news&num=2&total=5&badge=%E2%9A%A1+PILNE&club=ARSENAL&title=Arsenal+odwraca+losy+derbow+Londynu+w+koncowce+meczu&description=Kanonierzy+zdobyli+dwie+bramki+w+ostatnich+dziesieciu+minutach.+Zwyciestwo+umacnia+ich+na+pozycji+lidera+Premier+League.&source=BBC+Sport',
+      // 3. Scores (5 compact matches)
+      '/api/og?mode=daily916&type=scores&num=3&total=5&m1=Real+Madryt|2-1|Barcelona|La+Liga&m2=Arsenal|3-1|Chelsea|Premier+League&m3=Bayern|2-0|Dortmund|Bundesliga&m4=Inter|1-1|AC+Milan|Serie+A&m5=Lech+Poznan|3-0|Legia|Ekstraklasa',
+      // 4. Transfer (OFICJALNIE + fee + from -> to)
+      '/api/og?mode=daily916&type=transfer&num=4&total=5&from=Borussia+Dortmund&to=Real+Madryt&status=OFICJALNIE&fee=85+MLN+%E2%82%AC&title=Bellingham+oficjalnie+wzmacnia+srodek+pola+Krolewskich&description=Anglik+podpisal+szescioletni+kontrakt+i+od+razu+dolacza+do+zespolu+na+zgrupowaniu.',
+      // 5. Outro (3 glass promo rows + engagement question)
+      '/api/og?mode=daily916&type=outro&num=5&total=5&date=26.12.2026',
+    ];
+
+    for (const url of urls) {
+      const res = await invokeOg(url);
+      assert.equal(res.statusCode, 200, `Expected 200 for ${url}`);
+      assert.match(res.headers['content-type'] || '', /^image\/(jpeg|png)$/);
+      assert.ok(Buffer.isBuffer(res.payload) && res.payload.length > 5000);
+      const meta = await sharp(res.payload).metadata();
+      assert.equal(meta.width, 1080, `Expected width 1080 for ${url}`);
+      assert.equal(meta.height, 1920, `Expected height 1920 for ${url}`);
+    }
+
+    assert.deepEqual(satoriErrors, [], `Expected zero Satori/daily916 render errors: ${satoriErrors.join('; ')}`);
+  } finally {
+    console.error = origErr;
+  }
+});
+

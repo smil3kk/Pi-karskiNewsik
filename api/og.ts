@@ -3346,6 +3346,2295 @@ function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
 </svg>`;
 }
 
+// ============================================================================
+// VELOGOAL DAILY 9:16 VERTICAL SLIDE ENGINE (mode=daily916, 1080x1920px)
+// Optimized for TikTok Photo Mode, Instagram Reels & Stories with strict safe zones:
+//   Top: 180px (status bar / top tabs)
+//   Bottom: 280px (captions / audio bar)
+//   Right: 130px (like / comment / bookmark / share buttons)
+// ============================================================================
+
+const DAILY916_BG = '#070A12';
+const DAILY916_SAFE_TOP = 180;
+const DAILY916_SAFE_BOTTOM = 280;
+const DAILY916_SAFE_LEFT = 56;
+const DAILY916_SAFE_RIGHT = 130;
+const DAILY916_CONTENT_WIDTH = WIDTH - DAILY916_SAFE_LEFT - DAILY916_SAFE_RIGHT; // 894px
+const DAILY916_NEWS_PHOTO_HEIGHT = 690;
+const DAILY916_TRANSFER_PHOTO_HEIGHT = 500;
+
+type Daily916SlideType = 'cover' | 'news' | 'scores' | 'transfer' | 'outro';
+
+interface Daily916ScoreMatch {
+  home: string;
+  score: string;
+  away: string;
+  league: string;
+  status: string;
+  isLive: boolean;
+  isUpcoming: boolean;
+  accentHex: string;
+}
+
+interface Daily916RenderParams {
+  slideType: Daily916SlideType;
+  slideNum: number;
+  slideTotal: number;
+  dateLabel: string;
+  handle: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  club: string;
+  badge: string;
+  sourceName: string;
+  accentHex: string;
+  imageDataUri: string | null;
+  // scores template
+  matches: Daily916ScoreMatch[];
+  // transfer template
+  fromClub: string;
+  toClub: string;
+  fee: string;
+  transferStatus: string;
+  // outro template
+  question: string;
+}
+
+function buildBoltIcon(size = 20): VNode {
+  return svgEl(
+    'svg',
+    { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' },
+    [
+      svgEl('path', {
+        d: 'M13.2 2L4.5 13.4H11.4L10.3 22L19.5 10.6H12.6L13.2 2Z',
+        fill: '#FACC15',
+      }),
+    ]
+  );
+}
+
+function buildTrophyIcon(size = 20): VNode {
+  return svgEl(
+    'svg',
+    { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' },
+    [
+      svgEl('path', {
+        d: 'M7 4H17V10C17 12.8 14.8 15 12 15C9.2 15 7 12.8 7 10V4Z',
+        stroke: '#FBBF24',
+        strokeWidth: 2,
+        fill: 'rgba(251, 191, 36, 0.25)',
+      }),
+      svgEl('path', {
+        d: 'M7 6H4.5C4.5 9.2 5.6 10.8 7 11M17 6H19.5C19.5 9.2 18.4 10.8 17 11M12 15V19M8.5 19H15.5',
+        stroke: '#FBBF24',
+        strokeWidth: 2,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }),
+    ]
+  );
+}
+
+function buildArrowRightIcon(size = 26, color = '#FFFFFF'): VNode {
+  return svgEl(
+    'svg',
+    { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' },
+    [
+      svgEl('path', {
+        d: 'M4.5 12H19.5M13.5 6L19.5 12L13.5 18',
+        stroke: color,
+        strokeWidth: 2.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }),
+    ]
+  );
+}
+
+function stripLeadingEmoji(raw: string): string {
+  return raw
+    .replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\s]+/gu, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\s]+$/gu, '')
+    .trim();
+}
+
+function parseDaily916Type(raw: string): Daily916SlideType {
+  const s = raw.trim().toLowerCase();
+  if (s === 'news' || s === 'story' || s === 'event' || s === 'wydarzenie') {
+    return 'news';
+  }
+  if (s === 'scores' || s === 'results' || s === 'wyniki' || s === 'matches') {
+    return 'scores';
+  }
+  if (s === 'transfer' || s === 'rumor' || s === 'rumour' || s === 'plotka') {
+    return 'transfer';
+  }
+  if (s === 'outro' || s === 'cta' || s === 'final' || s === 'end') {
+    return 'outro';
+  }
+  return 'cover';
+}
+
+function resolveDaily916CategoryPill(
+  rawBadge: string,
+  accentHex: string
+): {
+  label: string;
+  icon: VNode;
+  bg: string;
+  border: string;
+  glow: string;
+  textColor: string;
+} {
+  const trimmed = rawBadge.trim();
+  const upper = trimmed.toUpperCase();
+  const cleanLabel = fitCleanText(stripLeadingEmoji(trimmed) || 'TEMAT', 22).toUpperCase();
+
+  if (trimmed.includes('⚡') || upper.includes('PILNE') || upper.includes('BREAKING')) {
+    return {
+      label: cleanLabel || 'PILNE',
+      icon: buildBoltIcon(20),
+      bg: 'rgba(250, 204, 21, 0.22)',
+      border: 'rgba(250, 204, 21, 0.80)',
+      glow: 'rgba(250, 204, 21, 0.34)',
+      textColor: '#FEF9C3',
+    };
+  }
+
+  if (
+    trimmed.includes('🏆') ||
+    upper.includes('LIGA MISTRZ') ||
+    upper.includes('CHAMPIONS') ||
+    upper.includes('PUCHAR') ||
+    upper.includes('EUROPA')
+  ) {
+    return {
+      label: cleanLabel || 'LIGA MISTRZÓW',
+      icon: buildTrophyIcon(20),
+      bg: 'rgba(245, 158, 11, 0.22)',
+      border: 'rgba(251, 191, 36, 0.82)',
+      glow: 'rgba(245, 158, 11, 0.34)',
+      textColor: '#FEF3C7',
+    };
+  }
+
+  if (trimmed.includes('🔥') || upper.includes('TEMAT') || upper.includes('HOT')) {
+    return {
+      label: cleanLabel || 'TEMAT',
+      icon: buildFlameIcon(20),
+      bg: 'rgba(255, 115, 29, 0.24)',
+      border: 'rgba(255, 159, 10, 0.85)',
+      glow: 'rgba(255, 138, 0, 0.38)',
+      textColor: '#FFF7ED',
+    };
+  }
+
+  return {
+    label: cleanLabel || 'TEMAT',
+    icon: buildFlameIcon(20),
+    bg: hexToRgba(accentHex, 0.24),
+    border: hexToRgba(accentHex, 0.78),
+    glow: hexToRgba(accentHex, 0.34),
+    textColor: '#FFFFFF',
+  };
+}
+
+function resolveDaily916LeagueAccent(league: string): string {
+  const upper = league.toUpperCase();
+  if (upper.includes('MISTRZ') || upper.includes('UCL') || upper.includes('CHAMPIONS')) {
+    return '#38BDF8';
+  }
+  if (upper.includes('PREMIER')) return '#A855F7';
+  if (upper.includes('LA LIGA') || upper.includes('LALIGA')) return '#F97316';
+  if (upper.includes('SERIE A')) return '#2563EB';
+  if (upper.includes('BUNDESLIGA')) return '#EF4444';
+  if (upper.includes('EKSTRAKLASA')) return '#10B981';
+  if (upper.includes('EUROPA') || upper.includes('KONFERENC')) return '#F59E0B';
+  return '#0A84FF';
+}
+
+function resolveDaily916TransferStyle(rawStatus: string): {
+  label: string;
+  accent: string;
+  bg: string;
+  border: string;
+  glow: string;
+} {
+  const cleaned = fitCleanText(
+    stripLeadingEmoji(rawStatus) || 'GORĄCA PLOTKA',
+    22
+  ).toUpperCase();
+
+  if (cleaned.includes('OFICJAL') || cleaned.includes('OFFICIAL') || cleaned.includes('DONE')) {
+    return {
+      label: cleaned || 'OFICJALNIE',
+      accent: '#30D158',
+      bg: 'rgba(48, 209, 88, 0.22)',
+      border: 'rgba(48, 209, 88, 0.82)',
+      glow: 'rgba(48, 209, 88, 0.34)',
+    };
+  }
+
+  if (cleaned.includes('HERE WE GO') || cleaned.includes('BLISKO') || cleaned.includes('CONFIRMED')) {
+    return {
+      label: cleaned || 'HERE WE GO',
+      accent: '#38BDF8',
+      bg: 'rgba(56, 189, 248, 0.22)',
+      border: 'rgba(56, 189, 248, 0.82)',
+      glow: 'rgba(56, 189, 248, 0.34)',
+    };
+  }
+
+  return {
+    label: cleaned || 'GORĄCA PLOTKA',
+    accent: '#FF9F0A',
+    bg: 'rgba(255, 159, 10, 0.22)',
+    border: 'rgba(255, 159, 10, 0.84)',
+    glow: 'rgba(255, 159, 10, 0.34)',
+  };
+}
+
+function parseSingleDaily916Match(raw: string): Daily916ScoreMatch | null {
+  const parts = raw
+    .split('|')
+    .map((p) => p.trim())
+    .filter((p, idx) => idx < 5);
+  if (parts.length < 3 || !parts[0] || !parts[2]) return null;
+
+  const home = fitCleanText(parts[0], 20);
+  const rawScore = (parts[1] || 'vs').trim().slice(0, 14);
+  const away = fitCleanText(parts[2], 20);
+  const league = fitCleanText(parts[3] || 'PIŁKA NOŻNA', 24);
+  const explicitStatus = parts[4] ? fitCleanText(parts[4], 16) : '';
+
+  const isLive = /live|żywo|'|ht/i.test(`${rawScore} ${explicitStatus}`);
+  const isUpcoming =
+    !isLive && (/^\d{1,2}:\d{2}$/.test(rawScore) || /^vs$/i.test(rawScore));
+  const normalizedScore = isUpcoming
+    ? rawScore
+    : rawScore
+        .replace(/\s*[-–—:]\s*/, ' : ')
+        .replace(/\s+/g, ' ')
+        .trim();
+  const status = explicitStatus
+    ? explicitStatus.toUpperCase()
+    : isLive
+      ? 'NA ŻYWO'
+      : isUpcoming
+        ? 'DZIŚ'
+        : 'KONIEC';
+
+  return {
+    home,
+    score: normalizedScore || '0 : 0',
+    away,
+    league,
+    status,
+    isLive,
+    isUpcoming,
+    accentHex: resolveDaily916LeagueAccent(league),
+  };
+}
+
+function parseDaily916Matches(searchParams: URLSearchParams): Daily916ScoreMatch[] {
+  const parsed: Daily916ScoreMatch[] = [];
+  for (const idx of [1, 2, 3, 4, 5]) {
+    const raw = searchParams.get(`m${idx}`);
+    if (!raw || !raw.trim()) continue;
+    const match = parseSingleDaily916Match(raw);
+    if (match) parsed.push(match);
+  }
+  if (parsed.length > 0) return parsed.slice(0, 5);
+
+  // Optional JSON array fallback (`matches`)
+  const rawJson = (searchParams.get('matches') || '').trim();
+  if (rawJson) {
+    try {
+      const arr: unknown = JSON.parse(rawJson);
+      if (Array.isArray(arr)) {
+        for (const item of arr.slice(0, 5)) {
+          if (typeof item === 'string') {
+            const m = parseSingleDaily916Match(item);
+            if (m) parsed.push(m);
+          } else if (item && typeof item === 'object') {
+            const obj = item as Record<string, unknown>;
+            const h = typeof obj.home === 'string' ? obj.home : '';
+            const s = typeof obj.score === 'string' ? obj.score : '';
+            const a = typeof obj.away === 'string' ? obj.away : '';
+            const l = typeof obj.league === 'string' ? obj.league : 'PIŁKA NOŻNA';
+            const st = typeof obj.status === 'string' ? obj.status : '';
+            const m = parseSingleDaily916Match([h, s, a, l, st].join('|'));
+            if (m) parsed.push(m);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON and fall through to clean defaults
+    }
+  }
+  if (parsed.length > 0) return parsed.slice(0, 5);
+
+  return [
+    parseSingleDaily916Match('Real Madryt|2-1|FC Barcelona|La Liga')!,
+    parseSingleDaily916Match('Arsenal|3-1|Chelsea|Premier League')!,
+    parseSingleDaily916Match('Bayern|2-0|Dortmund|Bundesliga')!,
+  ];
+}
+
+function formatPolishMatchCount(count: number): string {
+  if (count === 1) return '1 MECZ';
+  if (count >= 2 && count <= 4) return `${count} MECZE`;
+  return `${count} MECZÓW`;
+}
+
+function getDaily916CoverHeadlineSize(text: string): number {
+  const len = text.trim().length;
+  if (len <= 34) return 68;
+  if (len <= 56) return 58;
+  if (len <= 82) return 50;
+  return 44;
+}
+
+function getDaily916NewsHeadlineSize(text: string): number {
+  const len = text.trim().length;
+  if (len <= 42) return 42;
+  if (len <= 68) return 36;
+  return 32;
+}
+
+function getDaily916NewsBodySize(text: string): number {
+  const len = text.trim().length;
+  if (len <= 165) return 26;
+  if (len <= 230) return 24;
+  return 22;
+}
+
+function buildDaily916TopBar(
+  params: Daily916RenderParams,
+  accentHex: string
+): VNode {
+  const counterLabel = `${params.slideNum}/${params.slideTotal}`;
+
+  return el(
+    'div',
+    {
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      width: '100%',
+    },
+    [
+      // Left: accent bar + VELOGOAL DAILY + Polish date pill
+      el(
+        'div',
+        {
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+        },
+        [
+          el('div', {
+            width: 8,
+            height: 44,
+            borderRadius: 4,
+            backgroundColor: accentHex,
+            marginRight: 14,
+            display: 'flex',
+          }),
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              marginRight: 16,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 28,
+                  fontWeight: 900,
+                  letterSpacing: 2.4,
+                  color: '#FFFFFF',
+                  lineHeight: 1.05,
+                },
+                'VELOGOAL DAILY'
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  letterSpacing: 2.2,
+                  color: 'rgba(255,255,255,0.68)',
+                  marginTop: 4,
+                },
+                'SERWIS PIŁKARSKI'
+              ),
+            ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              alignItems: 'center',
+              padding: '8px 16px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(10, 14, 24, 0.72)',
+              border: '1.5px solid rgba(255, 255, 255, 0.18)',
+              fontSize: 18,
+              fontWeight: 700,
+              letterSpacing: 0.8,
+              color: 'rgba(255, 255, 255, 0.90)',
+            },
+            params.dateLabel
+          ),
+        ]
+      ),
+      // Right: slide counter pill (1/N)
+      el(
+        'div',
+        {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '10px 20px',
+          borderRadius: 999,
+          backgroundColor: 'rgba(8, 11, 18, 0.80)',
+          border: `1.5px solid ${hexToRgba(accentHex, 0.72)}`,
+          fontSize: 20,
+          fontWeight: 800,
+          color: '#FFFFFF',
+        },
+        counterLabel
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY916 TYPE 1 — OKŁADKA DNIA 9:16 (type=cover)
+ */
+function buildDaily916CoverVNode(params: Daily916RenderParams): VNode {
+  const accent = params.accentHex;
+  const headline = fitCleanText(params.title, 108);
+  const headlineFontSize = getDaily916CoverHeadlineSize(headline);
+  const subtitle = fitCleanText(params.subtitle || params.description, 136);
+  const subFontSize = subtitle.length > 92 ? 25 : 28;
+  const clubLabel = fitCleanText(params.club || 'PIŁKA NOŻNA', 26).toUpperCase();
+  const pill = resolveDaily916CategoryPill(params.badge || '🔥 TEMAT DNIA', accent);
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY916_BG,
+      backgroundImage: `radial-gradient(circle at 22% 16%, ${hexToRgba(accent, 0.36)} 0%, rgba(7,10,18,0) 54%), linear-gradient(168deg, #101A32 0%, #070A12 54%, #04060B 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      // Full-bleed HD photo (objectFit: cover, objectPosition: 50% 20% protects faces)
+      params.imageDataUri
+        ? el(
+            'img',
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: WIDTH,
+              height: STORY_HEIGHT,
+              objectFit: 'cover',
+              objectPosition: '50% 20%',
+            },
+            undefined,
+            { src: params.imageDataUri, width: WIDTH, height: STORY_HEIGHT }
+          )
+        : null,
+      // Rich obsidian gradient vignette keeping upper photo sharp & lower-third ultra-legible
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WIDTH,
+        height: STORY_HEIGHT,
+        display: 'flex',
+        backgroundImage: params.imageDataUri
+          ? 'linear-gradient(180deg, rgba(7,10,18,0.80) 0%, rgba(7,10,18,0.44) 16%, rgba(7,10,18,0.10) 32%, rgba(7,10,18,0.22) 48%, rgba(7,10,18,0.88) 66%, rgba(7,10,18,0.97) 80%, rgba(7,10,18,1) 100%)'
+          : 'linear-gradient(180deg, rgba(7,10,18,0.34) 0%, rgba(7,10,18,0.72) 56%, rgba(7,10,18,0.98) 100%)',
+      }),
+      // Club ambient lower-left glow
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WIDTH,
+        height: STORY_HEIGHT,
+        display: 'flex',
+        backgroundImage: `radial-gradient(circle at 14% 76%, ${hexToRgba(accent, 0.24)} 0%, rgba(7,10,18,0) 46%)`,
+      }),
+      // Safe-zone content container (top 180, right 130, bottom 280, left 56)
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          width: WIDTH,
+          height: STORY_HEIGHT,
+          padding: `${DAILY916_SAFE_TOP}px ${DAILY916_SAFE_RIGHT}px ${DAILY916_SAFE_BOTTOM}px ${DAILY916_SAFE_LEFT}px`,
+        },
+        [
+          buildDaily916TopBar(params, accent),
+          // Lower-third editorial headline + subtitle + glowing swipe cue
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              width: '100%',
+            },
+            [
+              // Category + club pills row
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  marginBottom: 24,
+                  gap: 12,
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      padding: '10px 20px',
+                      borderRadius: 999,
+                      backgroundColor: pill.bg,
+                      border: `2px solid ${pill.border}`,
+                      boxShadow: `0 0 24px ${pill.glow}`,
+                    },
+                    [
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          marginRight: 8,
+                        },
+                        [pill.icon]
+                      ),
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 18,
+                          fontWeight: 800,
+                          letterSpacing: 1.4,
+                          color: pill.textColor,
+                        },
+                        pill.label
+                      ),
+                    ]
+                  ),
+                  clubLabel && clubLabel !== 'VELOGOAL'
+                    ? el(
+                        'div',
+                        {
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          padding: '10px 18px',
+                          borderRadius: 999,
+                          backgroundColor: hexToRgba(accent, 0.20),
+                          border: `1.5px solid ${hexToRgba(accent, 0.72)}`,
+                        },
+                        [
+                          el('div', {
+                            width: 8,
+                            height: 8,
+                            borderRadius: 999,
+                            backgroundColor: accent,
+                            marginRight: 9,
+                            display: 'flex',
+                          }),
+                          el(
+                            'div',
+                            {
+                              display: 'flex',
+                              fontSize: 18,
+                              fontWeight: 800,
+                              letterSpacing: 1.4,
+                              color: '#FFFFFF',
+                            },
+                            clubLabel
+                          ),
+                        ]
+                      )
+                    : null,
+                ]
+              ),
+              // Bold lower-third headline (dynamic sizing, zero cut words)
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: headlineFontSize,
+                  fontWeight: 900,
+                  lineHeight: 1.13,
+                  letterSpacing: -1.2,
+                  color: '#FFFFFF',
+                  marginBottom: 24,
+                },
+                headline
+              ),
+              // Club accent divider bar
+              el('div', {
+                width: 120,
+                height: 6,
+                borderRadius: 4,
+                backgroundColor: accent,
+                marginBottom: subtitle ? 22 : 30,
+                display: 'flex',
+              }),
+              // Punchy subtitle
+              subtitle
+                ? el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: subFontSize,
+                      fontWeight: 500,
+                      lineHeight: 1.38,
+                      color: 'rgba(255, 255, 255, 0.88)',
+                      marginBottom: 34,
+                    },
+                    subtitle
+                  )
+                : null,
+              // Glowing swipe cue bar inside safe zone
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  padding: '18px 24px',
+                  borderRadius: 24,
+                  backgroundColor: 'rgba(11, 16, 28, 0.88)',
+                  border: `1.5px solid ${hexToRgba(accent, 0.56)}`,
+                  boxShadow: `0 0 32px ${hexToRgba(accent, 0.28)}`,
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                    },
+                    [
+                      el('div', {
+                        width: 10,
+                        height: 10,
+                        borderRadius: 999,
+                        backgroundColor: accent,
+                        marginRight: 12,
+                        display: 'flex',
+                      }),
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 22,
+                          fontWeight: 800,
+                          color: '#E2E8F0',
+                        },
+                        params.handle
+                      ),
+                    ]
+                  ),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '11px 24px',
+                      borderRadius: 999,
+                      backgroundColor: hexToRgba(accent, 0.24),
+                      border: `1.5px solid ${hexToRgba(accent, 0.85)}`,
+                      boxShadow: `0 0 22px ${hexToRgba(accent, 0.42)}`,
+                      fontSize: 22,
+                      fontWeight: 800,
+                      color: '#FFFFFF',
+                    },
+                    'Przesuń w lewo →'
+                  ),
+                ]
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY916 TYPE 2 — NEWS / WYDARZENIE DNIA 9:16 (type=news)
+ * Top 52% crisp rounded HD photo frame + bottom 48% dark glass editorial card.
+ */
+function buildDaily916NewsVNode(params: Daily916RenderParams): VNode {
+  const accent = params.accentHex;
+  const headline = fitCleanText(params.title, 92);
+  const headlineSize = getDaily916NewsHeadlineSize(headline);
+  const body = fitCleanText(
+    params.description ||
+      params.subtitle ||
+      'Najważniejsze fakty, kontekst i szczegóły tego wydarzenia znajdziesz na żywo w serwisie VeloGoal.',
+    280
+  );
+  const bodySize = getDaily916NewsBodySize(body);
+  const clubLabel = fitCleanText(params.club || 'PIŁKA NOŻNA', 28).toUpperCase();
+  const pill = resolveDaily916CategoryPill(params.badge || '🔥 TEMAT', accent);
+  const monogram = buildClubMonogram(clubLabel);
+  const footerMeta = params.sourceName
+    ? `Źródło: ${fitCleanText(params.sourceName, 26)}`
+    : SITE_DOMAIN;
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY916_BG,
+      backgroundImage: `radial-gradient(circle at 20% 18%, ${hexToRgba(accent, 0.26)} 0%, rgba(7,10,18,0) 52%), radial-gradient(circle at 82% 80%, rgba(10, 132, 255, 0.16) 0%, rgba(7,10,18,0) 50%), linear-gradient(170deg, #0E162B 0%, #070A12 52%, #04060B 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+      padding: `${DAILY916_SAFE_TOP}px ${DAILY916_SAFE_RIGHT}px ${DAILY916_SAFE_BOTTOM}px ${DAILY916_SAFE_LEFT}px`,
+    },
+    [
+      buildDaily916TopBar(params, accent),
+      // Main 52% photo + 48% glass editorial card stack inside safe zone
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          marginTop: 22,
+          gap: 22,
+        },
+        [
+          // Top 52%: Crisp rounded HD photo frame with club-color accent glow & category pill
+          el(
+            'div',
+            {
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              width: DAILY916_CONTENT_WIDTH,
+              height: DAILY916_NEWS_PHOTO_HEIGHT,
+              borderRadius: 30,
+              overflow: 'hidden',
+              backgroundColor: '#0E1526',
+              backgroundImage: `radial-gradient(circle at 28% 26%, ${hexToRgba(accent, 0.42)} 0%, rgba(14,21,38,0) 64%), linear-gradient(155deg, #17233E 0%, #0C1322 58%, #070A12 100%)`,
+              border: `2px solid ${hexToRgba(accent, 0.56)}`,
+              boxShadow: `0 18px 48px ${hexToRgba(accent, 0.24)}`,
+              flexShrink: 0,
+            },
+            [
+              params.imageDataUri
+                ? el(
+                    'img',
+                    {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_NEWS_PHOTO_HEIGHT,
+                      objectFit: 'cover',
+                      objectPosition: '50% 20%',
+                    },
+                    undefined,
+                    {
+                      src: params.imageDataUri,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_NEWS_PHOTO_HEIGHT,
+                    }
+                  )
+                : el(
+                    'div',
+                    {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_NEWS_PHOTO_HEIGHT,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    },
+                    [
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 136,
+                          fontWeight: 900,
+                          letterSpacing: 4,
+                          color: 'rgba(255,255,255,0.16)',
+                        },
+                        monogram
+                      ),
+                      el('div', {
+                        width: 110,
+                        height: 6,
+                        borderRadius: 999,
+                        backgroundColor: accent,
+                        marginTop: 12,
+                        display: 'flex',
+                      }),
+                    ]
+                  ),
+              // Subtle top & bottom gradient scrim inside photo frame
+              el('div', {
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: DAILY916_CONTENT_WIDTH,
+                height: DAILY916_NEWS_PHOTO_HEIGHT,
+                display: 'flex',
+                backgroundImage:
+                  'linear-gradient(180deg, rgba(7,10,18,0.52) 0%, rgba(7,10,18,0.04) 28%, rgba(7,10,18,0.06) 72%, rgba(7,10,18,0.58) 100%)',
+              }),
+              // Category pill pinned top-left inside photo frame
+              el(
+                'div',
+                {
+                  position: 'relative',
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '24px 26px',
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      padding: '10px 20px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(8, 12, 22, 0.84)',
+                      border: `2px solid ${pill.border}`,
+                      boxShadow: `0 0 24px ${pill.glow}`,
+                    },
+                    [
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          marginRight: 8,
+                        },
+                        [pill.icon]
+                      ),
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 18,
+                          fontWeight: 800,
+                          letterSpacing: 1.5,
+                          color: pill.textColor,
+                        },
+                        pill.label
+                      ),
+                    ]
+                  ),
+                ]
+              ),
+            ]
+          ),
+          // Bottom 48%: Dark glass editorial card
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              width: DAILY916_CONTENT_WIDTH,
+              borderRadius: 30,
+              backgroundColor: 'rgba(13, 18, 32, 0.92)',
+              border: '1.5px solid rgba(255, 255, 255, 0.14)',
+              overflow: 'hidden',
+            },
+            [
+              // Top 6px club-color accent line
+              el('div', {
+                width: '100%',
+                height: 6,
+                backgroundColor: accent,
+                display: 'flex',
+              }),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  flex: 1,
+                  padding: '30px 36px 26px 36px',
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'column',
+                    },
+                    [
+                      // Subtle club tag
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          marginBottom: 14,
+                        },
+                        [
+                          el('div', {
+                            width: 9,
+                            height: 9,
+                            borderRadius: 999,
+                            backgroundColor: accent,
+                            marginRight: 10,
+                            display: 'flex',
+                          }),
+                          el(
+                            'div',
+                            {
+                              display: 'flex',
+                              fontSize: 17,
+                              fontWeight: 800,
+                              letterSpacing: 2,
+                              color: accent,
+                            },
+                            clubLabel
+                          ),
+                        ]
+                      ),
+                      // Bold Polish headline (max 3 clean lines)
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: headlineSize,
+                          fontWeight: 800,
+                          lineHeight: 1.18,
+                          letterSpacing: -0.7,
+                          color: '#FFFFFF',
+                          marginBottom: 18,
+                        },
+                        headline
+                      ),
+                      el('div', {
+                        width: 84,
+                        height: 5,
+                        borderRadius: 3,
+                        backgroundColor: accent,
+                        marginBottom: 20,
+                        display: 'flex',
+                      }),
+                      // 2-3 crisp factual sentences
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: bodySize,
+                          fontWeight: 500,
+                          lineHeight: 1.42,
+                          color: '#E2E8F0',
+                        },
+                        body
+                      ),
+                    ]
+                  ),
+                  // Compact editorial card footer
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingTop: 18,
+                      borderTop: '1px solid rgba(255, 255, 255, 0.11)',
+                    },
+                    [
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 18,
+                          fontWeight: 600,
+                          color: 'rgba(203, 213, 225, 0.72)',
+                        },
+                        footerMeta
+                      ),
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 18,
+                          fontWeight: 700,
+                          color: 'rgba(255, 255, 255, 0.84)',
+                        },
+                        'Przesuń dalej →'
+                      ),
+                    ]
+                  ),
+                ]
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildDaily916ScoreRow(
+  match: Daily916ScoreMatch,
+  compact: boolean
+): VNode {
+  const longestTeam = Math.max(match.home.length, match.away.length);
+  const teamFontSize = compact
+    ? longestTeam > 15
+      ? 23
+      : 26
+    : longestTeam > 15
+      ? 25
+      : 28;
+  const scoreFontSize = match.score.length > 6 ? 28 : compact ? 34 : 38;
+  const rowPadding = compact ? '18px 24px 20px 22px' : '22px 26px 24px 24px';
+
+  const pillBg = match.isLive
+    ? 'rgba(255, 55, 95, 0.24)'
+    : match.isUpcoming
+      ? 'rgba(255, 255, 255, 0.08)'
+      : hexToRgba(match.accentHex, 0.20);
+  const pillBorder = match.isLive
+    ? 'rgba(255, 55, 95, 0.78)'
+    : match.isUpcoming
+      ? 'rgba(255, 255, 255, 0.22)'
+      : hexToRgba(match.accentHex, 0.68);
+
+  return el(
+    'div',
+    {
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      width: '100%',
+      borderRadius: 24,
+      overflow: 'hidden',
+      backgroundColor: 'rgba(14, 20, 35, 0.92)',
+      border: '1.5px solid rgba(255, 255, 255, 0.13)',
+      position: 'relative',
+    },
+    [
+      // Left 5px league-color accent strip
+      el('div', {
+        width: 5,
+        backgroundColor: match.accentHex,
+        flexShrink: 0,
+        display: 'flex',
+      }),
+      // Inner row stack
+      el(
+        'div',
+        {
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minWidth: 0,
+          padding: rowPadding,
+        },
+        [
+          // Top line: League badge + status badge
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: compact ? 14 : 18,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  padding: '5px 14px',
+                  borderRadius: 999,
+                  backgroundColor: hexToRgba(match.accentHex, 0.16),
+                  border: `1px solid ${hexToRgba(match.accentHex, 0.45)}`,
+                },
+                [
+                  el('div', {
+                    width: 7,
+                    height: 7,
+                    borderRadius: 999,
+                    backgroundColor: match.accentHex,
+                    marginRight: 8,
+                    display: 'flex',
+                  }),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 15,
+                      fontWeight: 800,
+                      letterSpacing: 1.4,
+                      color: '#E2E8F0',
+                    },
+                    match.league.toUpperCase()
+                  ),
+                ]
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  padding: '5px 12px',
+                  borderRadius: 999,
+                  backgroundColor: match.isLive
+                    ? 'rgba(255, 55, 95, 0.22)'
+                    : 'rgba(255, 255, 255, 0.06)',
+                  border: match.isLive
+                    ? '1px solid rgba(255, 55, 95, 0.65)'
+                    : '1px solid rgba(255, 255, 255, 0.14)',
+                  fontSize: 14,
+                  fontWeight: 800,
+                  letterSpacing: 1.2,
+                  color: match.isLive ? '#FF6482' : 'rgba(203, 213, 225, 0.80)',
+                },
+                match.status
+              ),
+            ]
+          ),
+          // Bottom matchup row: Home | Score Pill | Away
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flex: 1,
+                  minWidth: 0,
+                  justifyContent: 'flex-start',
+                  fontSize: teamFontSize,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                  lineHeight: 1.15,
+                },
+                match.home
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minWidth: 138,
+                  padding: compact ? '10px 20px' : '12px 24px',
+                  borderRadius: 18,
+                  backgroundColor: pillBg,
+                  border: `1.5px solid ${pillBorder}`,
+                  fontSize: scoreFontSize,
+                  fontWeight: 900,
+                  letterSpacing: 0.6,
+                  color: '#FFFFFF',
+                  flexShrink: 0,
+                },
+                match.score
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flex: 1,
+                  minWidth: 0,
+                  justifyContent: 'flex-end',
+                  textAlign: 'right',
+                  fontSize: teamFontSize,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                  lineHeight: 1.15,
+                },
+                match.away
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY916 TYPE 3 — WYNIKI DNIA 9:16 (type=scores)
+ * Sleek Apple-Sports-style dark glass stacked score rows (up to 5 matches).
+ */
+function buildDaily916ScoresVNode(params: Daily916RenderParams): VNode {
+  const accent = '#0A84FF';
+  const matches = params.matches.slice(0, 5);
+  const compact = matches.length >= 5;
+  const headerTitle = fitCleanText(params.title || 'WYNIKI DNIA', 28).toUpperCase();
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY916_BG,
+      backgroundImage:
+        'radial-gradient(circle at 16% 16%, rgba(10, 132, 255, 0.26) 0%, rgba(7,10,18,0) 50%), radial-gradient(circle at 84% 82%, rgba(48, 209, 88, 0.20) 0%, rgba(7,10,18,0) 50%), linear-gradient(170deg, #0E162B 0%, #070A12 52%, #04060B 100%)',
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+      padding: `${DAILY916_SAFE_TOP}px ${DAILY916_SAFE_RIGHT}px ${DAILY916_SAFE_BOTTOM}px ${DAILY916_SAFE_LEFT}px`,
+    },
+    [
+      buildDaily916TopBar(params, accent),
+      // Header + stacked score rows
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          marginTop: 26,
+          marginBottom: 20,
+        },
+        [
+          // "WYNIKI DNIA" header block
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              marginBottom: compact ? 22 : 28,
+            },
+            [
+              el('div', { display: 'flex', flexDirection: 'column' }, [
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    marginBottom: 8,
+                  },
+                  [
+                    el('div', {
+                      width: 9,
+                      height: 9,
+                      borderRadius: 999,
+                      backgroundColor: '#30D158',
+                      marginRight: 9,
+                      display: 'flex',
+                    }),
+                    el(
+                      'div',
+                      {
+                        display: 'flex',
+                        fontSize: 16,
+                        fontWeight: 800,
+                        letterSpacing: 2.2,
+                        color: '#34D399',
+                      },
+                      'RAPORT MECZOWY'
+                    ),
+                  ]
+                ),
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: 54,
+                    fontWeight: 900,
+                    letterSpacing: -1.2,
+                    lineHeight: 1.05,
+                    color: '#FFFFFF',
+                  },
+                  headerTitle
+                ),
+              ]),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  alignItems: 'center',
+                  padding: '10px 18px',
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(10, 132, 255, 0.18)',
+                  border: '1.5px solid rgba(56, 189, 248, 0.56)',
+                  fontSize: 17,
+                  fontWeight: 800,
+                  letterSpacing: 1.2,
+                  color: '#E0F2FE',
+                },
+                formatPolishMatchCount(matches.length)
+              ),
+            ]
+          ),
+          // Stacked Apple-Sports-style score rows
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              flex: 1,
+              gap: compact ? 16 : 22,
+            },
+            matches.map((m) => buildDaily916ScoreRow(m, compact))
+          ),
+        ]
+      ),
+      // Compact bottom strip inside safe zone
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 24px',
+          borderRadius: 20,
+          backgroundColor: 'rgba(12, 17, 30, 0.86)',
+          border: '1.5px solid rgba(255, 255, 255, 0.13)',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 20,
+              fontWeight: 800,
+              color: '#38BDF8',
+            },
+            SITE_DOMAIN
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 18,
+              fontWeight: 600,
+              color: 'rgba(226, 232, 240, 0.80)',
+            },
+            'Pełne statystyki i składy na żywo →'
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY916 TYPE 4 — TRANSFER / PLOTKA DNIA 9:16 (type=transfer)
+ * Photo header + bold KLUB Z → KLUB DO banner + status/fee badge + player headline + 2-line summary.
+ */
+function buildDaily916TransferVNode(params: Daily916RenderParams): VNode {
+  const statusStyle = resolveDaily916TransferStyle(params.transferStatus);
+  const fromAccent = resolveClubAccentHex(params.fromClub, params.fromClub, '#94A3B8');
+  const toAccent = resolveClubAccentHex(params.toClub, params.toClub, statusStyle.accent);
+  const fromLabel = fitCleanText(params.fromClub || 'OBECNY KLUB', 18).toUpperCase();
+  const toLabel = fitCleanText(params.toClub || 'NOWY KLUB', 18).toUpperCase();
+  const clubFontSize = Math.max(fromLabel.length, toLabel.length) > 13 ? 22 : 26;
+  const headline = fitCleanText(params.title, 86);
+  const headlineSize = headline.length <= 42 ? 40 : headline.length <= 66 ? 35 : 31;
+  const summary = fitCleanText(
+    params.description ||
+      params.subtitle ||
+      'Rozmowy między klubami przyspieszają. Sprawdź wszystkie szczegóły i aktualny status transferu w VeloGoal.',
+    180
+  );
+  const summarySize = summary.length > 125 ? 23 : 25;
+  const feeLabel = params.fee ? fitCleanText(params.fee, 20).toUpperCase() : '';
+  const monogram = buildClubMonogram(toLabel);
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY916_BG,
+      backgroundImage: `radial-gradient(circle at 22% 16%, ${hexToRgba(statusStyle.accent, 0.28)} 0%, rgba(7,10,18,0) 52%), radial-gradient(circle at 82% 84%, ${hexToRgba(toAccent, 0.22)} 0%, rgba(7,10,18,0) 50%), linear-gradient(170deg, #0E162B 0%, #070A12 52%, #04060B 100%)`,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+      padding: `${DAILY916_SAFE_TOP}px ${DAILY916_SAFE_RIGHT}px ${DAILY916_SAFE_BOTTOM}px ${DAILY916_SAFE_LEFT}px`,
+    },
+    [
+      buildDaily916TopBar(params, statusStyle.accent),
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          marginTop: 22,
+          gap: 20,
+        },
+        [
+          // Photo header with status & fee badges
+          el(
+            'div',
+            {
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              width: DAILY916_CONTENT_WIDTH,
+              height: DAILY916_TRANSFER_PHOTO_HEIGHT,
+              borderRadius: 30,
+              overflow: 'hidden',
+              backgroundColor: '#0E1526',
+              backgroundImage: `radial-gradient(circle at 74% 26%, ${hexToRgba(toAccent, 0.40)} 0%, rgba(14,21,38,0) 64%), linear-gradient(155deg, #17233E 0%, #0C1322 58%, #070A12 100%)`,
+              border: `2px solid ${statusStyle.border}`,
+              boxShadow: `0 16px 44px ${statusStyle.glow}`,
+              flexShrink: 0,
+            },
+            [
+              params.imageDataUri
+                ? el(
+                    'img',
+                    {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_TRANSFER_PHOTO_HEIGHT,
+                      objectFit: 'cover',
+                      objectPosition: '50% 20%',
+                    },
+                    undefined,
+                    {
+                      src: params.imageDataUri,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_TRANSFER_PHOTO_HEIGHT,
+                    }
+                  )
+                : el(
+                    'div',
+                    {
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: DAILY916_CONTENT_WIDTH,
+                      height: DAILY916_TRANSFER_PHOTO_HEIGHT,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    },
+                    [
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 120,
+                          fontWeight: 900,
+                          letterSpacing: 4,
+                          color: 'rgba(255,255,255,0.16)',
+                        },
+                        monogram
+                      ),
+                      el('div', {
+                        width: 100,
+                        height: 6,
+                        borderRadius: 999,
+                        backgroundColor: statusStyle.accent,
+                        marginTop: 10,
+                        display: 'flex',
+                      }),
+                    ]
+                  ),
+              el('div', {
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: DAILY916_CONTENT_WIDTH,
+                height: DAILY916_TRANSFER_PHOTO_HEIGHT,
+                display: 'flex',
+                backgroundImage:
+                  'linear-gradient(180deg, rgba(7,10,18,0.56) 0%, rgba(7,10,18,0.06) 34%, rgba(7,10,18,0.56) 100%)',
+              }),
+              // Top badge row: status pill (left) + optional fee pill (right)
+              el(
+                'div',
+                {
+                  position: 'relative',
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '22px 24px',
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      padding: '10px 22px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(8, 12, 22, 0.88)',
+                      border: `2px solid ${statusStyle.border}`,
+                      boxShadow: `0 0 24px ${statusStyle.glow}`,
+                    },
+                    [
+                      el('div', {
+                        width: 10,
+                        height: 10,
+                        borderRadius: 999,
+                        backgroundColor: statusStyle.accent,
+                        marginRight: 10,
+                        display: 'flex',
+                      }),
+                      el(
+                        'div',
+                        {
+                          display: 'flex',
+                          fontSize: 19,
+                          fontWeight: 900,
+                          letterSpacing: 1.6,
+                          color: '#FFFFFF',
+                        },
+                        statusStyle.label
+                      ),
+                    ]
+                  ),
+                  feeLabel
+                    ? el(
+                        'div',
+                        {
+                          display: 'flex',
+                          alignItems: 'center',
+                          padding: '10px 20px',
+                          borderRadius: 999,
+                          backgroundColor: 'rgba(8, 12, 22, 0.88)',
+                          border: '1.5px solid rgba(255, 255, 255, 0.28)',
+                          fontSize: 19,
+                          fontWeight: 900,
+                          letterSpacing: 1,
+                          color: '#FDE68A',
+                        },
+                        feeLabel
+                      )
+                    : null,
+                ]
+              ),
+            ]
+          ),
+          // Bold Transfer Banner: KLUB Z -> KLUB DO
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: DAILY916_CONTENT_WIDTH,
+              padding: '22px 28px',
+              borderRadius: 24,
+              backgroundColor: 'rgba(14, 21, 37, 0.94)',
+              border: `2px solid ${hexToRgba(statusStyle.accent, 0.62)}`,
+              boxShadow: `0 10px 30px ${hexToRgba(statusStyle.accent, 0.18)}`,
+              gap: 18,
+            },
+            [
+              // Origin club
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'column',
+                  flex: 1,
+                  minWidth: 0,
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 14,
+                      fontWeight: 800,
+                      letterSpacing: 2,
+                      color: 'rgba(203, 213, 225, 0.68)',
+                      marginBottom: 6,
+                    },
+                    'KLUB Z'
+                  ),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: clubFontSize,
+                      fontWeight: 900,
+                      color: '#E2E8F0',
+                      lineHeight: 1.15,
+                    },
+                    fromLabel
+                  ),
+                  el('div', {
+                    width: 64,
+                    height: 4,
+                    borderRadius: 999,
+                    backgroundColor: fromAccent,
+                    marginTop: 10,
+                    display: 'flex',
+                  }),
+                ]
+              ),
+              // Center arrow circle
+              el(
+                'div',
+                {
+                  width: 58,
+                  height: 58,
+                  borderRadius: 999,
+                  backgroundColor: statusStyle.bg,
+                  border: `2px solid ${statusStyle.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                },
+                [buildArrowRightIcon(28, '#FFFFFF')]
+              ),
+              // Destination club
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-end',
+                  flex: 1,
+                  minWidth: 0,
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 14,
+                      fontWeight: 800,
+                      letterSpacing: 2,
+                      color: statusStyle.accent,
+                      marginBottom: 6,
+                    },
+                    'KLUB DO'
+                  ),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: clubFontSize,
+                      fontWeight: 900,
+                      color: '#FFFFFF',
+                      textAlign: 'right',
+                      lineHeight: 1.15,
+                    },
+                    toLabel
+                  ),
+                  el('div', {
+                    width: 64,
+                    height: 4,
+                    borderRadius: 999,
+                    backgroundColor: toAccent,
+                    marginTop: 10,
+                    display: 'flex',
+                  }),
+                ]
+              ),
+            ]
+          ),
+          // Editorial player headline + 2-line Polish summary card
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              flex: 1,
+              width: DAILY916_CONTENT_WIDTH,
+              borderRadius: 28,
+              backgroundColor: 'rgba(13, 18, 32, 0.92)',
+              border: '1.5px solid rgba(255, 255, 255, 0.14)',
+              padding: '28px 34px 24px 34px',
+            },
+            [
+              el('div', { display: 'flex', flexDirection: 'column' }, [
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: 16,
+                    fontWeight: 800,
+                    letterSpacing: 2.2,
+                    color: statusStyle.accent,
+                    marginBottom: 12,
+                  },
+                  feeLabel ? `RYNEK TRANSFEROWY · ${feeLabel}` : 'RYNEK TRANSFEROWY'
+                ),
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: headlineSize,
+                    fontWeight: 800,
+                    lineHeight: 1.18,
+                    letterSpacing: -0.7,
+                    color: '#FFFFFF',
+                    marginBottom: 16,
+                  },
+                  headline
+                ),
+                el('div', {
+                  width: 86,
+                  height: 5,
+                  borderRadius: 3,
+                  backgroundColor: statusStyle.accent,
+                  marginBottom: 18,
+                  display: 'flex',
+                }),
+                el(
+                  'div',
+                  {
+                    display: 'flex',
+                    fontSize: summarySize,
+                    fontWeight: 500,
+                    lineHeight: 1.42,
+                    color: '#CBD5E1',
+                  },
+                  summary
+                ),
+              ]),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingTop: 16,
+                  borderTop: '1px solid rgba(255, 255, 255, 0.11)',
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 18,
+                      fontWeight: 700,
+                      color: 'rgba(203, 213, 225, 0.72)',
+                    },
+                    SITE_DOMAIN
+                  ),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 18,
+                      fontWeight: 700,
+                      color: '#FFFFFF',
+                    },
+                    'Przesuń dalej →'
+                  ),
+                ]
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildDaily916PromoRow(opts: {
+  icon: VNode;
+  accentHex: string;
+  value: string;
+  subtitle: string;
+}): VNode {
+  return el(
+    'div',
+    {
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      width: '100%',
+      borderRadius: 26,
+      backgroundColor: 'rgba(15, 21, 36, 0.90)',
+      border: `1.5px solid ${hexToRgba(opts.accentHex, 0.42)}`,
+      overflow: 'hidden',
+    },
+    [
+      el('div', {
+        width: 6,
+        backgroundColor: opts.accentHex,
+        flexShrink: 0,
+        display: 'flex',
+      }),
+      el(
+        'div',
+        {
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+          flex: 1,
+          minWidth: 0,
+          padding: '26px 28px',
+        },
+        [
+          el(
+            'div',
+            {
+              width: 72,
+              height: 72,
+              borderRadius: 20,
+              backgroundColor: hexToRgba(opts.accentHex, 0.16),
+              border: `1.5px solid ${hexToRgba(opts.accentHex, 0.48)}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              marginRight: 24,
+            },
+            [opts.icon]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minWidth: 0,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 34,
+                  fontWeight: 900,
+                  letterSpacing: -0.4,
+                  color: '#FFFFFF',
+                  marginBottom: 6,
+                },
+                opts.value
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 21,
+                  fontWeight: 600,
+                  color: 'rgba(226, 232, 240, 0.84)',
+                  lineHeight: 1.3,
+                },
+                opts.subtitle
+              ),
+            ]
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY916 TYPE 5 — FINAŁ CTA 9:16 (type=outro)
+ * 3 high-contrast glass promo rows (velogoal.vercel.app, @velogoal3k, velogoal6 plain text)
+ * + engagement question inside strict TikTok/Reels safe zones.
+ */
+function buildDaily916OutroVNode(params: Daily916RenderParams): VNode {
+  const accent = '#0A84FF';
+  const rawQuestion = stripLeadingEmoji(params.question || '');
+  const isDefaultQuestion =
+    !rawQuestion ||
+    rawQuestion.toLowerCase().includes('który temat dzisiaj najmocniejszy');
+  const questionHeadline = isDefaultQuestion
+    ? 'Który temat dzisiaj najmocniejszy?'
+    : fitCleanText(rawQuestion, 92);
+  const questionSubline = 'Daj znać w komentarzu';
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: STORY_HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY916_BG,
+      backgroundImage:
+        'radial-gradient(circle at 20% 20%, rgba(10, 132, 255, 0.32) 0%, rgba(7,10,18,0) 52%), radial-gradient(circle at 82% 78%, rgba(16, 185, 129, 0.26) 0%, rgba(7,10,18,0) 52%), linear-gradient(168deg, #0E172E 0%, #070A12 52%, #04060B 100%)',
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+      padding: `${DAILY916_SAFE_TOP}px ${DAILY916_SAFE_RIGHT}px ${DAILY916_SAFE_BOTTOM}px ${DAILY916_SAFE_LEFT}px`,
+    },
+    [
+      buildDaily916TopBar(params, accent),
+      // Main centered editorial CTA block inside safe zone
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flex: 1,
+          width: '100%',
+        },
+        [
+          // Brand crest
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              marginBottom: 34,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  marginBottom: 10,
+                },
+                [
+                  el('div', {
+                    width: 10,
+                    height: 42,
+                    borderRadius: 5,
+                    backgroundImage:
+                      'linear-gradient(180deg, #0A84FF 0%, #10B981 100%)',
+                    marginRight: 16,
+                    display: 'flex',
+                  }),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 48,
+                      fontWeight: 900,
+                      letterSpacing: 4,
+                      color: '#FFFFFF',
+                    },
+                    'VELOGOAL'
+                  ),
+                ]
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 17,
+                  fontWeight: 800,
+                  letterSpacing: 3,
+                  color: '#34D399',
+                },
+                'SERWIS PIŁKARSKI NA ŻYWO'
+              ),
+            ]
+          ),
+          // Engagement question block
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              width: '100%',
+              padding: '32px 32px',
+              borderRadius: 28,
+              backgroundColor: 'rgba(13, 20, 36, 0.86)',
+              border: '1.5px solid rgba(56, 189, 248, 0.34)',
+              marginBottom: 30,
+            },
+            [
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: questionHeadline.length > 48 ? 40 : 46,
+                  fontWeight: 900,
+                  lineHeight: 1.16,
+                  letterSpacing: -0.9,
+                  color: '#FFFFFF',
+                  textAlign: 'center',
+                  marginBottom: 16,
+                },
+                questionHeadline
+              ),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+                [
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 27,
+                      fontWeight: 700,
+                      color: '#38BDF8',
+                      marginRight: 12,
+                    },
+                    questionSubline
+                  ),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    },
+                    [buildArrowDownCircleIcon(30)]
+                  ),
+                ]
+              ),
+            ]
+          ),
+          // 3 high-contrast glass promo rows
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'column',
+              width: '100%',
+              gap: 20,
+            },
+            [
+              buildDaily916PromoRow({
+                icon: buildGlobeIcon(34),
+                accentHex: '#0A84FF',
+                value: SITE_DOMAIN,
+                subtitle: 'wyniki, składy i 13 gier piłkarskich',
+              }),
+              buildDaily916PromoRow({
+                icon: buildInstagramIcon(34),
+                accentHex: '#EC4899',
+                value: INSTAGRAM_HANDLE,
+                subtitle: 'Instagram — codzienne podsumowania',
+              }),
+              buildDaily916PromoRow({
+                icon: buildMusicIcon(34),
+                accentHex: '#10B981',
+                // Strictly plain text TIKTOK_NAME (NO @, NO URL)
+                value: TIKTOK_NAME,
+                subtitle: 'TikTok — krótkie newsy i hity dnia',
+              }),
+            ]
+          ),
+        ]
+      ),
+      // Bottom save/follow CTA pill inside safe zone
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '100%',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px 32px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              border: '1.5px solid rgba(255, 255, 255, 0.18)',
+              fontSize: 21,
+              fontWeight: 700,
+              color: '#F1F5F9',
+            },
+            'Zapisz na później i obserwuj po więcej!'
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildDaily916VNode(params: Daily916RenderParams): VNode {
+  if (params.slideType === 'news') return buildDaily916NewsVNode(params);
+  if (params.slideType === 'scores') return buildDaily916ScoresVNode(params);
+  if (params.slideType === 'transfer') return buildDaily916TransferVNode(params);
+  if (params.slideType === 'outro') return buildDaily916OutroVNode(params);
+  return buildDaily916CoverVNode(params);
+}
+
+function buildDaily916FallbackSvg(params: Daily916RenderParams): string {
+  const counterLabel = `${params.slideNum}/${params.slideTotal}`;
+  const accent = params.accentHex || '#0A84FF';
+  const safeX = DAILY916_SAFE_LEFT;
+  const safeRightX = WIDTH - DAILY916_SAFE_RIGHT;
+  const safeW = DAILY916_CONTENT_WIDTH;
+
+  if (params.slideType === 'scores') {
+    const rowsSvg = params.matches
+      .slice(0, 5)
+      .map((m, idx) => {
+        const y = 410 + idx * 214;
+        return `
+  <rect x="${safeX}" y="${y}" width="${safeW}" height="184" rx="24" fill="rgba(14,20,35,0.92)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <rect x="${safeX}" y="${y}" width="6" height="184" rx="3" fill="${m.accentHex}"/>
+  <text x="${safeX + 28}" y="${y + 48}" fill="${m.accentHex}" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="800">${escapeXml(m.league.toUpperCase())}</text>
+  <text x="${safeRightX - 28}" y="${y + 48}" text-anchor="end" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">${escapeXml(m.status)}</text>
+  <text x="${safeX + 28}" y="${y + 124}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="800">${escapeXml(m.home)}</text>
+  <text x="${safeX + safeW / 2}" y="${y + 128}" text-anchor="middle" fill="#38BDF8" font-family="DejaVu Sans, Arial, sans-serif" font-size="36" font-weight="900">${escapeXml(m.score)}</text>
+  <text x="${safeRightX - 28}" y="${y + 124}" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="800">${escapeXml(m.away)}</text>`;
+      })
+      .join('\n');
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${STORY_HEIGHT}" viewBox="0 0 ${WIDTH} ${STORY_HEIGHT}">
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="${DAILY916_BG}"/>
+  <text x="${safeX}" y="220" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="900">VELOGOAL DAILY · ${escapeXml(params.dateLabel)}</text>
+  <text x="${safeRightX}" y="220" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(counterLabel)}</text>
+  <text x="${safeX}" y="346" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="900">WYNIKI DNIA</text>
+  ${rowsSvg}
+  <text x="${safeX}" y="1620" fill="#38BDF8" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800">${escapeXml(SITE_DOMAIN)}</text>
+</svg>`;
+  }
+
+  if (params.slideType === 'outro') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${STORY_HEIGHT}" viewBox="0 0 ${WIDTH} ${STORY_HEIGHT}">
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="${DAILY916_BG}"/>
+  <text x="${safeX}" y="220" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="900">VELOGOAL DAILY · ${escapeXml(params.dateLabel)}</text>
+  <text x="${safeRightX}" y="220" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(counterLabel)}</text>
+  <text x="${safeX + safeW / 2}" y="520" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="48" font-weight="900">Który temat dzisiaj najmocniejszy?</text>
+  <text x="${safeX + safeW / 2}" y="582" text-anchor="middle" fill="#38BDF8" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700">Daj znać w komentarzu</text>
+  <rect x="${safeX}" y="680" width="${safeW}" height="156" rx="24" fill="rgba(15,21,36,0.92)" stroke="#0A84FF" stroke-width="2"/>
+  <text x="${safeX + 36}" y="754" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="900">${escapeXml(SITE_DOMAIN)}</text>
+  <text x="${safeX + 36}" y="802" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="600">wyniki, składy i 13 gier piłkarskich</text>
+  <rect x="${safeX}" y="868" width="${safeW}" height="156" rx="24" fill="rgba(15,21,36,0.92)" stroke="#EC4899" stroke-width="2"/>
+  <text x="${safeX + 36}" y="942" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="900">${escapeXml(INSTAGRAM_HANDLE)}</text>
+  <text x="${safeX + 36}" y="990" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="600">Instagram</text>
+  <rect x="${safeX}" y="1056" width="${safeW}" height="156" rx="24" fill="rgba(15,21,36,0.92)" stroke="#10B981" stroke-width="2"/>
+  <text x="${safeX + 36}" y="1130" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="900">${escapeXml(TIKTOK_NAME)}</text>
+  <text x="${safeX + 36}" y="1178" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="600">TikTok</text>
+</svg>`;
+  }
+
+  const headlineLines = wrapTextLines(fitCleanText(params.title, 108), 24, 4);
+  const bodyText =
+    params.slideType === 'transfer'
+      ? `${params.fromClub.toUpperCase()} → ${params.toClub.toUpperCase()} · ${params.description || params.subtitle}`
+      : params.description || params.subtitle;
+  const bodyLines = wrapTextLines(fitCleanText(bodyText, 220), 38, 4);
+  const bodyStartY = 860 + headlineLines.length * 68 + 44;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${STORY_HEIGHT}" viewBox="0 0 ${WIDTH} ${STORY_HEIGHT}">
+  <rect width="${WIDTH}" height="${STORY_HEIGHT}" fill="${DAILY916_BG}"/>
+  <text x="${safeX}" y="220" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="900">VELOGOAL DAILY · ${escapeXml(params.dateLabel)}</text>
+  <text x="${safeRightX}" y="220" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(counterLabel)}</text>
+  <text x="${safeX}" y="784" fill="${accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800">${escapeXml((params.club || params.badge || 'VELOGOAL').toUpperCase())}</text>
+  ${headlineLines
+    .map(
+      (line, idx) =>
+        `<text x="${safeX}" y="${860 + idx * 68}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="50" font-weight="900">${escapeXml(line)}</text>`
+    )
+    .join('\n')}
+  ${bodyLines
+    .map(
+      (line, idx) =>
+        `<text x="${safeX}" y="${bodyStartY + idx * 42}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="500">${escapeXml(line)}</text>`
+    )
+    .join('\n')}
+  <text x="${safeX}" y="1610" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800">${escapeXml(params.handle)}</text>
+  <text x="${safeRightX}" y="1610" text-anchor="end" fill="#38BDF8" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">Przesuń w lewo →</text>
+</svg>`;
+}
+
 export default async function handler(
   req: NodeApiRequest,
   res: NodeApiResponse
@@ -3361,6 +5650,241 @@ export default async function handler(
     const { searchParams } = new URL(req.url || '/api/og', `https://${host}`);
 
     const rawMode = (searchParams.get('mode') || '').toLowerCase();
+
+    // Vertical 9:16 "VeloGoal Daily" Slide Engine (mode=daily916, 1080x1920px)
+    if (rawMode === 'daily916') {
+      const slideType = parseDaily916Type(searchParams.get('type') || 'cover');
+      const parsedTotal = Number.parseInt(searchParams.get('total') || '5', 10);
+      const slideTotal =
+        Number.isFinite(parsedTotal) && parsedTotal >= 2 && parsedTotal <= 12
+          ? parsedTotal
+          : 5;
+      const defaultNumByType: Record<Daily916SlideType, number> = {
+        cover: 1,
+        news: 2,
+        scores: 3,
+        transfer: 4,
+        outro: slideTotal,
+      };
+      const parsedNum = Number.parseInt(
+        searchParams.get('num') || searchParams.get('slide') || '',
+        10
+      );
+      const slideNum =
+        Number.isFinite(parsedNum) && parsedNum >= 1 && parsedNum <= slideTotal
+          ? parsedNum
+          : defaultNumByType[slideType];
+
+      const dateLabel = fitCleanText(
+        searchParams.get('date') || getTodayPolishDate(),
+        16
+      );
+      const handle = normalizeHandle(
+        searchParams.get('handle') || INSTAGRAM_HANDLE
+      );
+      const club = fitCleanText(
+        searchParams.get('club') || searchParams.get('tag') || 'PIŁKA NOŻNA',
+        28
+      );
+      const title = fitCleanText(
+        searchParams.get('title') ||
+          searchParams.get('headline') ||
+          searchParams.get('player') ||
+          (slideType === 'scores'
+            ? 'WYNIKI DNIA'
+            : slideType === 'transfer'
+              ? 'Gorący temat transferowy dnia'
+              : 'Najważniejszy temat piłkarski dnia'),
+        112
+      );
+      const subtitle = fitCleanText(
+        searchParams.get('subtitle') || searchParams.get('sub') || '',
+        140
+      );
+      const description = fitCleanText(
+        searchParams.get('description') ||
+          searchParams.get('body') ||
+          searchParams.get('summary') ||
+          subtitle ||
+          '',
+        300
+      );
+      const badge = fitCleanText(
+        searchParams.get('badge') ||
+          searchParams.get('category') ||
+          (slideType === 'cover' ? '🔥 TEMAT DNIA' : '🔥 TEMAT'),
+        26
+      );
+      const sourceName = fitCleanText(searchParams.get('source') || '', 36);
+      const fromClub = fitCleanText(
+        searchParams.get('from') ||
+          searchParams.get('clubFrom') ||
+          searchParams.get('fromClub') ||
+          'OBECNY KLUB',
+        24
+      );
+      const toClub = fitCleanText(
+        searchParams.get('to') ||
+          searchParams.get('clubTo') ||
+          searchParams.get('toClub') ||
+          'NOWY KLUB',
+        24
+      );
+      const fee = fitCleanText(
+        searchParams.get('fee') ||
+          searchParams.get('price') ||
+          searchParams.get('value') ||
+          '',
+        22
+      );
+      const transferStatus = fitCleanText(
+        searchParams.get('status') ||
+          searchParams.get('badge') ||
+          'GORĄCA PLOTKA',
+        24
+      );
+      const question = fitCleanText(
+        searchParams.get('question') ||
+          'Który temat dzisiaj najmocniejszy? Daj znać w komentarzu',
+        120
+      );
+
+      const accentHex = resolveDaily4Accent(
+        slideType === 'transfer' ? toClub : club,
+        title,
+        searchParams.get('accent') || undefined
+      );
+
+      const rawImg =
+        searchParams.get('img') ||
+        searchParams.get('image') ||
+        searchParams.get('imageUrl') ||
+        '';
+      const rawArticleUrl =
+        searchParams.get('articleUrl') || searchParams.get('url') || '';
+
+      let sharpModule: (typeof import('sharp'))['default'] | null = null;
+      try {
+        sharpModule = (await import('sharp')).default;
+      } catch (sharpErr) {
+        console.error('[api/og] daily916 sharp unavailable:', sharpErr);
+      }
+
+      const needsPhoto =
+        (slideType === 'cover' ||
+          slideType === 'news' ||
+          slideType === 'transfer') &&
+        (Boolean(rawImg) || Boolean(rawArticleUrl));
+
+      let imageDataUri: string | null = null;
+      if (needsPhoto) {
+        const targetPhotoWidth =
+          slideType === 'cover' ? WIDTH : DAILY916_CONTENT_WIDTH;
+        const targetPhotoHeight =
+          slideType === 'cover'
+            ? STORY_HEIGHT
+            : slideType === 'news'
+              ? DAILY916_NEWS_PHOTO_HEIGHT
+              : DAILY916_TRANSFER_PHOTO_HEIGHT;
+        imageDataUri = await resolveBestPhotoDataUri(rawImg, rawArticleUrl, {
+          sharpModule,
+          variant: 'cover',
+          width: targetPhotoWidth,
+          height: targetPhotoHeight,
+        });
+      }
+
+      const matches =
+        slideType === 'scores' ? parseDaily916Matches(searchParams) : [];
+
+      const daily916Params: Daily916RenderParams = {
+        slideType,
+        slideNum,
+        slideTotal,
+        dateLabel,
+        handle,
+        title,
+        subtitle,
+        description,
+        club,
+        badge,
+        sourceName,
+        accentHex,
+        imageDataUri,
+        matches,
+        fromClub,
+        toClub,
+        fee,
+        transferStatus,
+        question,
+      };
+
+      const wantsPng = (searchParams.get('format') || '').toLowerCase() === 'png';
+      let daily916PngBuffer: Buffer | null = null;
+      try {
+        const { ImageResponse } = await import('@vercel/og');
+        try {
+          const imageResponse = new ImageResponse(
+            buildDaily916VNode(daily916Params) as never,
+            { width: WIDTH, height: STORY_HEIGHT }
+          );
+          daily916PngBuffer = Buffer.from(await imageResponse.arrayBuffer());
+        } catch (primaryErr) {
+          console.error('[api/og] daily916 ImageResponse with photo failed:', primaryErr);
+          const fallbackResponse = new ImageResponse(
+            buildDaily916VNode({ ...daily916Params, imageDataUri: null }) as never,
+            { width: WIDTH, height: STORY_HEIGHT }
+          );
+          daily916PngBuffer = Buffer.from(await fallbackResponse.arrayBuffer());
+        }
+      } catch (ogErr) {
+        console.error('[api/og] daily916 @vercel/og unavailable:', ogErr);
+      }
+
+      if (daily916PngBuffer && sharpModule && !wantsPng) {
+        const jpegBuffer = await sharpModule(daily916PngBuffer)
+          .flatten({ background: DAILY916_BG })
+          .jpeg({ quality: 92, progressive: true })
+          .toBuffer();
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Content-Length', String(jpegBuffer.length));
+        res.setHeader('Cache-Control', cacheControl);
+        res.status(200).send(jpegBuffer);
+        return;
+      }
+
+      if (daily916PngBuffer) {
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Content-Length', String(daily916PngBuffer.length));
+        res.setHeader('Cache-Control', cacheControl);
+        res.status(200).send(daily916PngBuffer);
+        return;
+      }
+
+      const fallbackSvg = buildDaily916FallbackSvg(daily916Params);
+      if (sharpModule) {
+        const converted = wantsPng
+          ? await sharpModule(Buffer.from(fallbackSvg))
+              .resize(WIDTH, STORY_HEIGHT)
+              .png()
+              .toBuffer()
+          : await sharpModule(Buffer.from(fallbackSvg))
+              .resize(WIDTH, STORY_HEIGHT)
+              .flatten({ background: DAILY916_BG })
+              .jpeg({ quality: 92, progressive: true })
+              .toBuffer();
+        res.setHeader('Content-Type', wantsPng ? 'image/png' : 'image/jpeg');
+        res.setHeader('Content-Length', String(converted.length));
+        res.setHeader('Cache-Control', cacheControl);
+        res.status(200).send(converted);
+        return;
+      }
+
+      res.setHeader('Content-Type', 'image/svg+xml');
+      res.setHeader('Cache-Control', cacheControl);
+      res.status(200).send(fallbackSvg);
+      return;
+    }
 
     // Lightweight 1080x1920px (9:16) Instagram Stories Match Result Card
     if (rawMode === 'match-story') {
