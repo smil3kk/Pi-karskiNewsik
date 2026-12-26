@@ -9,6 +9,14 @@ import {
   publishInstagramCarousel,
   type RoundupStoryInput,
 } from '../_lib/instagram.js';
+import {
+  areNearDuplicateStories,
+  cleanRssText,
+  computeArticleImpactScore,
+  curateTopNews,
+  isHighQualityArticle,
+  isStrictlyMensFootball,
+} from '../_lib/newsFilter.js';
 import { ensurePolish, fitCleanText, truncateWords } from '../_lib/translatePl.js';
 
 export const maxDuration = 60;
@@ -29,11 +37,15 @@ interface ApiResponse {
 interface CandidateStory {
   title: string;
   subtitle: string;
+  description: string;
   badge: string;
   club: string;
   img?: string;
+  imageUrl?: string;
   articleUrl?: string;
+  url?: string;
   sourceName: string;
+  publishedAt?: string;
   score: number;
 }
 
@@ -53,12 +65,6 @@ const ESPN_LEAGUES: Array<{ slug: string; name: string; weight: number }> = [
   { slug: 'pol.1', name: 'Ekstraklasa', weight: 78 },
   { slug: 'fra.1', name: 'Ligue 1', weight: 72 },
 ];
-
-const WOMENS_EXCLUSION_RE =
-  /\b(women|women's|womens|womens super league|wsl|nwsl|uwcl|lionesses|femeni|barca femeni|femenino|feminine|ladies|frauen|kobiet|kobieca|liga f|w-league|matildas|uswnt|sam kerr|putellas|bonmati|lauren james|mary earps|alessia russo|lucy bronze|leah williamson|emma hayes|sarina wiegman|megan rapinoe|girls|u-?17|u-?18|u-?19|u-?20|u-?21|youth)\b/i;
-
-const FLUFF_EXCLUSION_RE =
-  /\b(podcast|quiz|crossword|fantasy tips|betting tips|promo code|free bets|watch live stream)\b/i;
 
 const TRANSFER_RE =
   /\b(transfer|transfers|sign|signing|signed|deal|bid|offer|loan|contract|clause|target|linked|join|joins|fabrizio|romano|here we go|oficjalnie|transfery|kontrakt|wypożycz)\b/i;
@@ -119,19 +125,6 @@ function getHeader(
   return '';
 }
 
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function normalizeForMatch(text: string): string {
   return text
     .toLowerCase()
@@ -168,34 +161,26 @@ function extractBestImageUrl(rawItem: string): string | undefined {
   return undefined;
 }
 
-function storiesOverlap(a: CandidateStory, b: CandidateStory): boolean {
-  const normA = normalizeForMatch(a.title);
-  const normB = normalizeForMatch(b.title);
-  if (!normA || !normB) return false;
-  if (normA.slice(0, 32) === normB.slice(0, 32)) return true;
-
-  const wordsA = new Set(normA.split(' ').filter((w) => w.length >= 4));
-  const wordsB = new Set(normB.split(' ').filter((w) => w.length >= 4));
-  if (wordsA.size === 0 || wordsB.size === 0) return false;
-
-  let overlap = 0;
-  for (const w of wordsA) {
-    if (wordsB.has(w)) overlap += 1;
-  }
-  const ratio = overlap / Math.min(wordsA.size, wordsB.size);
-  return ratio >= 0.4;
+function parsePubDateIso(rawItem: string): string {
+  const raw =
+    rawItem.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1] ||
+    rawItem.match(/<published[^>]*>([\s\S]*?)<\/published>/i)?.[1] ||
+    rawItem.match(/<updated[^>]*>([\s\S]*?)<\/updated>/i)?.[1] ||
+    '';
+  const cleaned = cleanRssText(raw);
+  const ts = cleaned ? Date.parse(cleaned) : Number.NaN;
+  return Number.isFinite(ts) ? new Date(ts).toISOString() : new Date().toISOString();
 }
 
 async function fetchRssCandidates(): Promise<CandidateStory[]> {
   const items: CandidateStory[] = [];
+  const nowMs = Date.now();
 
   await Promise.all(
     RSS_FEEDS.map(async (feed) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4000);
       try {
         const res = await fetch(feed.url, {
-          signal: controller.signal,
+          signal: AbortSignal.timeout(3500),
           headers: { 'User-Agent': 'VeloGoalBot/1.0 (+https://velogoal.vercel.app)' },
         });
         if (!res.ok) return;
@@ -210,47 +195,57 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
             rawItem.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1] ||
             rawItem.match(/<link[^>]+href=["']([^"']+)["']/i)?.[1] ||
             '';
-          const cleanedLink = decodeXmlEntities(linkRaw);
+          const cleanedLink = cleanRssText(linkRaw);
           const articleUrl =
             /^https?:\/\//i.test(cleanedLink) && cleanedLink.length <= 450
               ? cleanedLink
               : undefined;
           const mediaUrl = extractBestImageUrl(rawItem);
+          const publishedAt = parsePubDateIso(rawItem);
 
-          const title = decodeXmlEntities(titleRaw);
-          const subtitle = decodeXmlEntities(descRaw);
+          const title = cleanRssText(titleRaw, true);
+          const subtitle = cleanRssText(descRaw);
           if (!title || title.length < 18) continue;
 
-          const combined = `${title} ${subtitle}`;
-          if (WOMENS_EXCLUSION_RE.test(combined)) continue;
-          if (FLUFF_EXCLUSION_RE.test(combined)) continue;
+          const candidateBase = {
+            title,
+            description: subtitle,
+            url: articleUrl,
+            sourceName: feed.name,
+            imageUrl: mediaUrl,
+            publishedAt,
+          };
 
+          if (!isStrictlyMensFootball(candidateBase)) continue;
+          if (!isHighQualityArticle(candidateBase)) continue;
+
+          const combined = `${title} ${subtitle}`;
           const isTransfer = TRANSFER_RE.test(combined);
           const club = detectClub(combined);
-          const clubBoost = club !== 'Piłka Europejska' ? 22 : 0;
-          const imgBoost = mediaUrl ? 18 : articleUrl ? 6 : 0;
-          const transferBoost = isTransfer ? 6 : 0;
 
           items.push({
             title,
             subtitle,
+            description: subtitle,
             badge: isTransfer ? 'TRANSFERY' : 'PILNE · NEWS',
             club,
             img: mediaUrl,
+            imageUrl: mediaUrl,
             articleUrl,
+            url: articleUrl,
             sourceName: feed.name,
-            score: feed.priority * 10 + clubBoost + imgBoost + transferBoost,
+            publishedAt,
+            score: computeArticleImpactScore(candidateBase, nowMs) + feed.priority,
           });
         }
       } catch {
         // Ignore single feed timeout/error
-      } finally {
-        clearTimeout(timeout);
       }
     })
   );
 
-  return items.sort((a, b) => b.score - a.score);
+  // Deduplicate near-duplicates keeping highest-quality version & rank by Impact + Freshness
+  return curateTopNews(items, { nowMs });
 }
 
 async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
@@ -266,11 +261,9 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
 
   await Promise.all(
     ESPN_LEAGUES.map(async (league) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
       try {
         const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.slug}/scoreboard?dates=${dateRange}`;
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
         if (!res.ok) return;
         const json = (await res.json()) as {
           events?: Array<{
@@ -292,7 +285,9 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
           const homeName = home?.team?.displayName || '';
           const awayName = away?.team?.displayName || '';
           if (!homeName || !awayName) continue;
-          if (WOMENS_EXCLUSION_RE.test(`${homeName} ${awayName}`)) continue;
+          if (!isStrictlyMensFootball({ title: `${homeName} ${awayName}`, category: league.name })) {
+            continue;
+          }
 
           const kickoffStr = ev.date
             ? new Date(ev.date).toLocaleTimeString('pl-PL', {
@@ -302,26 +297,29 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
               })
             : '';
 
+          const matchDesc = [
+            league.name,
+            kickoffStr ? `Początek o ${kickoffStr}` : null,
+            'Składy, forma i statystyki na żywo w serwisie VeloGoal.',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
           matches.push({
             title: `Hit dnia: ${homeName} zmierzy się z ${awayName}`,
-            subtitle: [
-              league.name,
-              kickoffStr ? `Początek o ${kickoffStr}` : null,
-              'Składy, forma i statystyki na żywo w serwisie VeloGoal.',
-            ]
-              .filter(Boolean)
-              .join(' · '),
+            subtitle: matchDesc,
+            description: matchDesc,
             badge: 'MECZ DNIA',
             club: league.name,
             img: home?.team?.logo || away?.team?.logo,
+            imageUrl: home?.team?.logo || away?.team?.logo,
             sourceName: 'ESPN / VeloGoal',
+            publishedAt: ev.date || new Date().toISOString(),
             score: league.weight,
           });
         }
       } catch {
         // Ignore single league failure
-      } finally {
-        clearTimeout(timeout);
       }
     })
   );
@@ -337,7 +335,7 @@ function selectTopThreeDistinctStories(candidates: CandidateStory[]): CandidateS
   for (const cand of candidates) {
     if (chosen.length >= 3) break;
     if (!cand.img) continue;
-    if (chosen.some((existing) => storiesOverlap(existing, cand))) continue;
+    if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) continue;
     const clubKey = normalizeForMatch(cand.club);
     if (clubKey && clubKey !== 'pilka europejska' && usedClubs.has(clubKey)) continue;
     chosen.push(cand);
@@ -347,7 +345,7 @@ function selectTopThreeDistinctStories(candidates: CandidateStory[]): CandidateS
   // Pass 2: Distinct topics (even without image or repeating generic club)
   for (const cand of candidates) {
     if (chosen.length >= 3) break;
-    if (chosen.some((existing) => storiesOverlap(existing, cand))) continue;
+    if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) continue;
     chosen.push(cand);
   }
 

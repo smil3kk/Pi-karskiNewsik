@@ -18,6 +18,13 @@ import {
   safeRemoveItem,
   safeSetJson,
 } from '../src/utils/safeStorage';
+import {
+  cleanRssText,
+  computeArticleImpactScore,
+  curateTopNews,
+  isHighQualityArticle,
+  isStrictlyMensFootball,
+} from '../api/_lib/newsFilter';
 import type { GroundedSource } from '../src/utils/liveDataParser';
 import {
   buildEspnDateWindow,
@@ -1283,9 +1290,22 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
       });
     }
 
-    const rawCleanTitle = cleanRawText(item.title);
-    const rawCleanDesc = cleanRawText(item.description);
-    const rawCleanFullBody = cleanRawText(item.fullBody ?? '');
+    const rawCleanTitle = cleanRssText(cleanRawText(item.title), true);
+    const rawCleanDesc = cleanRssText(cleanRawText(item.description));
+    const rawCleanFullBody = cleanRssText(cleanRawText(item.fullBody ?? ''));
+
+    // News Intelligence Filter 2.0 gate: strictly men's football + zero live-blog/betting/FPL junk
+    const filterCandidate = {
+      title: rawCleanTitle,
+      description: rawCleanDesc,
+      category: item.categories?.join(' '),
+      sourceUrl: item.link,
+      sourceName: item.sourceName,
+      imageUrl: item.thumbnail,
+      publishedAt: item.pubDate,
+    };
+    if (!isStrictlyMensFootball(filterCandidate)) continue;
+    if (!isHighQualityArticle(filterCandidate)) continue;
 
     // Check strict transfer gate BEFORE stripping footer junk so Guardian liveblog headers
     // ("Today's fixtures | Tables | Top scorers | Email...") are immediately hard-rejected!
@@ -1431,15 +1451,30 @@ export function mapRawRssToNewsAndTransfers(rawItems: RawRssItem[]): {
     }
   }
 
-  // Apply bulletproof 4-layer deduplicator + anti-flood source balancing (max 2 consecutive, <=30% top window)
-  const dedupedArticles = balanceArticlesBySource(
-    deduplicateNewsArticles(articles),
-    {
-      maxConsecutive: 2,
-      maxShareInTopWindow: 0.3,
-      topWindowSize: 15,
-    }
-  ).slice(0, 64);
+  // Apply News Intelligence Filter 2.0 (smart near-duplicate merger + freshness/impact ranking) + source balancing
+  const nowMs = Date.now();
+  const curatedArticles = curateTopNews(
+    deduplicateNewsArticles(articles).map((article) => ({
+      title: article.titlePl || article.title.pl || article.title.en,
+      description: article.summaryPl || article.summary.pl || article.summary.en,
+      sourceUrl: article.sourceUrl,
+      sourceName: article.sourceName,
+      imageUrl: article.imageUrl,
+      publishedAt: nowMs - Math.max(0, article.minutesAgo) * 60_000,
+      article,
+    })),
+    { nowMs, maxItems: 64 }
+  ).map((entry) => {
+    const impact = computeArticleImpactScore(entry, nowMs);
+    entry.article.topScore = Math.max(entry.article.topScore ?? 0, impact);
+    return entry.article;
+  });
+
+  const dedupedArticles = balanceArticlesBySource(curatedArticles, {
+    maxConsecutive: 2,
+    maxShareInTopWindow: 0.3,
+    topWindowSize: 15,
+  }).slice(0, 64);
 
   // Pick the highest-scoring non-roundup story with a real photo as the Hero Story
   let bestHeroIdx = -1;

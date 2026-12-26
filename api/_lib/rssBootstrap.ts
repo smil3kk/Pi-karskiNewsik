@@ -1,4 +1,11 @@
 import { fetchBootstrapMatches, type BootstrapMatchItem } from './espnFeed.js';
+import {
+  cleanRssText,
+  computeArticleImpactScore,
+  curateTopNews,
+  isHighQualityArticle,
+  isStrictlyMensFootball,
+} from './newsFilter.js';
 import { isSafeExternalUrl, safeFetchBuffer } from './ssrfGuard.js';
 import { ensurePolish, ensurePolishBatch, isClearlyPolish, truncateWords } from './translatePl.js';
 
@@ -57,12 +64,6 @@ const BOOTSTRAP_RSS_SOURCES: Array<{
   { name: 'TEAMtalk', url: 'https://www.teamtalk.com/feed', lang: 'en', category: 'transfer', priority: 8 },
   { name: 'The Guardian', url: 'https://www.theguardian.com/football/rss', lang: 'en', category: 'news', priority: 8 },
 ];
-
-const WOMENS_EXCLUSION_RE =
-  /\b(women|women's|womens|womens super league|wsl|nwsl|uwcl|lionesses|femeni|barca femeni|femenino|femenina|feminine|ladies|frauen|kobiet|kobieca|kobiecej|liga f|w-league|matildas|uswnt|sam kerr|putellas|bonmati|lauren james|mary earps|alessia russo|lucy bronze|leah williamson|emma hayes|sarina wiegman|megan rapinoe|ewa pajor|katarzyna kiedrzynek|girls|u-?17|u-?18|u-?19|u-?20|u-?21|youth)\b/i;
-
-const FLUFF_EXCLUSION_RE =
-  /\b(podcast|quiz|crossword|fantasy tips|betting tips|promo code|free bets|watch live stream|odds boost|kod promocyjny)\b/i;
 
 const TRANSFER_RE =
   /\b(transfer|transfers|transfery|transferów|sign|signing|signed|deal|bid|offer|loan|contract|clause|release clause|target|linked|join|joins|fabrizio|romano|here we go|oficjalnie|kontrakt|wypożycz|wypozycz|klauzul|mercato|porozumienie|nowy klub)\b/i;
@@ -167,35 +168,6 @@ function parsePubDateIso(rawItem: string): string {
     return new Date(ts).toISOString();
   }
   return new Date().toISOString();
-}
-
-function isDuplicateStory(existing: BootstrapStoryItem[], candidate: BootstrapStoryItem): boolean {
-  const normB = normalizeTitleKey(candidate.title);
-  if (!normB) return true;
-  const wordsB = new Set(normB.split(' ').filter((w) => w.length >= 4));
-
-  for (const prev of existing) {
-    if (prev.sourceUrl && candidate.sourceUrl && prev.sourceUrl === candidate.sourceUrl) {
-      return true;
-    }
-    const normA = normalizeTitleKey(prev.title);
-    if (normA === normB || normA.slice(0, 36) === normB.slice(0, 36)) {
-      return true;
-    }
-    if (wordsB.size > 0) {
-      const wordsA = new Set(normA.split(' ').filter((w) => w.length >= 4));
-      if (wordsA.size > 0) {
-        let overlap = 0;
-        for (const w of wordsB) {
-          if (wordsA.has(w)) overlap += 1;
-        }
-        if (overlap / Math.min(wordsA.size, wordsB.size) >= 0.55) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
 }
 
 export async function handleRssRelay(rawUrl: string, force = false): Promise<{
@@ -471,20 +443,17 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
         const parsed: BootstrapStoryItem[] = [];
 
         for (const rawItem of rawItems.slice(0, 14)) {
-          const title = decodeXmlEntities(
-            rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''
+          const title = cleanRssText(
+            rawItem.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '',
+            true
           );
           if (!title || title.length < 16) continue;
 
-          const desc = decodeXmlEntities(
+          const desc = cleanRssText(
             rawItem.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] ||
               rawItem.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i)?.[1] ||
               ''
           );
-          const combined = `${title} ${desc}`;
-          if (WOMENS_EXCLUSION_RE.test(combined)) continue;
-          if (FLUFF_EXCLUSION_RE.test(combined)) continue;
-
           const sourceUrl = extractLinkUrl(rawItem);
           const imageUrl = extractBestImageUrl(rawItem);
           const publishedAt = parsePubDateIso(rawItem);
@@ -492,10 +461,22 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
           // Drop stale items older than 72 hours
           if (ageHours > 72) continue;
 
+          const combined = `${title} ${desc}`;
           const isTransfer = source.category === 'transfer' || TRANSFER_RE.test(combined);
-          const recencyBoost = Math.max(0, 36 - ageHours);
-          const imgBoost = imageUrl ? 12 : 0;
-          const plBoost = source.lang === 'pl' ? 10 : 0;
+          const candidateMeta = {
+            title,
+            description: desc,
+            category: isTransfer ? 'transfer' : 'news',
+            sourceUrl,
+            sourceName: source.name,
+            imageUrl,
+            publishedAt,
+          };
+
+          if (!isStrictlyMensFootball(candidateMeta)) continue;
+          if (!isHighQualityArticle(candidateMeta)) continue;
+
+          const plBoost = source.lang === 'pl' ? 6 : 0;
 
           parsed.push({
             id: `${source.name.toLowerCase().replace(/[^a-z0-9]/g, '')}-${normalizeTitleKey(title).slice(0, 28).replace(/\s+/g, '-')}`,
@@ -507,7 +488,7 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
             publishedAt,
             lang: source.lang,
             category: isTransfer ? 'transfer' : 'news',
-            impactScore: Math.round(source.priority * 10 + recencyBoost + imgBoost + plBoost),
+            impactScore: computeArticleImpactScore(candidateMeta, nowMs) + plBoost,
           });
         }
 
@@ -527,23 +508,13 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
       }
     }
 
-    allStories.sort((a, b) => {
-      if (b.impactScore !== a.impactScore) return b.impactScore - a.impactScore;
-      return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
-    });
+    const nowMs = Date.now();
+    const rawNews = allStories.filter((s) => s.category !== 'transfer');
+    const rawTransfers = allStories.filter((s) => s.category === 'transfer');
 
-    const news: BootstrapStoryItem[] = [];
-    const transfers: BootstrapStoryItem[] = [];
-
-    for (const story of allStories) {
-      if (story.category === 'transfer') {
-        if (transfers.length < 20 && !isDuplicateStory(transfers, story)) {
-          transfers.push(story);
-        }
-      } else if (news.length < 30 && !isDuplicateStory(news, story)) {
-        news.push(story);
-      }
-    }
+    // News Intelligence Filter 2.0: smart near-duplicate merger + freshness/impact/photo ranking
+    const news = curateTopNews(rawNews, { nowMs, maxItems: 30 });
+    const transfers = curateTopNews(rawTransfers, { nowMs, maxItems: 20 });
 
     // Pre-translate top 15 English news/transfers to Polish via LRU-cached batch translator
     await preTranslateBootstrapStories(news, transfers);

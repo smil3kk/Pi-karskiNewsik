@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import {
+  areNearDuplicateStories,
+  cleanRssText,
+  curateTopNews,
+  isHighQualityArticle,
+  isStrictlyMensFootball,
+} from '../../api/_lib/newsFilter.ts';
 import { truncateWords } from '../../api/_lib/translatePl.ts';
 import {
   isWomensFootballItem,
@@ -173,3 +180,82 @@ test('portalLogic keyword & reliability helpers and analyticalTools slip math', 
   assert.equal(stats.winRatePct, 50);
   assert.equal(stats.totalProfit, 0);
 });
+
+test('News Intelligence Filter 2.0 blocks women/youth/junk, merges near-duplicates by quality, and ranks fresh high-impact first', () => {
+  // 1. Strict men's-only & non-soccer blocker
+  assert.equal(
+    isStrictlyMensFootball({
+      title: 'Aitana Bonmati shines in UWCL quarter-final',
+      url: 'https://example.com/football/uwcl',
+    }),
+    false
+  );
+  assert.equal(
+    isStrictlyMensFootball({
+      title: 'Chelsea U21 academy striker joins Championship side',
+    }),
+    false
+  );
+  assert.equal(
+    isStrictlyMensFootball({
+      title: 'Formula 1: Ferrari unveil new car ahead of season',
+    }),
+    false
+  );
+  assert.equal(
+    isStrictlyMensFootball({
+      title: 'Real Madrid agree new contract with Jude Bellingham',
+      url: 'https://feeds.bbci.co.uk/sport/football/articles/real-madrid',
+    }),
+    true
+  );
+
+  // 2. Junk & clickbait blocker + RSS artifact cleaning
+  assert.equal(
+    isHighQualityArticle({ title: 'LIVE: Transfer Centre LIVE updates and Paper Talk' }),
+    false
+  );
+  assert.equal(
+    isHighQualityArticle({ title: 'FPL tips: Predicted XI and how to watch Premier League' }),
+    false
+  );
+  assert.equal(
+    cleanRssText('<b>Arsenal</b> &amp; Real Madrid battle for striker &#39;soon&#39; - BBC Sport', true),
+    "Arsenal & Real Madrid battle for striker 'soon'"
+  );
+
+  // 3. Near-duplicate merger keeps single best-quality version & freshness/impact beats stale 4-day news
+  const nowMs = Date.parse('2026-12-26T16:00:00Z');
+  const dupA = {
+    id: 'blog',
+    title: 'Arsenal close to completing Martin Zubimendi transfer deal',
+    description: 'Short note.',
+    sourceName: 'Random Blog',
+    publishedAt: '2026-12-26T14:00:00Z',
+  };
+  const dupB = {
+    id: 'bbc',
+    title: 'Arsenal close to signing Martin Zubimendi in summer transfer deal - BBC Sport',
+    description:
+      'Arsenal have reached an advanced agreement to sign Real Sociedad midfielder Martin Zubimendi after triggering his release clause.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/onesport/cps/1024/photo.jpg',
+    publishedAt: '2026-12-26T14:30:00Z',
+  };
+  assert.equal(areNearDuplicateStories(dupA, dupB), true);
+
+  const staleOld = {
+    id: 'stale',
+    title: 'Official: Real Madrid sign Mbappe contract extension',
+    description: 'Four day old story with huge keywords.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/onesport/cps/1024/old.jpg',
+    publishedAt: '2026-12-22T10:00:00Z',
+  };
+
+  const curated = curateTopNews([staleOld, dupA, dupB], { nowMs });
+  assert.equal(curated.length, 2);
+  assert.equal(curated[0].id, 'bbc');
+  assert.equal(curated[1].id, 'stale');
+});
+
