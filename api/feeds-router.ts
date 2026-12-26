@@ -1,4 +1,4 @@
-import { handleIntelligenceNews } from '../_lib/aiHandlers.js';
+import { handleIntelligenceNews } from './_lib/aiHandlers.js';
 import {
   handleEspnLeaders,
   handleEspnMatchBundle,
@@ -6,14 +6,15 @@ import {
   handleEspnStandings,
   handleEspnSummary,
   handleEspnTeamSchedule,
-} from '../_lib/espnFeed.js';
+  type ServerLeadersPayload,
+} from './_lib/espnFeed.js';
 import {
   handleBootstrapFeed,
   handleImageProxy,
   handleRssRelay,
   handleTranslateRelay,
   handleYoutubeHighlights,
-} from '../_lib/rssBootstrap.js';
+} from './_lib/rssBootstrap.js';
 
 export const maxDuration = 30;
 
@@ -46,30 +47,44 @@ function getQueryParam(req: ApiRequest, key: string): string {
   }
 }
 
-function extractRouteKey(req: ApiRequest): string {
-  const qSlug = req.query?.slug;
-  if (Array.isArray(qSlug) && qSlug.length > 0) {
-    return qSlug
-      .map((s) => String(s).trim().toLowerCase())
-      .filter(Boolean)
-      .join('/');
+function normalizeRouteSegments(raw: string | string[] | undefined): string {
+  if (!raw) return '';
+  const joined = Array.isArray(raw) ? raw.join('/') : raw;
+  let decoded = joined;
+  try {
+    decoded = decodeURIComponent(joined);
+  } catch {
+    // Keep raw string if malformed percent-encoding
   }
-  if (typeof qSlug === 'string' && qSlug.trim()) {
-    return qSlug
-      .split('/')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-      .join('/');
-  }
+  return decoded
+    .split('/')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .join('/');
+}
 
-  const parsed = new URL(req.url || '/', 'https://velogoal.vercel.app');
-  const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
-  if (pathname.startsWith('/api/feeds/')) {
-    return pathname.slice('/api/feeds/'.length);
+function extractRouteKey(req: ApiRequest): string {
+  const fromRoute = normalizeRouteSegments(req.query?.route);
+  if (fromRoute) return fromRoute;
+
+  const fromSlug = normalizeRouteSegments(req.query?.slug);
+  if (fromSlug) return fromSlug;
+
+  try {
+    const parsed = new URL(req.url || '/', 'https://velogoal.vercel.app');
+    const urlRoute = normalizeRouteSegments(parsed.searchParams.get('route') || undefined);
+    if (urlRoute) return urlRoute;
+
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    if (pathname.startsWith('/api/feeds/')) {
+      return normalizeRouteSegments(pathname.slice('/api/feeds/'.length));
+    }
+    if (pathname === '/api/translate') return 'translate';
+    if (pathname === '/api/intelligence/news') return 'intelligence-news';
+    if (pathname === '/api/image-proxy') return 'image-proxy';
+  } catch {
+    // Ignore URL parse error
   }
-  if (pathname === '/api/translate') return 'translate';
-  if (pathname === '/api/intelligence/news') return 'intelligence-news';
-  if (pathname === '/api/image-proxy') return 'image-proxy';
   return '';
 }
 
@@ -96,6 +111,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const route = extractRouteKey(req);
   const force = getQueryParam(req, 'force') === '1';
+  const debug = getQueryParam(req, 'debug') === '1';
 
   try {
     // 1. Fast Edge-cached homepage bootstrap (RSS + core ESPN matches)
@@ -183,16 +199,55 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    // 6. ESPN Leaders
+    // 6. ESPN Leaders (NEVER CDN-cache empty responses; supports ?debug=1 diagnostics)
     if (route === 'espn/leaders') {
       if (req.method && req.method !== 'GET') {
         res.status(405).json({ ok: false, error: 'Method Not Allowed. Use GET.' });
         return;
       }
-      const result = await handleEspnLeaders(getQueryParam(req, 'league'), force);
+      const league = getQueryParam(req, 'league');
+      const result = await handleEspnLeaders(league, force || debug);
+
+      if (debug) {
+        const p = result.payload as Partial<ServerLeadersPayload> & {
+          sourceUsed?: string;
+          errors?: string[];
+          error?: string;
+        };
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(result.status).json({
+          ok: Boolean(p.ok),
+          league,
+          seasonYear: p.seasonYear ?? null,
+          seasonLabel: p.seasonLabel ?? null,
+          sourceUsed: p.sourceUsed ?? p.source ?? 'none',
+          counts: {
+            scorers: p.scorers?.length ?? 0,
+            assists: p.assists?.length ?? 0,
+            canadian: p.canadian?.length ?? 0,
+            cards: p.cards?.length ?? 0,
+            players: p.players?.length ?? 0,
+          },
+          sampleTop3: (p.scorers ?? []).slice(0, 3).map((x) => ({
+            name: x.name,
+            teamName: x.teamName,
+            goals: x.goals,
+            assists: x.assists,
+            matches: x.matches,
+          })),
+          errors: p.errors ?? (p.error ? [p.error] : []),
+        });
+        return;
+      }
+
+      const payloadObj = result.payload as Partial<ServerLeadersPayload>;
+      const hasScorers =
+        result.status === 200 &&
+        Array.isArray(payloadObj.scorers) &&
+        payloadObj.scorers.length > 0;
       res.setHeader(
         'Cache-Control',
-        force || result.status !== 200
+        force || !hasScorers
           ? 'no-store'
           : 'public, s-maxage=900, stale-while-revalidate=1800'
       );

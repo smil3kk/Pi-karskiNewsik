@@ -476,12 +476,73 @@ export const TransfersView = memo(function TransfersView({
                             <span>{statusLabel}</span>
                           </span>
 
-                          <span
-                            data-testid="transfer-reliability-pill"
-                            className="inline-flex items-center px-2 py-1 rounded-full bg-[#0B0C12]/80 border border-white/15 text-white font-mono-num tabular-nums text-[10.5px] font-bold whitespace-nowrap shrink-0"
-                          >
-                            {item.reliability}/10
-                          </span>
+                          {(() => {
+                            const effectiveScore =
+                              compactStatus === 'official'
+                                ? Math.max(item.reliability, 9)
+                                : item.reliability;
+                            const activeBars =
+                              effectiveScore >= 8 ? 3 : effectiveScore >= 5 ? 2 : 1;
+                            const tierLabel =
+                              activeBars === 3
+                                ? lang === 'pl'
+                                  ? 'Pewniak'
+                                  : 'Tier 1'
+                                : activeBars === 2
+                                  ? lang === 'pl'
+                                    ? 'Wiarygodne'
+                                    : 'Reliable'
+                                  : lang === 'pl'
+                                    ? 'Plotka'
+                                    : 'Rumour';
+                            const barActiveClass =
+                              activeBars === 3
+                                ? 'bg-emerald-400'
+                                : activeBars === 2
+                                  ? 'bg-amber-400'
+                                  : 'bg-slate-400';
+                            const labelToneClass =
+                              activeBars === 3
+                                ? 'text-emerald-300'
+                                : activeBars === 2
+                                  ? 'text-amber-300'
+                                  : 'text-slate-300';
+
+                            return (
+                              <span
+                                data-testid="transfer-reliability-pill"
+                                data-reliability-tier={activeBars}
+                                title={`${tierLabel} (${item.reliability}/10)`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0C12]/82 border border-white/15 text-white text-[10.5px] font-bold whitespace-nowrap shrink-0"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  data-testid="transfer-reliability-bars"
+                                  className="inline-flex items-end gap-[2px] h-2.5"
+                                >
+                                  <span
+                                    className={`w-[3px] h-[5px] rounded-full ${
+                                      activeBars >= 1 ? barActiveClass : 'bg-white/20'
+                                    }`}
+                                  />
+                                  <span
+                                    className={`w-[3px] h-[7.5px] rounded-full ${
+                                      activeBars >= 2 ? barActiveClass : 'bg-white/20'
+                                    }`}
+                                  />
+                                  <span
+                                    className={`w-[3px] h-[10px] rounded-full ${
+                                      activeBars >= 3 ? barActiveClass : 'bg-white/20'
+                                    }`}
+                                  />
+                                </span>
+                                <span className={labelToneClass}>{tierLabel}</span>
+                                <span className="font-mono-num tabular-nums text-[10px] text-white/65">
+                                  {item.reliability}/10
+                                </span>
+                              </span>
+                            );
+                          })()}
 
                           {pendingTranslation && (
                             <span

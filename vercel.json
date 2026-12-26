@@ -11,16 +11,24 @@
   },
   "rewrites": [
     {
+      "source": "/api/feeds/:path*",
+      "destination": "/api/feeds-router?route=:path*"
+    },
+    {
+      "source": "/api/ai/:path*",
+      "destination": "/api/ai-router?route=:path*"
+    },
+    {
       "source": "/api/intelligence/news",
-      "destination": "/api/feeds/intelligence-news"
+      "destination": "/api/feeds-router?route=intelligence-news"
     },
     {
       "source": "/api/translate",
-      "destination": "/api/feeds/translate"
+      "destination": "/api/feeds-router?route=translate"
     },
     {
       "source": "/api/image-proxy",
-      "destination": "/api/feeds/image-proxy"
+      "destination": "/api/feeds-router?route=image-proxy"
     }
   ],
   "crons": [

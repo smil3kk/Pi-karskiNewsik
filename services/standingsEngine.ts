@@ -26,7 +26,7 @@ import { resolveClubId } from '../src/utils/clubResolver';
 export const LIVE_STANDINGS_CACHE_PREFIX = 'pitchpulse_live_standings_v3_';
 export const LIVE_STANDINGS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-export const LEAGUE_LEADERS_CACHE_PREFIX = 'pitchpulse_espn_leaders_v2_';
+export const LEAGUE_LEADERS_CACHE_PREFIX = 'pitchpulse_espn_leaders_v3_';
 export const LEAGUE_LEADERS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
@@ -681,7 +681,8 @@ export function readLeagueLeadersCache(
     if (
       !parsed ||
       typeof parsed.fetchedAt !== 'string' ||
-      !Array.isArray(parsed.players)
+      !Array.isArray(parsed.players) ||
+      parsed.players.length === 0
     ) {
       return null;
     }
@@ -701,7 +702,9 @@ export function writeLeagueLeadersCache(
     ? window.localStorage
     : null
 ): void {
-  if (!storage || !data.slug) return;
+  if (!storage || !data.slug || !Array.isArray(data.players) || data.players.length === 0) {
+    return;
+  }
   try {
     storage.setItem(
       `${LEAGUE_LEADERS_CACHE_PREFIX}${data.slug}`,

@@ -39,7 +39,10 @@ import {
   type LiveEspnSummarySnapshot,
 } from '../../../services/mathAnalytics';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
-import { formatCupScoreDetail } from '../../../config/competitions';
+import {
+  formatCupScoreDetail,
+  getCompetitionMeta,
+} from '../../../config/competitions';
 import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { TRANSLATIONS } from '../../data/translations';
 import { evaluateBetOutcome, parseNumericScore } from '../../utils/betSettlement';
@@ -62,6 +65,99 @@ import {
 } from '../PlayerProfileModal';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
+
+function formatIcsUtcStamp(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function escapeIcsText(raw: string): string {
+  return raw
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+function downloadMatchIcsReminder(params: {
+  matchId: string;
+  homeName: string;
+  awayName: string;
+  leagueName: string;
+  kickoffIso?: string;
+  venue?: string;
+  tvPl?: string;
+  lang: Language;
+}): boolean {
+  if (typeof window === 'undefined' || !params.kickoffIso) return false;
+  const startDate = new Date(params.kickoffIso);
+  if (Number.isNaN(startDate.getTime())) return false;
+
+  const endDate = new Date(startDate.getTime() + 2 * 60 * 60 * 1000);
+  const summary = `${params.homeName} vs ${params.awayName} (${params.leagueName})`;
+  const descLines = [
+    params.lang === 'pl'
+      ? `Mecz: ${params.homeName} vs ${params.awayName}`
+      : `Match: ${params.homeName} vs ${params.awayName}`,
+    params.tvPl
+      ? params.lang === 'pl'
+        ? `Transmisja TV: ${params.tvPl}`
+        : `TV (PL): ${params.tvPl}`
+      : null,
+    params.lang === 'pl'
+      ? 'Relacja na żywo, składy i statystyki: https://velogoal.vercel.app'
+      : 'Live match center, lineups & stats: https://velogoal.vercel.app',
+  ].filter(Boolean);
+
+  const alarmDesc =
+    params.lang === 'pl'
+      ? `Za 15 min początek meczu: ${params.homeName} vs ${params.awayName}`
+      : `Kickoff in 15 min: ${params.homeName} vs ${params.awayName}`;
+
+  const safeUid = params.matchId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//VeloGoal//Match Reminder//PL',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:velogoal-${safeUid || startDate.getTime()}@velogoal.vercel.app`,
+    `DTSTAMP:${formatIcsUtcStamp(new Date())}`,
+    `DTSTART:${formatIcsUtcStamp(startDate)}`,
+    `DTEND:${formatIcsUtcStamp(endDate)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(descLines.join('\n'))}`,
+    'URL:https://velogoal.vercel.app',
+    ...(params.venue ? [`LOCATION:${escapeIcsText(params.venue)}`] : []),
+    'BEGIN:VALARM',
+    'TRIGGER:-PT15M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(alarmDesc)}`,
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+
+  const icsContent = `${lines.join('\r\n')}\r\n`;
+  const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const slug = `${params.homeName}-${params.awayName}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `velogoal-${slug || 'mecz'}.ics`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
 
 interface VerifiedMatchHighlight {
   title: string;
@@ -1465,6 +1561,66 @@ export function MatchAnalyticsModal({
               <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
             </div>
           </div>
+
+          {/* Compact 1-Line Broadcast TV Hint + 1-Click Calendar Reminder (.ics) Strip */}
+          {(() => {
+            const tvPl = getCompetitionMeta(pick.leagueId, pick.espnLeagueSlug)?.tvPl;
+            const canDownloadIcs =
+              !isLiveOrFinished &&
+              Boolean(pick.kickoffIso) &&
+              !Number.isNaN(Date.parse(pick.kickoffIso ?? ''));
+            if (!tvPl && !canDownloadIcs) return null;
+
+            return (
+              <div
+                data-testid="match-sheet-tv-calendar-strip"
+                className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {tvPl && (
+                    <span
+                      data-testid="match-sheet-tv-pill"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] text-[#515154] dark:text-[#D1D1D6] font-semibold truncate max-w-full"
+                    >
+                      <span aria-hidden="true">📺</span>
+                      <span className="truncate">{tvPl}</span>
+                    </span>
+                  )}
+                </div>
+
+                {canDownloadIcs && (
+                  <button
+                    type="button"
+                    data-testid="match-sheet-ics-btn"
+                    onClick={() => {
+                      const ok = downloadMatchIcsReminder({
+                        matchId: pick.id,
+                        homeName: home.name,
+                        awayName: away.name,
+                        leagueName: league?.name[lang] ?? pick.leagueId,
+                        kickoffIso: pick.kickoffIso,
+                        venue: pick.venue,
+                        tvPl,
+                        lang,
+                      });
+                      if (ok) {
+                        onNotify?.(
+                          lang === 'pl'
+                            ? 'Dodano przypomnienie do kalendarza (.ics)'
+                            : 'Calendar reminder downloaded (.ics)',
+                          'sapphire'
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span aria-hidden="true">📅</span>
+                    <span>{lang === 'pl' ? 'Przypomnij' : 'Remind me'}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 4 Clean Apple Segmented Inner Tabs: Przebieg | Składy | Statystyki | Typy */}
           <div

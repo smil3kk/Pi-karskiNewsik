@@ -1,10 +1,10 @@
-import { verifyAdminRequest } from '../_lib/adminAuth.js';
+import { verifyAdminRequest } from './_lib/adminAuth.js';
 import {
   handleAiArticle,
   handleAiDeepArticle,
   handleAiMatch,
   handleAiSocial,
-} from '../_lib/aiHandlers.js';
+} from './_lib/aiHandlers.js';
 
 export const maxDuration = 30;
 
@@ -26,27 +26,41 @@ interface ApiResponse {
   end: () => void;
 }
 
-function extractRouteKey(req: ApiRequest): string {
-  const qSlug = req.query?.slug;
-  if (Array.isArray(qSlug) && qSlug.length > 0) {
-    return qSlug
-      .map((s) => String(s).trim().toLowerCase())
-      .filter(Boolean)
-      .join('/');
+function normalizeRouteSegments(raw: string | string[] | undefined): string {
+  if (!raw) return '';
+  const joined = Array.isArray(raw) ? raw.join('/') : raw;
+  let decoded = joined;
+  try {
+    decoded = decodeURIComponent(joined);
+  } catch {
+    // Keep raw string
   }
-  if (typeof qSlug === 'string' && qSlug.trim()) {
-    return qSlug
-      .split('/')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-      .join('/');
-  }
+  return decoded
+    .split('/')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .join('/');
+}
 
-  const parsed = new URL(req.url || '/', 'https://velogoal.vercel.app');
-  const pathname = parsed.pathname.replace(/\/+$/, '');
-  const prefix = '/api/ai/';
-  if (pathname.toLowerCase().startsWith(prefix)) {
-    return pathname.slice(prefix.length).toLowerCase();
+function extractRouteKey(req: ApiRequest): string {
+  const fromRoute = normalizeRouteSegments(req.query?.route);
+  if (fromRoute) return fromRoute;
+
+  const fromSlug = normalizeRouteSegments(req.query?.slug);
+  if (fromSlug) return fromSlug;
+
+  try {
+    const parsed = new URL(req.url || '/', 'https://velogoal.vercel.app');
+    const urlRoute = normalizeRouteSegments(parsed.searchParams.get('route') || undefined);
+    if (urlRoute) return urlRoute;
+
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    const prefix = '/api/ai/';
+    if (pathname.toLowerCase().startsWith(prefix)) {
+      return normalizeRouteSegments(pathname.slice(prefix.length));
+    }
+  } catch {
+    // Ignore
   }
   return '';
 }

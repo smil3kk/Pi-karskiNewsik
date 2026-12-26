@@ -407,32 +407,36 @@ const MARQUEE_TEAM_PATTERNS: RegExp[] = [
   /legia/i,
   /rak[oó]w/i,
   /jagiellonia/i,
+  /pogo[nń]/i,
+  /g[oó]rnik zabrze/i,
+  /widzew/i,
+  /cracovia/i,
 ];
 
 /**
  * Identifies high-profile "Big Matches" ("Tylko hity") across all leagues:
- * Champions League matches, clashes with marquee European/Polish clubs, or live games.
+ * European Cups (UCL/UEL/UECL/Super Cup/CWC), Top-5 + Ekstraklasa + National Cup
+ * fixtures involving major clubs, or head-to-head clashes between major clubs.
  */
 export function isMarqueeMatch(
   homeTeamName: string,
   awayTeamName: string,
   leagueId: Exclude<LeagueId, 'all'>
 ): boolean {
-  if (leagueId === 'ucl') return true;
+  const category = getCompetitionCategory(leagueId);
+  if (category === 'europe') return true;
   const homeBig = MARQUEE_TEAM_PATTERNS.some((re) => re.test(homeTeamName));
   const awayBig = MARQUEE_TEAM_PATTERNS.some((re) => re.test(awayTeamName));
-  // Both giants OR a giant in a Top-5 / European / National Cup competition
   if (homeBig && awayBig) return true;
-  const category = getCompetitionCategory(leagueId);
   if (
     (homeBig || awayBig) &&
-    (category === 'europe' ||
-      category === 'cup' ||
+    (category === 'cup' ||
       leagueId === 'premier-league' ||
       leagueId === 'la-liga' ||
       leagueId === 'bundesliga' ||
       leagueId === 'serie-a' ||
-      leagueId === 'ligue-1')
+      leagueId === 'ligue-1' ||
+      leagueId === 'ekstraklasa')
   ) {
     return true;
   }
@@ -446,7 +450,8 @@ export function filterMatchesBySchedule(
   picks: MatchPick[],
   selectedDateKey: string | 'all',
   marqueeOnly: boolean,
-  selectedLeague: LeagueId = 'all'
+  selectedLeague: LeagueId = 'all',
+  hotMatchIds?: ReadonlySet<string>
 ): MatchPick[] {
   return picks.filter((pick) => {
     if (selectedDateKey !== 'all') {
@@ -458,7 +463,9 @@ export function filterMatchesBySchedule(
     }
     if (marqueeOnly) {
       const marquee =
-        pick.isMarquee ??
+        Boolean(pick.isMarquee) ||
+        Boolean(pick.isTopPick) ||
+        Boolean(hotMatchIds?.has(pick.id)) ||
         isMarqueeMatch(
           pick.homeTeamName ?? pick.homeClubId,
           pick.awayTeamName ?? pick.awayClubId,

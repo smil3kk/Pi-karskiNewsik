@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -151,31 +151,47 @@ function BroadcastCenterPill({
   nowMs,
   liveLabel,
   finalLabel,
+  isGoalFlash = false,
 }: {
   pick: MatchPick;
   lang: Language;
   nowMs: number;
   liveLabel: string;
   finalLabel: string;
+  isGoalFlash?: boolean;
 }) {
   if (pick.matchState === 'in') {
     const cleanClock =
       pick.liveClock && pick.liveClock !== "0'" ? pick.liveClock.trim() : '';
     return (
       <div className="flex flex-col items-center justify-center gap-1.5 shrink-0 min-w-[82px] sm:min-w-[104px]">
-        <span
-          data-testid="match-countdown-live"
-          className="live-minute-ring inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/50 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF375F] whitespace-nowrap"
-        >
-          <span className="relative flex h-2 w-2 shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+        <div className="inline-flex items-center justify-center gap-1">
+          <span
+            data-testid="match-countdown-live"
+            className="live-minute-ring inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FF375F]/15 border border-[#FF375F]/50 font-mono-num tabular-nums text-[10.5px] font-bold text-[#D70039] dark:text-[#FF375F] whitespace-nowrap"
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF375F]" />
+            </span>
+            <span>{cleanClock || liveLabel}</span>
           </span>
-          <span>{cleanClock || liveLabel}</span>
-        </span>
+          {isGoalFlash && (
+            <span
+              data-testid="live-goal-flash-pill"
+              className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 animate-pulse whitespace-nowrap"
+            >
+              {lang === 'pl' ? 'GOL!' : 'GOAL!'}
+            </span>
+          )}
+        </div>
         <span
           data-testid="scoreboard-number"
-          className="inline-flex items-center justify-center px-3.5 py-1 rounded-2xl bg-[#FF375F]/[0.08] dark:bg-[#FF375F]/[0.13] border border-[#FF375F]/28 font-mono-num tabular-nums font-extrabold text-lg sm:text-[22px] tracking-tight text-[#1D1D1F] dark:text-white leading-none"
+          className={`inline-flex items-center justify-center px-3.5 py-1 rounded-2xl border font-mono-num tabular-nums font-extrabold text-lg sm:text-[22px] tracking-tight text-[#1D1D1F] dark:text-white leading-none transition-colors duration-300 ${
+            isGoalFlash
+              ? 'bg-emerald-500/18 dark:bg-emerald-500/22 border-emerald-400/60'
+              : 'bg-[#FF375F]/[0.08] dark:bg-[#FF375F]/[0.13] border-[#FF375F]/28'
+          }`}
         >
           {pick.homeScore ?? '0'} : {pick.awayScore ?? '0'}
         </span>
@@ -331,6 +347,82 @@ export const StatsPicksView = memo(function StatsPicksView({
   const [collapsedLeagues, setCollapsedLeagues] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  // Live Goal Flash: track previous live scores across silent 45s background polls
+  const prevLiveScoresRef = useRef<Record<string, string>>({});
+  const goalFlashTimersRef = useRef<Record<string, number>>({});
+  const [goalFlashIds, setGoalFlashIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const prevScores = prevLiveScoresRef.current;
+    const activeLiveIds = new Set<string>();
+    const newlyScoredIds: string[] = [];
+
+    for (const pick of picks) {
+      if (pick.matchState !== 'in') continue;
+      const homeNum = parseNumericScore(pick.homeScore);
+      const awayNum = parseNumericScore(pick.awayScore);
+      if (homeNum === null || awayNum === null) continue;
+
+      activeLiveIds.add(pick.id);
+      const nextKey = `${homeNum}:${awayNum}`;
+      const prevKey = prevScores[pick.id];
+
+      if (prevKey && prevKey !== nextKey) {
+        const [prevHomeRaw, prevAwayRaw] = prevKey.split(':');
+        const prevHome = Number.parseInt(prevHomeRaw, 10);
+        const prevAway = Number.parseInt(prevAwayRaw, 10);
+        if (
+          Number.isFinite(prevHome) &&
+          Number.isFinite(prevAway) &&
+          (homeNum > prevHome || awayNum > prevAway)
+        ) {
+          newlyScoredIds.push(pick.id);
+        }
+      }
+
+      prevScores[pick.id] = nextKey;
+    }
+
+    // Prune matches that are no longer live
+    for (const id of Object.keys(prevScores)) {
+      if (!activeLiveIds.has(id)) {
+        delete prevScores[id];
+      }
+    }
+
+    if (newlyScoredIds.length > 0) {
+      setGoalFlashIds((prev) => {
+        const next = { ...prev };
+        for (const id of newlyScoredIds) next[id] = true;
+        return next;
+      });
+
+      for (const id of newlyScoredIds) {
+        if (goalFlashTimersRef.current[id]) {
+          window.clearTimeout(goalFlashTimersRef.current[id]);
+        }
+        goalFlashTimersRef.current[id] = window.setTimeout(() => {
+          delete goalFlashTimersRef.current[id];
+          setGoalFlashIds((prev) => {
+            if (!prev[id]) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+        }, 4000);
+      }
+    }
+  }, [picks]);
+
+  useEffect(() => {
+    const timers = goalFlashTimersRef.current;
+    return () => {
+      for (const timerId of Object.values(timers)) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, []);
+
   const toggleLeagueCollapsed = useCallback((leagueId: string) => {
     setCollapsedLeagues((prev) => ({
       ...prev,
@@ -412,6 +504,14 @@ export const StatsPicksView = memo(function StatsPicksView({
     }
     return map;
   }, [picks, deepAnalyticsMap, sharedAnalyticsMap]);
+
+  const hotMatchIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, math] of Object.entries(analyticsByMatchId)) {
+      if (math?.isHotMatch) ids.add(id);
+    }
+    return ids;
+  }, [analyticsByMatchId]);
 
   const windowedPicks = useMemo(
     () => filterMatchesToSevenDayWindow(picks, new Date(nowMs)),
@@ -555,7 +655,8 @@ export const StatsPicksView = memo(function StatsPicksView({
       categoryScopedPicks,
       selectedDateKey,
       marqueeOnly,
-      effectiveSelectedLeague
+      effectiveSelectedLeague,
+      hotMatchIds
     );
     const clubFiltered = myClubsOnly
       ? base.filter((pick) =>
@@ -573,6 +674,7 @@ export const StatsPicksView = memo(function StatsPicksView({
     selectedDateKey,
     marqueeOnly,
     effectiveSelectedLeague,
+    hotMatchIds,
     myClubsOnly,
     followedClubIds,
     trackedKeywords,
@@ -581,8 +683,14 @@ export const StatsPicksView = memo(function StatsPicksView({
 
   const marqueeCount = useMemo(
     () =>
-      filterMatchesBySchedule(dayScopedPicks, selectedDateKey, true, 'all').length,
-    [dayScopedPicks, selectedDateKey]
+      filterMatchesBySchedule(
+        dayScopedPicks,
+        selectedDateKey,
+        true,
+        'all',
+        hotMatchIds
+      ).length,
+    [dayScopedPicks, selectedDateKey, hotMatchIds]
   );
 
   const myClubsDayCount = useMemo(
@@ -1370,6 +1478,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                             lang,
                             nowMs
                           );
+                          const isGoalFlash = isLive && Boolean(goalFlashIds[pick.id]);
 
                           return (
                             <article
@@ -1377,10 +1486,13 @@ export const StatsPicksView = memo(function StatsPicksView({
                               data-testid="match-card"
                               data-match-id={pick.id}
                               data-match-state={pick.matchState ?? 'pre'}
-                              className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.985] ${
-                                isLive
-                                  ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
-                                  : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
+                              data-goal-flash={isGoalFlash ? 'true' : undefined}
+                              className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.985] ${
+                                isGoalFlash
+                                  ? 'ring-1 ring-emerald-400/60 !bg-emerald-500/[0.08] border-emerald-400/50'
+                                  : isLive
+                                    ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
+                                    : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
                               }`}
                             >
                               {/* Ultra-subtle 2px Vertical Team-Color Edge Accents (softly illuminated on hover) */}
@@ -1594,6 +1706,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                                     nowMs={nowMs}
                                     liveLabel={t.stats.liveScoreBadge}
                                     finalLabel={t.stats.finalScoreBadge}
+                                    isGoalFlash={isGoalFlash}
                                   />
 
                                   <div

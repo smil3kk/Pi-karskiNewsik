@@ -368,15 +368,60 @@ async function startServer() {
     }
   });
 
-  // Free, zero-key ESPN League Player Leaders relay (3-tier fallback chain shared with Vercel serverless)
+  // Free, zero-key ESPN League Player Leaders relay (shared with Vercel serverless)
   app.get('/api/feeds/espn/leaders', async (req, res) => {
     const slug = typeof req.query.league === 'string' ? req.query.league.trim() : '';
     const force = req.query.force === '1';
+    const debug = req.query.debug === '1';
 
-    const result = await handleEspnLeaders(slug, force);
+    const result = await handleEspnLeaders(slug, force || debug);
+    const p = result.payload as {
+      ok?: boolean;
+      seasonYear?: number;
+      seasonLabel?: string;
+      source?: string;
+      sourceUsed?: string;
+      players?: Array<{ name: string; teamName: string; goals: number; assists: number; matches: number }>;
+      scorers?: Array<{ name: string; teamName: string; goals: number; assists: number; matches: number }>;
+      assists?: unknown[];
+      canadian?: unknown[];
+      cards?: unknown[];
+      errors?: string[];
+      error?: string;
+    };
+
+    if (debug) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.status).json({
+        ok: Boolean(p.ok),
+        league: slug,
+        seasonYear: p.seasonYear ?? null,
+        seasonLabel: p.seasonLabel ?? null,
+        sourceUsed: p.sourceUsed ?? p.source ?? 'none',
+        counts: {
+          scorers: p.scorers?.length ?? 0,
+          assists: p.assists?.length ?? 0,
+          canadian: p.canadian?.length ?? 0,
+          cards: p.cards?.length ?? 0,
+          players: p.players?.length ?? 0,
+        },
+        sampleTop3: (p.scorers ?? []).slice(0, 3).map((x) => ({
+          name: x.name,
+          teamName: x.teamName,
+          goals: x.goals,
+          assists: x.assists,
+          matches: x.matches,
+        })),
+        errors: p.errors ?? (p.error ? [p.error] : []),
+      });
+      return;
+    }
+
+    const hasScorers =
+      result.status === 200 && Array.isArray(p.scorers) && p.scorers.length > 0;
     res.setHeader(
       'Cache-Control',
-      force || result.status !== 200
+      force || !hasScorers
         ? 'no-store'
         : 'public, s-maxage=900, stale-while-revalidate=1800'
     );
