@@ -20,15 +20,41 @@ export type GameId =
   | 'career'
   | 'bingo'
   | 'higher_lower'
-  | 'sprint';
+  | 'sprint'
+  | 'top10'
+  | 'legacy'
+  | 'link'
+  | 'squad_slice'
+  | 'tactical_iq'
+  | 'memory_xi'
+  | 'stadium_detective';
 
-export const ALL_GAME_IDS: readonly GameId[] = [
+export const CLASSIC_GAME_IDS: readonly GameId[] = [
   'grid',
   'connections',
   'career',
   'bingo',
   'higher_lower',
   'sprint',
+] as const;
+
+export const NEW_CHALLENGE_GAME_IDS: readonly GameId[] = [
+  'top10',
+  'legacy',
+  'link',
+  'squad_slice',
+] as const;
+
+export const EXCLUSIVE_GAME_IDS: readonly GameId[] = [
+  'tactical_iq',
+  'memory_xi',
+  'stadium_detective',
+] as const;
+
+export const ALL_GAME_IDS: readonly GameId[] = [
+  ...CLASSIC_GAME_IDS,
+  ...NEW_CHALLENGE_GAME_IDS,
+  ...EXCLUSIVE_GAME_IDS,
 ] as const;
 
 export interface DailyGameResult {
@@ -307,6 +333,13 @@ function createEmptyPerGame(): Record<GameId, PerGameLifetimeStats> {
     bingo: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
     higher_lower: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
     sprint: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    top10: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    legacy: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    link: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    squad_slice: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    tactical_iq: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    memory_xi: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    stadium_detective: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
   };
 }
 
@@ -531,7 +564,8 @@ export function computeUnlockedBadges(stats: GamesStatsState): GameBadgeId[] {
   }
   const hasFullDay = Object.values(stats.dailyCompletions).some(
     (dayMap) =>
-      dayMap && ALL_GAME_IDS.every((id) => Boolean(dayMap[id]))
+      dayMap &&
+      ALL_GAME_IDS.filter((id) => Boolean(dayMap[id])).length >= CLASSIC_GAME_IDS.length
   );
   if (hasFullDay) {
     unlocked.add('daily_sweep');
@@ -635,7 +669,7 @@ export function formatPolishDaysLabel(count: number): string {
 }
 
 /**
- * Formats a concise, viral daily summary across all 6 VeloGoal games.
+ * Formats a concise, viral daily summary across all 13 VeloGoal games.
  */
 export function buildDailyHubShareText(
   stats: GamesStatsState,
@@ -645,6 +679,7 @@ export function buildDailyHubShareText(
   const parts = todayKey.split('-');
   const dateDisplay = parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : todayKey;
   const completedCount = getCompletedTodayCount(stats, todayKey);
+  const totalGames = ALL_GAME_IDS.length;
   const streak = getEffectiveCurrentStreak(stats, todayKey);
   const dayMap = stats.dailyCompletions[todayKey] ?? {};
 
@@ -655,9 +690,20 @@ export function buildDailyHubShareText(
     bingo: { pl: 'Piłkarskie Bingo', en: 'Football Bingo' },
     higher_lower: { pl: 'Wyżej czy Niżej', en: 'Higher or Lower' },
     sprint: { pl: 'Sprint 60s', en: '60s Sprint' },
+    top10: { pl: 'Top 10', en: 'Top 10' },
+    legacy: { pl: 'Legacy', en: 'Legacy' },
+    link: { pl: 'Link', en: 'Player Link' },
+    squad_slice: { pl: 'SquadSlice', en: 'SquadSlice' },
+    tactical_iq: { pl: 'Tactical IQ', en: 'Tactical IQ' },
+    memory_xi: { pl: 'Memory XI', en: 'Memory XI' },
+    stadium_detective: { pl: 'Stadium Detective', en: 'Stadium Detective' },
   };
 
-  const lines = ALL_GAME_IDS.map((gid) => {
+  const visibleGameIds = ALL_GAME_IDS.filter(
+    (gid) => CLASSIC_GAME_IDS.includes(gid) || Boolean(dayMap[gid])
+  );
+
+  const lines = visibleGameIds.map((gid) => {
     const rec = dayMap[gid];
     const name = lang === 'pl' ? labels[gid].pl : labels[gid].en;
     if (!rec) return `⬜ ${name}`;
@@ -674,8 +720,8 @@ export function buildDailyHubShareText(
 
   const header =
     lang === 'pl'
-      ? `⚽ Mój bilans dnia VeloGoal (${dateDisplay}) — ${completedCount}/6`
-      : `⚽ My VeloGoal Daily Recap (${dateDisplay}) — ${completedCount}/6`;
+      ? `⚽ Mój bilans dnia VeloGoal (${dateDisplay}) — ${completedCount}/${totalGames}`
+      : `⚽ My VeloGoal Daily Recap (${dateDisplay}) — ${completedCount}/${totalGames}`;
   const streakLine =
     lang === 'pl'
       ? `🔥 Seria: ${formatPolishDaysLabel(streak)}`

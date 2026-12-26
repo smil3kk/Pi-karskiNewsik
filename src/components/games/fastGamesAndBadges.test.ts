@@ -202,7 +202,7 @@ describe('player badges & daily hub recap share', () => {
     ]);
 
     const recap = buildDailyHubShareText(state, '2026-12-26', 'pl');
-    assert.ok(recap.includes('Mój bilans dnia VeloGoal (26.12.2026) — 6/6'));
+    assert.ok(recap.includes('Mój bilans dnia VeloGoal (26.12.2026) — 6/13'));
     assert.ok(recap.includes('Seria: 3 dni'));
     assert.ok(recap.includes('Siatka 3×3: 8/9'));
     assert.ok(recap.includes('Połączenia 4×4: 4/4'));

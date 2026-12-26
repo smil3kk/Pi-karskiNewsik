@@ -1059,4 +1059,93 @@ test('DailyStoriesStudio builds 6-slide vertical deck, reorders cleanly, encodes
   assert.equal(restored.publishedEdition?.slideCount, 6);
 });
 
+test('gamesExtendedData & 13-game gamesEngine satisfy all dataset minimums, BFS link solvability, and zero-error schemas', async () => {
+  const ext = await import('../data/gamesExtendedData.ts');
+  const engine = await import('./gamesEngine.ts');
+
+  // 13-game engine structure
+  assert.equal(engine.ALL_GAME_IDS.length, 13);
+  assert.equal(engine.CLASSIC_GAME_IDS.length, 6);
+  assert.equal(engine.NEW_CHALLENGE_GAME_IDS.length, 4);
+  assert.equal(engine.EXCLUSIVE_GAME_IDS.length, 3);
+
+  // Top10 Lists (>= 18)
+  assert.ok(ext.TOP10_LISTS.length >= 18, `Expected >=18 Top10 lists, got ${ext.TOP10_LISTS.length}`);
+  const top10Ids = new Set<string>();
+  for (const list of ext.TOP10_LISTS) {
+    assert.ok(!top10Ids.has(list.id), `Duplicate Top10 list id: ${list.id}`);
+    top10Ids.add(list.id);
+    assert.equal(list.entries.length, 10, `Top10 list ${list.id} must have 10 entries`);
+    list.entries.forEach((e, idx) => {
+      assert.equal(e.rank, idx + 1);
+      assert.ok(e.playerName.trim().length > 1);
+      assert.ok(e.aliases.length >= 1);
+      assert.ok(e.statLabel.trim().length > 0);
+      assert.ok(e.nationalityFlag.trim().length > 0);
+      assert.ok(e.hint.trim().length > 4);
+    });
+  }
+
+  // Famous Squads (>= 14, each 11 starters)
+  assert.ok(ext.FAMOUS_SQUADS.length >= 14, `Expected >=14 squads, got ${ext.FAMOUS_SQUADS.length}`);
+  const squadIds = new Set<string>();
+  for (const sq of ext.FAMOUS_SQUADS) {
+    assert.ok(!squadIds.has(sq.id), `Duplicate squad id: ${sq.id}`);
+    squadIds.add(sq.id);
+    assert.equal(sq.players.length, 11, `Squad ${sq.id} must have exactly 11 players`);
+    for (const p of sq.players) {
+      assert.ok(p.name.trim().length > 1);
+      assert.ok(p.aliases.length >= 1);
+      assert.ok(p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
+      assert.ok(p.flag.trim().length > 0);
+      assert.ok(p.clubAtTime.trim().length > 1);
+    }
+  }
+
+  // Teammate / Club Link BFS Graph solvability
+  const direct = ext.findShortestPlayerPath('robert_lewandowski', 'lukasz_piszczek');
+  assert.equal(direct.solvable, true);
+  assert.equal(direct.distance, 1);
+  assert.equal(direct.steps[0].sharedClubId, 'dortmund');
+
+  const multiHop = ext.findShortestPlayerPath('robert_lewandowski', 'cristiano_ronaldo');
+  assert.equal(multiHop.solvable, true);
+  assert.ok(multiHop.distance >= 1 && multiHop.distance <= 4);
+  assert.equal(multiHop.playerIds[0], 'robert_lewandowski');
+  assert.equal(multiHop.playerIds[multiHop.playerIds.length - 1], 'cristiano_ronaldo');
+
+  const rng = engine.seededRandom('link-solvable-test-2026');
+  for (let i = 0; i < 12; i += 1) {
+    const pair = ext.pickSolvableLinkPair(rng, { minHops: 2, maxHops: 4 });
+    assert.equal(pair.shortestPath.solvable, true);
+    assert.ok(pair.shortestPath.distance >= 1 && pair.shortestPath.distance <= 4);
+  }
+
+  // Stadiums (>= 25)
+  assert.ok(ext.STADIUMS_DATA.length >= 25, `Expected >=25 stadiums, got ${ext.STADIUMS_DATA.length}`);
+  const stadiumIds = new Set<string>();
+  for (const st of ext.STADIUMS_DATA) {
+    assert.ok(!stadiumIds.has(st.id), `Duplicate stadium id: ${st.id}`);
+    stadiumIds.add(st.id);
+    assert.ok(st.capacity >= 20000);
+    assert.ok(st.openedYear >= 1850 && st.openedYear <= 2026);
+    assert.ok(st.aliases.length >= 1);
+    assert.ok(st.clubs.length >= 1);
+    assert.ok(st.iconicMoment.trim().length > 10);
+  }
+
+  // Tactical Scenarios (>= 20)
+  assert.ok(ext.TACTICAL_SCENARIOS.length >= 20, `Expected >=20 tactical scenarios, got ${ext.TACTICAL_SCENARIOS.length}`);
+  const tacIds = new Set<string>();
+  for (const sc of ext.TACTICAL_SCENARIOS) {
+    assert.ok(!tacIds.has(sc.id), `Duplicate tactical scenario id: ${sc.id}`);
+    tacIds.add(sc.id);
+    assert.equal(sc.options.length, 4);
+    assert.ok(sc.correctIndex >= 0 && sc.correctIndex <= 3);
+    assert.ok(sc.tokens.length >= 3);
+    assert.ok(sc.explanationPl.trim().length > 15);
+  }
+});
+
+
 
