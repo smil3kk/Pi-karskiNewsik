@@ -60,7 +60,7 @@ const Top10Game = lazy(() => import('./Top10Game'));
 const LegacyGame = lazy(() => import('./LegacyGame'));
 const LinkGame = lazy(() => import('./LinkGame'));
 const SquadSliceGame = lazy(() => import('./SquadSliceGame'));
-const TacticalIqGame = lazy(() => import('./TacticalIqGame'));
+const TacticalIQGame = lazy(() => import('./TacticalIQGame'));
 const MemoryXiGame = lazy(() => import('./MemoryXiGame'));
 const StadiumDetectiveGame = lazy(() => import('./StadiumDetectiveGame'));
 
@@ -292,7 +292,6 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     tagPl: 'Taktyka',
     tagEn: 'Tactics',
     isExclusive: true,
-    isComingSoon: true,
     icon: Compass,
     accentHex: '#FF375F',
     accentBgClass: 'bg-[#FF375F]/14 dark:bg-[#FF375F]/16',
@@ -616,7 +615,7 @@ export const GamesHubView = memo(function GamesHubView({
               />
             )}
             {activeGame.id === 'tactical_iq' && (
-              <TacticalIqGame
+              <TacticalIQGame
                 lang={lang}
                 todayKey={todayKey}
                 onNotify={onNotify}
