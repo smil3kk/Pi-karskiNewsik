@@ -229,7 +229,6 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     subtitleEn: 'Name all 10 stars from UCL, Poland & top-5 league records',
     tagPl: 'Ranking',
     tagEn: 'Ranking',
-    isComingSoon: true,
     icon: ListOrdered,
     accentHex: '#0A84FF',
     accentBgClass: 'bg-[#0A84FF]/14 dark:bg-[#0A84FF]/16',
