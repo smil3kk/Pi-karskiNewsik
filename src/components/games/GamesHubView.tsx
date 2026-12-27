@@ -274,7 +274,6 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     subtitleEn: 'Fill all 11 starters from iconic UCL, World Cup & Euro finals',
     tagPl: 'Jedenastka',
     tagEn: 'Lineup',
-    isComingSoon: true,
     icon: Users,
     accentHex: '#FFB340',
     accentBgClass: 'bg-[#FFB340]/14 dark:bg-[#FFB340]/16',
