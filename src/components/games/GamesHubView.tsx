@@ -61,7 +61,7 @@ const LegacyGame = lazy(() => import('./LegacyGame'));
 const LinkGame = lazy(() => import('./LinkGame'));
 const SquadSliceGame = lazy(() => import('./SquadSliceGame'));
 const TacticalIQGame = lazy(() => import('./TacticalIQGame'));
-const MemoryXiGame = lazy(() => import('./MemoryXiGame'));
+const MemoryXIGame = lazy(() => import('./MemoryXIGame'));
 const StadiumDetectiveGame = lazy(() => import('./StadiumDetectiveGame'));
 
 export interface GamesHubViewProps {
@@ -308,7 +308,6 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     tagPl: 'Pamięć',
     tagEn: 'Memory',
     isExclusive: true,
-    isComingSoon: true,
     icon: Brain,
     accentHex: '#5AC8FA',
     accentBgClass: 'bg-[#5AC8FA]/14 dark:bg-[#5AC8FA]/16',
@@ -624,7 +623,7 @@ export const GamesHubView = memo(function GamesHubView({
               />
             )}
             {activeGame.id === 'memory_xi' && (
-              <MemoryXiGame
+              <MemoryXIGame
                 lang={lang}
                 todayKey={todayKey}
                 onNotify={onNotify}
