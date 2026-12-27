@@ -1,3 +1,4 @@
+import { stripAllHtml } from './htmlSanitizer.js';
 import { fitCleanText, truncateWords } from './translatePl.js';
 
 const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v23.0').trim() || 'v23.0';
@@ -59,17 +60,17 @@ export function buildOgImageUrl(params: OgParams): string {
   const base = getAppBaseUrl();
   const qs = new URLSearchParams();
   qs.set('slide', String(params.slide || 1));
-  qs.set('title', fitCleanText(params.title.trim(), 125));
-  const fullDesc = (params.description || params.subtitle || '').trim();
+  qs.set('title', fitCleanText(stripAllHtml(params.title), 125));
+  const fullDesc = stripAllHtml(params.description || params.subtitle || '');
   if (fullDesc) {
     qs.set('description', fitCleanText(fullDesc, 450));
   }
   if (params.question?.trim()) {
-    qs.set('question', fitCleanText(params.question.trim(), 130));
+    qs.set('question', fitCleanText(stripAllHtml(params.question), 130));
   }
-  if (params.badge?.trim()) qs.set('badge', truncateWords(params.badge.trim(), 24));
-  if (params.club?.trim()) qs.set('club', truncateWords(params.club.trim(), 32));
-  if (params.sourceName?.trim()) qs.set('source', truncateWords(params.sourceName.trim(), 44));
+  if (params.badge?.trim()) qs.set('badge', truncateWords(stripAllHtml(params.badge), 24));
+  if (params.club?.trim()) qs.set('club', truncateWords(stripAllHtml(params.club), 32));
+  if (params.sourceName?.trim()) qs.set('source', truncateWords(stripAllHtml(params.sourceName), 44));
   if (params.accent?.trim() && /^#[0-9a-f]{6}$/i.test(params.accent.trim())) {
     qs.set('accent', params.accent.trim());
   }
@@ -130,7 +131,7 @@ export function buildRoundupOgImageUrls(input: {
   coverQs.set('mode', 'roundup');
   coverQs.set('slide', 'cover');
   coverQs.set('date', input.dateLabel.trim());
-  coverQs.set('title', fitCleanText(story1.title, 95));
+  coverQs.set('title', fitCleanText(stripAllHtml(story1.title), 95));
   coverQs.set('handle', handle);
   const coverImg = sanitizeUrl(story1.img) || sanitizeUrl(story2.img) || sanitizeUrl(story3.img);
   const coverArticleUrl =
@@ -147,12 +148,12 @@ export function buildRoundupOgImageUrls(input: {
     qs.set('slide', 'news');
     qs.set('num', String(slideNum));
     qs.set('total', '5');
-    qs.set('title', fitCleanText(story.title, 110));
-    const desc = (story.description || story.subtitle || '').trim();
+    qs.set('title', fitCleanText(stripAllHtml(story.title), 110));
+    const desc = stripAllHtml(story.description || story.subtitle || '');
     if (desc) qs.set('description', fitCleanText(desc, 220));
-    if (story.club.trim()) qs.set('club', truncateWords(story.club, 32));
-    if (story.badge.trim()) qs.set('badge', truncateWords(story.badge, 24));
-    if (story.sourceName?.trim()) qs.set('source', truncateWords(story.sourceName, 44));
+    if (story.club.trim()) qs.set('club', truncateWords(stripAllHtml(story.club), 32));
+    if (story.badge.trim()) qs.set('badge', truncateWords(stripAllHtml(story.badge), 24));
+    if (story.sourceName?.trim()) qs.set('source', truncateWords(stripAllHtml(story.sourceName), 44));
     qs.set('handle', handle);
     const imgUrl = sanitizeUrl(story.img);
     if (imgUrl) qs.set('img', imgUrl);
@@ -215,10 +216,10 @@ export function buildDaily4OgImageUrls(input: {
   slide1Qs.set('slide', '1');
   slide1Qs.set('date', dateLabel);
   slide1Qs.set('handle', handle);
-  slide1Qs.set('title', fitCleanText(s1.title, 110));
-  const heroSub = (s1.description || s1.subtitle || '').trim();
+  slide1Qs.set('title', fitCleanText(stripAllHtml(s1.title), 110));
+  const heroSub = stripAllHtml(s1.description || s1.subtitle || '');
   if (heroSub) slide1Qs.set('description', fitCleanText(heroSub, 125));
-  if (s1.club?.trim()) slide1Qs.set('club', truncateWords(s1.club, 28));
+  if (s1.club?.trim()) slide1Qs.set('club', truncateWords(stripAllHtml(s1.club), 28));
   if (s1.accent && /^#[0-9a-f]{6}$/i.test(s1.accent.trim())) {
     slide1Qs.set('accent', s1.accent.trim());
   }
@@ -239,17 +240,15 @@ export function buildDaily4OgImageUrls(input: {
       const idx = i + 1;
       const st = slice[i];
       if (!st) continue;
-      qs.set(`t${idx}`, fitCleanText(st.title, 74));
-      const desc = (st.description || st.subtitle || st.title || '').trim();
-      qs.set(`d${idx}`, fitCleanText(desc, 116));
-      qs.set(`c${idx}`, truncateWords(st.club || 'PIŁKA NOŻNA', 26));
-      const imgUrl = sanitizeUrl(st.img, 360);
-      if (imgUrl) {
-        qs.set(`i${idx}`, imgUrl);
-      } else {
-        const artUrl = sanitizeUrl(st.articleUrl, 360);
-        if (artUrl) qs.set(`u${idx}`, artUrl);
-      }
+      qs.set(`t${idx}`, fitCleanText(stripAllHtml(st.title), 96));
+      const desc = stripAllHtml(st.description || st.subtitle || st.title || '');
+      qs.set(`d${idx}`, fitCleanText(desc, 122));
+      qs.set(`c${idx}`, truncateWords(stripAllHtml(st.club || 'PIŁKA NOŻNA'), 26));
+      const imgUrl = sanitizeUrl(st.img, 320);
+      if (imgUrl) qs.set(`i${idx}`, imgUrl);
+      // Always include articleUrl alongside img so api/og can upgrade low-res thumbnails via og:image
+      const artUrl = sanitizeUrl(st.articleUrl, 320);
+      if (artUrl) qs.set(`u${idx}`, artUrl);
       if (st.accent && /^#[0-9a-f]{6}$/i.test(st.accent.trim())) {
         qs.set(`a${idx}`, st.accent.trim());
       }
@@ -781,17 +780,22 @@ export function buildPolishCaption(input: {
   tagSet.add('#sport');
   const hashtags = Array.from(tagSet).slice(0, 8).join(' ');
 
-  const lines: string[] = [`${emoji} ${input.title.trim()}`];
+  const cleanTitle = stripAllHtml(input.title);
+  const cleanSubtitle = input.subtitle ? stripAllHtml(input.subtitle) : '';
+  const cleanSourceName = input.sourceName ? stripAllHtml(input.sourceName) : '';
+  const cleanQuestion = stripAllHtml(question);
 
-  if (input.subtitle?.trim()) {
-    lines.push('', input.subtitle.trim());
+  const lines: string[] = [`${emoji} ${cleanTitle}`];
+
+  if (cleanSubtitle) {
+    lines.push('', cleanSubtitle);
   }
 
-  if (input.sourceName?.trim()) {
-    lines.push('', `📰 Źródło: ${input.sourceName.trim()}`);
+  if (cleanSourceName) {
+    lines.push('', `📰 Źródło: ${cleanSourceName}`);
   }
 
-  lines.push('', question.startsWith('👇') ? question : `👇 ${question}`);
+  lines.push('', cleanQuestion.startsWith('👇') ? cleanQuestion : `👇 ${cleanQuestion}`);
   lines.push('', '👉 Więcej na velogoal.vercel.app | TikTok: velogoal6');
 
   if (normalizedType === 'match') {
@@ -799,7 +803,7 @@ export function buildPolishCaption(input: {
   }
 
   lines.push('', hashtags);
-  return lines.join('\n');
+  return lines.join('\n').replace(/[<>]/g, '');
 }
 
 export function buildRoundupCaption(input: {
@@ -816,7 +820,7 @@ export function buildRoundupCaption(input: {
     '#futbol',
   ]);
   for (const story of input.stories) {
-    const clubTag = toHashtag(story.club);
+    const clubTag = toHashtag(stripAllHtml(story.club));
     if (clubTag && clubTag !== '#pilkaeuropejska' && clubTag !== '#europatop') {
       tagSet.add(clubTag);
     }
@@ -825,18 +829,20 @@ export function buildRoundupCaption(input: {
   const hashtags = Array.from(tagSet).slice(0, 8).join(' ');
 
   return [
-    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${input.dateLabel})`,
+    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${stripAllHtml(input.dateLabel)})`,
     '',
-    `1️⃣ ${truncateWords(s1.title, 120)}`,
-    `2️⃣ ${truncateWords(s2.title, 120)}`,
-    `3️⃣ ${truncateWords(s3.title, 120)}`,
+    `1️⃣ ${truncateWords(stripAllHtml(s1.title), 120)}`,
+    `2️⃣ ${truncateWords(stripAllHtml(s2.title), 120)}`,
+    `3️⃣ ${truncateWords(stripAllHtml(s3.title), 120)}`,
     '',
     '👇 Który temat najmocniejszy? Daj znać w komentarzu!',
     '',
     '👉 Więcej na velogoal.vercel.app | TikTok: velogoal6',
     '',
     hashtags,
-  ].join('\n');
+  ]
+    .join('\n')
+    .replace(/[<>]/g, '');
 }
 
 const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣'] as const;
@@ -856,7 +862,7 @@ export function buildDaily4Caption(input: {
   ]);
   for (const story of picked) {
     if (tagSet.size >= 8) break;
-    const clubTag = toHashtag(story.club);
+    const clubTag = toHashtag(stripAllHtml(story.club));
     if (
       clubTag &&
       clubTag !== '#pilkaeuropejska' &&
@@ -873,11 +879,11 @@ export function buildDaily4Caption(input: {
 
   const storyLines = picked.map((story, idx) => {
     const num = DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`;
-    return `${num} ${fitCleanText(story.title, 115)}`;
+    return `${num} ${fitCleanText(stripAllHtml(story.title), 115)}`;
   });
 
   return [
-    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${input.dateLabel})`,
+    `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${stripAllHtml(input.dateLabel)})`,
     '',
     ...storyLines,
     '',
@@ -886,7 +892,9 @@ export function buildDaily4Caption(input: {
     '👉 Wyniki, składy i gry na żywo: velogoal.vercel.app | TikTok: velogoal6',
     '',
     hashtags,
-  ].join('\n');
+  ]
+    .join('\n')
+    .replace(/[<>]/g, '');
 }
 
 export async function maybePolishCaptionWithGemini(

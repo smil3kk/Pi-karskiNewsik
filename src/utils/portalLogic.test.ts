@@ -8,10 +8,25 @@ import {
   areNearDuplicateStories,
   cleanRssText,
   curateTopNews,
+  detectClubTag,
   isHighQualityArticle,
+  isMinorRegionalStory,
   isStrictlyMensFootball,
+  stripAllHtml,
 } from '../../api/_lib/newsFilter.ts';
-import { fitCleanText, truncateWords } from '../../api/_lib/translatePl.ts';
+import {
+  readImageDimensions,
+  upgradePhotoUrlToHd,
+} from '../../api/_lib/photoResolver.ts';
+import {
+  buildDaily4Caption,
+  buildDaily4OgImageUrls,
+} from '../../api/_lib/instagram.ts';
+import {
+  fitCleanText,
+  normalizePolishFootballPhrases,
+  truncateWords,
+} from '../../api/_lib/translatePl.ts';
 import {
   isWomensFootballItem,
   isWomensFootballText,
@@ -1146,6 +1161,271 @@ test('gamesExtendedData & 13-game gamesEngine satisfy all dataset minimums, BFS 
     assert.ok(sc.explanationPl.trim().length > 15);
   }
 });
+
+test('stripAllHtml kills raw, nested, double-encoded, and truncated HTML tags with zero < or > remaining', () => {
+  const cases = [
+    '<p>⚽ Aktualizacje Premier League<br> <a...',
+    '&lt;ul&gt;&lt;li&gt;&lt;p&gt;Hearts&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;',
+    '&amp;lt;p&amp;gt;Chelsea&amp;lt;br&amp;gt;wygrywa&amp;lt;/p&amp;gt; &amp;lt;a href="x',
+    '&#x3C;div&#x3E;Arsenal&#39;s win &amp;amp; clean sheet&#60;/div&#62;',
+    '<p>• Pierwsza informacja</p><p>Druga informacja</p><span class="cut',
+  ];
+
+  for (const raw of cases) {
+    const cleaned = stripAllHtml(raw);
+    assert.equal(cleaned.includes('<'), false, `Found "<" in "${cleaned}" from "${raw}"`);
+    assert.equal(cleaned.includes('>'), false, `Found ">" in "${cleaned}" from "${raw}"`);
+    assert.equal(cleaned.includes('⚽'), false, `Found "⚽" in "${cleaned}" from "${raw}"`);
+    assert.equal(cleaned.includes('•'), false, `Found "•" in "${cleaned}" from "${raw}"`);
+    assert.ok(cleaned.length > 0, `Expected non-empty text from "${raw}"`);
+  }
+
+  assert.equal(
+    stripAllHtml('<p>⚽ Aktualizacje Premier League<br> <a...'),
+    'Aktualizacje Premier League'
+  );
+  assert.equal(
+    stripAllHtml('&lt;ul&gt;&lt;li&gt;&lt;p&gt;Hearts&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;'),
+    'Hearts'
+  );
+
+  // IG captions & Daily4 OG URLs must also guarantee zero '<' or '>'
+  const caption = buildDaily4Caption({
+    dateLabel: '27.12.2026',
+    stories: [
+      {
+        title: '<p>⚽ Chelsea wygrywa hit<br> <a...',
+        description: '&lt;ul&gt;&lt;li&gt;Opis&lt;/li&gt;&lt;/ul&gt;',
+        club: '<b>Chelsea</b>',
+      },
+    ],
+  });
+  assert.equal(caption.includes('<'), false);
+  assert.equal(caption.includes('>'), false);
+});
+
+test('live-blog blocker rejects EN/PL live blogs, minute-by-minute feeds, clockwatch, and transfer centre', () => {
+  const blockedItems = [
+    { title: 'Coventry City v Chelsea: Premier League – live' },
+    { title: 'Manchester United – Nottingham Forest: Premier League – na żywo' },
+    {
+      title: 'Premier League afternoon action',
+      url: 'https://www.theguardian.com/football/live/2026/dec/27/premier-league-clockwatch',
+    },
+    {
+      title: 'Saturday football updates',
+      description: 'Follow all the latest updates from the 3pm kick-off across England.',
+    },
+    {
+      title: 'Relacja z kolejki ligowej',
+      description: 'Najnowsze aktualizacje z boisk od rozpoczęcia spotkania.',
+    },
+    { title: 'Transfer Centre: Latest January window rumours and done deals' },
+    { title: 'Matchday Live: Build-up and team news from Anfield' },
+    { title: 'Premier League clockwatch: late drama across Europe' },
+  ];
+
+  for (const item of blockedItems) {
+    assert.equal(
+      isHighQualityArticle(item),
+      false,
+      `Expected live-blog blocker to reject: ${JSON.stringify(item)}`
+    );
+  }
+
+  assert.equal(
+    isHighQualityArticle({
+      title: 'Chelsea edge past Coventry City with late Joao Pedro winner',
+      description: 'Joao Pedro struck in the 88th minute to secure three points for Chelsea.',
+      url: 'https://www.bbc.co.uk/sport/football/articles/chelsea-win',
+    }),
+    true
+  );
+});
+
+test('deduplicator collapses stories sharing same normalized photo or >=2 proper nouns (Altena + Hearts, Joao Pedro + Chelsea)', () => {
+  const nowMs = Date.parse('2026-12-27T18:00:00Z');
+
+  // 1. Two different headlines about "Altena" + "Hearts" sharing the same image (different CDN sizes)
+  const heartsA = {
+    id: 'hearts-1',
+    title: 'Hearts confirm arrival of Dutch forward Altena on four-year deal',
+    description: 'Short note.',
+    sourceName: 'Goal',
+    imageUrl: 'https://ichef.bbci.co.uk/news/240/cpsprodpb/altena-hearts.jpg?quality=50',
+    publishedAt: '2026-12-27T15:00:00Z',
+  };
+  const heartsB = {
+    id: 'hearts-2',
+    title: 'Altena explains why he chose Hearts ahead of rival offers',
+    description:
+      'Dutch attacker Altena spoke after signing for Hearts in Edinburgh and praised the ambition of the club.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/news/1024/cpsprodpb/altena-hearts.jpg',
+    publishedAt: '2026-12-27T15:20:00Z',
+  };
+
+  assert.equal(areNearDuplicateStories(heartsA, heartsB), true);
+  const collapsedHearts = curateTopNews([heartsA, heartsB], { nowMs });
+  assert.equal(collapsedHearts.length, 1);
+  assert.equal(collapsedHearts[0].id, 'hearts-2');
+
+  // 2. Even without images, >=2 shared proper nouns ("Altena" + "Hearts") collapses to 1
+  const heartsNoImgA = { ...heartsA, imageUrl: undefined };
+  const heartsNoImgB = { ...heartsB, imageUrl: undefined };
+  assert.equal(areNearDuplicateStories(heartsNoImgA, heartsNoImgB), true);
+
+  // 3. "Joao Pedro" + "Chelsea" collapses to 1
+  assert.equal(
+    areNearDuplicateStories(
+      { title: 'Chelsea agree £50m fee to sign forward Joao Pedro' },
+      { title: 'Joao Pedro completes medical before Chelsea unveiling' }
+    ),
+    true
+  );
+
+  // 4. Unrelated stories for the same club with different players stay separate
+  assert.equal(
+    areNearDuplicateStories(
+      { title: 'Real Madrid agree new contract with Jude Bellingham' },
+      { title: 'Real Madrid eye summer move for William Saliba' }
+    ),
+    false
+  );
+});
+
+test('detectClubTag detects club strictly from cleaned headline first and ignores Liverpool in footer/HTML', () => {
+  assert.equal(
+    detectClubTag(
+      'Coventry City – Chelsea',
+      '<p>Pełne relacje z Premier League. Sprawdź także: <a href="https://bbc.co.uk/sport/football/liverpool">Liverpool</a> walczy o tytuł.</p>'
+    ),
+    'Chelsea'
+  );
+
+  assert.equal(
+    detectClubTag(
+      'Coventry City – Chelsea',
+      'Liverpool news and latest Premier League table updates in footer text.'
+    ),
+    'Chelsea'
+  );
+
+  // Falls back to first 100 chars of cleaned summary ONLY when no club appears in headline
+  assert.equal(
+    detectClubTag(
+      'Kluczowa kontuzja tuż przed hitowym weekendem',
+      '<p>Arsenal potwierdził, że podstawowy skrzydłowy będzie gotowy na niedzielny mecz.</p>'
+    ),
+    'Arsenal'
+  );
+
+  // Never matches club hidden inside <a href> or past the first 100 chars of summary
+  const longPrefix = 'A'.repeat(120);
+  assert.equal(
+    detectClubTag(
+      'Wielkie emocje w kolejce ligowej',
+      `<a href="https://example.com/liverpool">Link</a> ${longPrefix} Liverpool`
+    ),
+    'Piłka Europejska'
+  );
+});
+
+test('photoResolver upgrades BBC/Guardian/Sky/ESPN URLs to HD and parses PNG/JPEG/WebP dimensions in pure TS', () => {
+  assert.equal(
+    upgradePhotoUrlToHd('https://ichef.bbci.co.uk/news/240/cpsprodpb/test.jpg'),
+    'https://ichef.bbci.co.uk/news/1024/cpsprodpb/test.jpg'
+  );
+  assert.equal(
+    upgradePhotoUrlToHd('https://ichef.bbci.co.uk/ace/standard/480/cpsprodpb/test.jpg'),
+    'https://ichef.bbci.co.uk/ace/standard/1024/cpsprodpb/test.jpg'
+  );
+  assert.equal(
+    upgradePhotoUrlToHd('https://i.guim.co.uk/img/media/abc/master/3000.jpg?width=465&quality=45&s=123'),
+    'https://i.guim.co.uk/img/media/abc/master/3000.jpg?width=1200&quality=85&s=123'
+  );
+  assert.equal(
+    upgradePhotoUrlToHd('https://e0.365dm.com/26/12/384x216/skysports-chelsea.jpg'),
+    'https://e0.365dm.com/26/12/1600x900/skysports-chelsea.jpg'
+  );
+  const espnUpgraded = new URL(
+    upgradePhotoUrlToHd('https://a.espncdn.com/combiner/i?img=/photo/test.jpg&w=400')
+  );
+  assert.equal(espnUpgraded.searchParams.get('w'), '1200');
+  assert.equal(espnUpgraded.searchParams.get('img'), '/photo/test.jpg');
+
+  // Minimal PNG header (1200x800)
+  const pngHeader = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngHeader, 0);
+  pngHeader.write('IHDR', 12, 'ascii');
+  pngHeader.writeUInt32BE(1200, 16);
+  pngHeader.writeUInt32BE(800, 20);
+  assert.deepEqual(readImageDimensions(pngHeader), { width: 1200, height: 800 });
+
+  // Minimal JPEG header with SOF0 (1024x576)
+  const jpegHeader = Buffer.from([
+    0xff, 0xd8, // SOI
+    0xff, 0xc0, // SOF0
+    0x00, 0x0b, // length = 11
+    0x08, // precision
+    0x02, 0x40, // height = 576
+    0x04, 0x00, // width = 1024
+    0x03, 0x01, 0x11, 0x00,
+  ]);
+  assert.deepEqual(readImageDimensions(jpegHeader), { width: 1024, height: 576 });
+
+  // Minimal WebP VP8X header (1600x900 -> stored as width-1, height-1 in 24-bit LE)
+  const webpHeader = Buffer.alloc(30);
+  webpHeader.write('RIFF', 0, 'ascii');
+  webpHeader.write('WEBP', 8, 'ascii');
+  webpHeader.write('VP8X', 12, 'ascii');
+  const wMinus1 = 1600 - 1;
+  const hMinus1 = 900 - 1;
+  webpHeader[24] = wMinus1 & 0xff;
+  webpHeader[25] = (wMinus1 >> 8) & 0xff;
+  webpHeader[26] = (wMinus1 >> 16) & 0xff;
+  webpHeader[27] = hMinus1 & 0xff;
+  webpHeader[28] = (hMinus1 >> 8) & 0xff;
+  webpHeader[29] = (hMinus1 >> 16) & 0xff;
+  assert.deepEqual(readImageDimensions(webpHeader), { width: 1600, height: 900 });
+});
+
+test('normalizePolishFootballPhrases fixes literal football translations and buildDaily4OgImageUrls keeps articleUrl alongside img', () => {
+  assert.equal(
+    normalizePolishFootballPhrases('Joao Pedro zaczyna grać w Chelsea, a Palmer jest nieobecny podczas meczu'),
+    'Joao Pedro w pierwszym składzie Chelsea, a Palmer poza kadrą na mecz'
+  );
+  assert.equal(
+    normalizePolishFootballPhrases('Napastnik kompletuje klinicznego hat-tricka po przebiciu przez pomocnika'),
+    'Napastnik kompletuje skutecznego hat-tricka po podaniu pomocnika'
+  );
+  assert.equal(
+    normalizePolishFootballPhrases('"Och, wrócił, wszystko w porządku!" – Trener potwierdza powrót gwiazdy na mecz'),
+    'Trener potwierdza powrót gwiazdy na mecz'
+  );
+
+  // Minor regional league detection & cap
+  assert.equal(
+    isMinorRegionalStory({ title: 'Hearts beat Aberdeen in Scottish Premiership clash' }),
+    true
+  );
+  assert.equal(
+    isMinorRegionalStory({ title: 'Celtic face Bayern Munich in Champions League knockout' }),
+    false
+  );
+
+  // Daily4 Slide 2 URL includes BOTH i1 and u1 so api/og can fallback to og:image on low-res thumbnails
+  const urls = buildDaily4OgImageUrls({
+    dateLabel: '27.12.2026',
+    stories: [
+      { title: 'Hero 1', club: 'Chelsea', img: 'https://ichef.bbci.co.uk/news/1024/1.jpg', articleUrl: 'https://bbc.co.uk/1' },
+      { title: 'Box 2', club: 'Arsenal', img: 'https://ichef.bbci.co.uk/news/240/2.jpg', articleUrl: 'https://bbc.co.uk/2' },
+    ],
+  });
+  assert.ok(urls[1].includes('i1='));
+  assert.ok(urls[1].includes('u1='));
+});
+
 
 
 

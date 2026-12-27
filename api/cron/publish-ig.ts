@@ -2,6 +2,7 @@ import {
   timingSafeStringEqual,
   verifyAdminRequest,
 } from '../_lib/adminAuth.js';
+import { stripAllHtml } from '../_lib/htmlSanitizer.js';
 import {
   buildDaily4Caption,
   buildDaily4OgImageUrls,
@@ -14,13 +15,19 @@ import {
   cleanRssText,
   computeArticleImpactScore,
   curateTopNews,
+  detectClubTag,
   isHighQualityArticle,
+  isMinorRegionalStory,
   isStrictlyMensFootball,
 } from '../_lib/newsFilter.js';
 import {
+  MIN_HERO_PHOTO_WIDTH,
+  probePhotoDimensions,
+} from '../_lib/photoResolver.js';
+import {
   ensurePolish,
-  ensurePolishBatch,
   fitCleanText,
+  rewriteNewsToPolishBatch,
   truncateWords,
 } from '../_lib/translatePl.js';
 import { INSTAGRAM_HANDLE, sanitizeTikTokCaption } from '../../config/brand.js';
@@ -77,36 +84,6 @@ const ESPN_LEAGUES: Array<{ slug: string; name: string; weight: number }> = [
 const TRANSFER_RE =
   /\b(transfer|transfers|sign|signing|signed|deal|bid|offer|loan|contract|clause|target|linked|join|joins|fabrizio|romano|here we go|oficjalnie|transfery|kontrakt|wypożycz)\b/i;
 
-const MAJOR_CLUBS = [
-  'Real Madrid',
-  'Barcelona',
-  'Manchester City',
-  'Arsenal',
-  'Liverpool',
-  'Manchester United',
-  'Chelsea',
-  'Bayern Munich',
-  'Bayern',
-  'Borussia Dortmund',
-  'Inter Milan',
-  'Inter',
-  'AC Milan',
-  'Juventus',
-  'Napoli',
-  'PSG',
-  'Paris Saint-Germain',
-  'Atletico Madrid',
-  'Tottenham',
-  'Newcastle',
-  'Aston Villa',
-  'Leverkusen',
-  'Legia Warszawa',
-  'Lech Poznań',
-  'Raków Częstochowa',
-  'Jagiellonia',
-  'Polska',
-];
-
 function getTodayPolishDate(): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Warsaw',
@@ -134,7 +111,7 @@ function getHeader(
 }
 
 function normalizeForMatch(text: string): string {
-  return text
+  return stripAllHtml(text)
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -142,14 +119,6 @@ function normalizeForMatch(text: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function detectClub(text: string): string {
-  const lower = text.toLowerCase();
-  for (const club of MAJOR_CLUBS) {
-    if (lower.includes(club.toLowerCase())) return club;
-  }
-  return 'Piłka Europejska';
 }
 
 function extractBestImageUrl(rawItem: string): string | undefined {
@@ -229,7 +198,8 @@ async function fetchRssCandidates(): Promise<CandidateStory[]> {
 
           const combined = `${title} ${subtitle}`;
           const isTransfer = TRANSFER_RE.test(combined);
-          const club = detectClub(combined);
+          // Strictly detect club tag from cleaned headline first, then first 100 chars of cleaned summary
+          const club = detectClubTag(title, subtitle);
 
           items.push({
             title,
@@ -290,8 +260,8 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
           const comp = ev.competitions?.[0];
           const home = comp?.competitors?.find((c) => c.homeAway === 'home');
           const away = comp?.competitors?.find((c) => c.homeAway === 'away');
-          const homeName = home?.team?.displayName || '';
-          const awayName = away?.team?.displayName || '';
+          const homeName = stripAllHtml(home?.team?.displayName || '');
+          const awayName = stripAllHtml(away?.team?.displayName || '');
           if (!homeName || !awayName) continue;
           if (!isStrictlyMensFootball({ title: `${homeName} ${awayName}`, category: league.name })) {
             continue;
@@ -308,7 +278,7 @@ async function fetchEspnMatchBackfill(): Promise<CandidateStory[]> {
           const matchDesc = [
             league.name,
             kickoffStr ? `Początek o ${kickoffStr}` : null,
-            'Składy, forma i statystyki na żywo w serwisie VeloGoal.',
+            'Składy, forma i pełne statystyki przedmeczowe w serwisie VeloGoal.',
           ]
             .filter(Boolean)
             .join(' · ');
@@ -351,9 +321,19 @@ function isLikelyTeamCrestUrl(img?: string): boolean {
 function selectTopSevenDistinctStories(candidates: CandidateStory[]): CandidateStory[] {
   const chosen: CandidateStory[] = [];
   const usedClubs = new Set<string>();
+  let minorLeagueCount = 0;
+  const MAX_MINOR_LEAGUE_STORIES = 1;
 
-  const tryPick = (cand: CandidateStory, enforceUniqueClub: boolean): boolean => {
+  const tryPick = (
+    cand: CandidateStory,
+    enforceUniqueClub: boolean,
+    enforceMinorCap = true
+  ): boolean => {
     if (chosen.some((existing) => areNearDuplicateStories(existing, cand))) return false;
+    const isMinor = isMinorRegionalStory(cand);
+    if (enforceMinorCap && isMinor && minorLeagueCount >= MAX_MINOR_LEAGUE_STORIES) {
+      return false;
+    }
     const clubKey = normalizeForMatch(cand.club);
     if (
       enforceUniqueClub &&
@@ -364,41 +344,113 @@ function selectTopSevenDistinctStories(candidates: CandidateStory[]): CandidateS
       return false;
     }
     chosen.push(cand);
+    if (isMinor) minorLeagueCount += 1;
     if (clubKey && clubKey !== 'pilka europejska') usedClubs.add(clubKey);
     return true;
   };
 
-  // Slot #1 MUST have a valid HD photo (prefer editorial photo over team crest)
+  // Slot #1 MUST have a valid HD editorial photo (strongly prefer major-league over minor-league)
+  const heroMajorEditorial = candidates.find(
+    (c) => hasValidHdPhoto(c.img) && !isLikelyTeamCrestUrl(c.img) && !isMinorRegionalStory(c)
+  );
   const heroEditorial = candidates.find(
     (c) => hasValidHdPhoto(c.img) && !isLikelyTeamCrestUrl(c.img)
   );
   const heroFallback = candidates.find((c) => hasValidHdPhoto(c.img));
-  const heroPick = heroEditorial || heroFallback || candidates[0];
+  const heroPick = heroMajorEditorial || heroEditorial || heroFallback || candidates[0];
   if (heroPick) {
-    tryPick(heroPick, false);
+    tryPick(heroPick, false, false);
   }
 
-  // Pass 1: Prefer distinct clubs + real images
+  // Pass 1: Prefer distinct clubs + real images + max 1 minor-league story
   for (const cand of candidates) {
     if (chosen.length >= 7) break;
     if (!hasValidHdPhoto(cand.img)) continue;
-    tryPick(cand, true);
+    tryPick(cand, true, true);
   }
 
-  // Pass 2: Distinct topics with real images (allow repeating club if needed)
+  // Pass 2: Distinct topics with real images (allow repeating club, still cap minor-league <= 1)
   for (const cand of candidates) {
     if (chosen.length >= 7) break;
     if (!hasValidHdPhoto(cand.img)) continue;
-    tryPick(cand, false);
+    tryPick(cand, false, true);
   }
 
-  // Pass 3: Distinct topics even without image (Slides 2 & 3 render crisp club-accent badges)
+  // Pass 3: Distinct topics even without image (still cap minor-league <= 1)
   for (const cand of candidates) {
     if (chosen.length >= 7) break;
-    tryPick(cand, false);
+    tryPick(cand, false, true);
+  }
+
+  // Pass 4: Last-resort fill if fewer than 7 stories exist overall
+  for (const cand of candidates) {
+    if (chosen.length >= 7) break;
+    tryPick(cand, false, false);
   }
 
   return chosen.slice(0, 7);
+}
+
+/**
+ * Verifies real image pixel dimensions (`>= 800px` wide) for Slide 1 full-bleed WOW cover.
+ * If Story #1 lacks a real `>= 800px` HD photo, promotes the highest-ranked story that DOES
+ * have a sharp `>= 800px` photo to Slide 1, and updates story `img` fields to verified HD URLs.
+ */
+async function ensureSharpHeroStoryFirst(selected: CandidateStory[]): Promise<CandidateStory[]> {
+  if (selected.length === 0) return selected;
+
+  const probes = await Promise.all(
+    selected.map((story) =>
+      story.img || story.articleUrl
+        ? probePhotoDimensions(story.img, story.articleUrl, {
+            minWidth: MIN_HERO_PHOTO_WIDTH,
+            timeoutMs: 2400,
+          })
+        : Promise.resolve(null)
+    )
+  );
+
+  // Update each story with its verified HD resolvedUrl (e.g. upgraded CDN or og:image)
+  const enriched = selected.map((story, idx) => {
+    const probe = probes[idx];
+    if (probe?.resolvedUrl) {
+      return { ...story, img: probe.resolvedUrl, imageUrl: probe.resolvedUrl };
+    }
+    return story;
+  });
+
+  const isSharpHero = (idx: number): boolean => {
+    const probe = probes[idx];
+    return Boolean(
+      probe &&
+        probe.width >= MIN_HERO_PHOTO_WIDTH &&
+        !isLikelyTeamCrestUrl(probe.resolvedUrl)
+    );
+  };
+
+  if (isSharpHero(0)) {
+    return enriched;
+  }
+
+  // Prefer promoting the highest-ranked non-minor-league story with a sharp >= 800px photo
+  let promoteIdx = enriched.findIndex(
+    (st, idx) => idx > 0 && isSharpHero(idx) && !isMinorRegionalStory(st)
+  );
+  if (promoteIdx === -1) {
+    promoteIdx = enriched.findIndex((_st, idx) => idx > 0 && isSharpHero(idx));
+  }
+
+  if (promoteIdx > 0) {
+    const promoted = enriched[promoteIdx];
+    const reordered = [
+      promoted,
+      ...enriched.slice(0, promoteIdx),
+      ...enriched.slice(promoteIdx + 1),
+    ];
+    return reordered;
+  }
+
+  return enriched;
 }
 
 function parseRequestBody(raw: unknown): Record<string, unknown> {
@@ -420,14 +472,16 @@ function extractCustomStoriesFromBody(body: Record<string, unknown>): Daily4Stor
   for (const raw of body.stories.slice(0, 7)) {
     if (!raw || typeof raw !== 'object') continue;
     const obj = raw as Record<string, unknown>;
-    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
-    const description =
-      (typeof obj.description === 'string' ? obj.description.trim() : '') ||
-      (typeof obj.subtitle === 'string' ? obj.subtitle.trim() : '');
-    const club =
-      (typeof obj.club === 'string' ? obj.club.trim() : '') ||
-      (typeof obj.clubName === 'string' ? obj.clubName.trim() : '') ||
-      'Piłka Europejska';
+    const title = stripAllHtml(typeof obj.title === 'string' ? obj.title : '');
+    const description = stripAllHtml(
+      (typeof obj.description === 'string' ? obj.description : '') ||
+        (typeof obj.subtitle === 'string' ? obj.subtitle : '')
+    );
+    const explicitClub = stripAllHtml(
+      (typeof obj.club === 'string' ? obj.club : '') ||
+        (typeof obj.clubName === 'string' ? obj.clubName : '')
+    );
+    const club = explicitClub || detectClubTag(title, description);
     const img =
       (typeof obj.img === 'string' ? obj.img.trim() : '') ||
       (typeof obj.imageUrl === 'string' ? obj.imageUrl.trim() : '') ||
@@ -443,7 +497,7 @@ function extractCustomStoriesFromBody(body: Record<string, unknown>): Daily4Stor
     if (!title) continue;
     parsed.push({
       title,
-      description: description || title,
+      description,
       club,
       img,
       articleUrl,
@@ -537,8 +591,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         pool = curateTopNews([...rssCandidates, ...matchBackfill]);
       }
 
-      const selected = selectTopSevenDistinctStories(pool);
-      if (selected.length < 7) {
+      const initialSelected = selectTopSevenDistinctStories(pool);
+      if (initialSelected.length < 7) {
         res.status(503).json({
           ok: false,
           error:
@@ -547,41 +601,44 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
+      // Enforce real >= 800px HD cover photo for Slide 1 (promote sharpest story if #1 lacks HD)
+      const selected = await ensureSharpHeroStoryFirst(initialSelected);
+
       rawSeven = selected.map((item) => ({
-        title: item.title,
-        description:
-          item.description ||
-          item.subtitle ||
-          'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.',
-        club: item.club,
+        title: stripAllHtml(item.title),
+        description: stripAllHtml(item.description || item.subtitle || ''),
+        club: stripAllHtml(item.club),
         img: item.img,
         articleUrl: item.articleUrl,
         sourceName: item.sourceName,
       }));
     }
 
-    // Translate all 7 headlines + concise descriptions to natural Polish in parallel via ensurePolishBatch
-    const batchInputs: string[] = [];
-    for (const st of rawSeven) {
-      batchInputs.push(st.title);
-      batchInputs.push(st.description || st.subtitle || '');
-    }
-    const batchTranslated = await ensurePolishBatch(batchInputs, { concurrency: 6 });
+    // Rewrite/translate all 7 stories to crisp, journalistic Polish (Gemini 2.5 Flash batch + normalized fallback)
+    const rewritten = await rewriteNewsToPolishBatch(
+      rawSeven.map((st) => ({
+        title: st.title,
+        description: st.description || st.subtitle || '',
+        club: st.club,
+        sourceName: st.sourceName,
+      }))
+    );
 
     const translatedStories: Daily4StoryInput[] = rawSeven.map((item, idx) => {
-      const plTitleRaw = batchTranslated[idx * 2] || item.title;
-      const plDescRaw = batchTranslated[idx * 2 + 1] || item.description || '';
+      const edited = rewritten[idx];
       const isHero = idx === 0;
-      const title = fitCleanText(plTitleRaw || item.title, isHero ? 110 : 74);
+      const cleanTitle = stripAllHtml(edited?.title || item.title);
+      const cleanDesc = stripAllHtml(edited?.description || item.description || '');
+      const title = fitCleanText(cleanTitle || item.title, isHero ? 110 : 96);
       const description = fitCleanText(
-        plDescRaw || 'Najważniejsze szczegóły i statystyki czekają na VeloGoal.',
-        isHero ? 125 : 116
+        cleanDesc || 'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.',
+        isHero ? 125 : 118
       );
       return {
         title,
         description,
         subtitle: description,
-        club: truncateWords(item.club || 'Piłka Europejska', isHero ? 28 : 26),
+        club: truncateWords(stripAllHtml(item.club || 'Piłka Europejska'), isHero ? 28 : 26),
         img: item.img,
         articleUrl: item.articleUrl,
         accent: item.accent,
@@ -595,12 +652,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       handle: INSTAGRAM_HANDLE,
     });
 
-    const caption = customCaptionRaw
+    const rawCaption = customCaptionRaw
       ? sanitizeTikTokCaption(await ensurePolish(customCaptionRaw))
       : buildDaily4Caption({
           dateLabel: todayPl,
           stories: translatedStories,
         });
+    const caption = rawCaption.replace(/[<>]/g, '');
 
     const publishResult = await publishInstagramCarousel({
       imageUrls,

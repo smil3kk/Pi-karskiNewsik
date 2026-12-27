@@ -1,7 +1,16 @@
 import { INSTAGRAM_HANDLE, SITE_DOMAIN, TIKTOK_NAME } from '../config/brand.js';
 import { resolveClubAccentHex } from '../src/utils/clubColors.js';
-import { resolveBestPhotoDataUri } from './_lib/photoResolver.js';
+import { stripAllHtml } from './_lib/htmlSanitizer.js';
+import {
+  MIN_BOX_THUMB_WIDTH,
+  MIN_HERO_PHOTO_WIDTH,
+  resolveBestPhotoDataUri,
+} from './_lib/photoResolver.js';
 import { fitCleanText, truncateWords } from './_lib/translatePl.js';
+
+function cleanOgText(raw: string, maxChars: number): string {
+  return fitCleanText(stripAllHtml(raw || ''), maxChars).replace(/[<>]/g, '').trim();
+}
 
 const WIDTH = 1080;
 const HEIGHT = 1350;
@@ -1896,8 +1905,9 @@ function buildArrowDownCircleIcon(size = 28): VNode {
 function getDaily4HeroHeadlineSize(text: string): number {
   const len = text.trim().length;
   if (len <= 40) return 64;
-  if (len <= 68) return 54;
-  return 46;
+  if (len <= 64) return 54;
+  if (len <= 88) return 46;
+  return 40;
 }
 
 function resolveDaily4Accent(
@@ -1911,7 +1921,7 @@ function resolveDaily4Accent(
 }
 
 function buildClubMonogram(club: string): string {
-  const cleaned = (club || '')
+  const cleaned = stripAllHtml(club || '')
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .trim();
   if (!cleaned) return 'VG';
@@ -1964,9 +1974,9 @@ function normalizeJsonDaily4Item(raw: unknown): Daily4BoxItemInput | null {
     }
     return '';
   };
-  const title = pickStr('title', 't', 'headline');
-  const description = pickStr('description', 'd', 'desc', 'subtitle', 'summary', 'body');
-  const club = pickStr('club', 'c', 'tag', 'league', 'category') || 'PIŁKA NOŻNA';
+  const title = stripAllHtml(pickStr('title', 't', 'headline'));
+  const description = stripAllHtml(pickStr('description', 'd', 'desc', 'subtitle', 'summary', 'body'));
+  const club = stripAllHtml(pickStr('club', 'c', 'tag', 'league', 'category')) || 'PIŁKA NOŻNA';
   const img = pickStr('img', 'i', 'image', 'imageUrl', 'photo');
   const articleUrl = pickStr('articleUrl', 'u', 'url', 'link');
   const accent = pickStr('accent', 'a', 'color');
@@ -2003,23 +2013,23 @@ function parseDaily4JsonItems(searchParams: URLSearchParams): Daily4BoxItemInput
 function parseDaily4IndexedItems(searchParams: URLSearchParams): Daily4BoxItemInput[] {
   const out: Daily4BoxItemInput[] = [];
   for (const idx of [1, 2, 3]) {
-    const title = (
+    const title = stripAllHtml(
       searchParams.get(`t${idx}`) ||
       searchParams.get(`title${idx}`) ||
       ''
-    ).trim();
-    const description = (
+    );
+    const description = stripAllHtml(
       searchParams.get(`d${idx}`) ||
       searchParams.get(`desc${idx}`) ||
       searchParams.get(`description${idx}`) ||
       ''
-    ).trim();
-    const club = (
+    );
+    const club = stripAllHtml(
       searchParams.get(`c${idx}`) ||
       searchParams.get(`club${idx}`) ||
       searchParams.get(`tag${idx}`) ||
       ''
-    ).trim();
+    );
     const img = (
       searchParams.get(`i${idx}`) ||
       searchParams.get(`img${idx}`) ||
@@ -2152,12 +2162,12 @@ function buildDaily4BottomBar(handle: string, swipeLabel: string): VNode {
  */
 function buildDaily4Slide1VNode(params: Daily4RenderParams): VNode {
   const accent = params.heroAccentHex;
-  const headline = fitCleanText(params.heroTitle, 110);
+  const headline = cleanOgText(params.heroTitle, 110);
   const headlineFontSize = getDaily4HeroHeadlineSize(headline);
-  const subline = fitCleanText(params.heroSub, 125);
+  const subline = cleanOgText(params.heroSub, 125);
   const subFontSize = subline.length > 95 ? 25 : 27;
-  const clubLabel = fitCleanText(params.heroClub || 'PIŁKA NOŻNA', 28).toUpperCase();
-  const badgeText = fitCleanText(
+  const clubLabel = cleanOgText(params.heroClub || 'PIŁKA NOŻNA', 28).toUpperCase();
+  const badgeText = cleanOgText(
     params.heroBadge.replace(/^🔥\s*/u, '') || 'TEMAT DNIA',
     22
   ).toUpperCase();
@@ -2463,7 +2473,7 @@ function buildDaily4Slide1VNode(params: Daily4RenderParams): VNode {
 function buildDaily4ThumbnailBox(item: Daily4BoxItemResolved): VNode {
   const accent = item.accentHex;
   const monogram = buildClubMonogram(item.club);
-  const shortClub = fitCleanText(item.club || 'VELOGOAL', 16).toUpperCase();
+  const shortClub = cleanOgText(item.club || 'VELOGOAL', 16).toUpperCase();
 
   return el(
     'div',
@@ -2621,11 +2631,12 @@ function buildDaily4ThumbnailBox(item: Daily4BoxItemResolved): VNode {
 
 function buildDaily4BoxCard(item: Daily4BoxItemResolved): VNode {
   const accent = item.accentHex;
-  const tagLabel = fitCleanText(item.club || 'PIŁKA NOŻNA', 26).toUpperCase();
-  const headline = fitCleanText(item.title, 74);
-  const headlineSize = headline.length > 52 ? 28 : 30;
-  const summary = fitCleanText(item.description, 116);
-  const summarySize = summary.length > 96 ? 21 : 22;
+  const tagLabel = cleanOgText(item.club || 'PIŁKA NOŻNA', 26).toUpperCase();
+  const headline = cleanOgText(item.title, 96);
+  const headlineSize =
+    headline.length <= 46 ? 30 : headline.length <= 66 ? 27 : headline.length <= 82 ? 24 : 22;
+  const summary = cleanOgText(item.description, 122);
+  const summarySize = summary.length <= 88 ? 22 : summary.length <= 108 ? 20 : 19;
 
   return el(
     'div',
@@ -3278,12 +3289,13 @@ function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
       .slice(0, 3)
       .map((item, idx) => {
         const y = 210 + idx * 320;
-        const titleLines = wrapTextLines(fitCleanText(item.title, 74), 34, 2);
-        const descLines = wrapTextLines(fitCleanText(item.description, 116), 48, 2);
+        const cleanClub = cleanOgText(item.club || 'PIŁKA NOŻNA', 26).toUpperCase();
+        const titleLines = wrapTextLines(cleanOgText(item.title, 96), 36, 3);
+        const descLines = wrapTextLines(cleanOgText(item.description, 122), 48, 2);
         return `
   <rect x="60" y="${y}" width="${WIDTH - 120}" height="292" rx="24" fill="rgba(15,20,34,0.9)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
   <rect x="60" y="${y}" width="6" height="292" rx="3" fill="${item.accentHex}"/>
-  <text x="96" y="${y + 52}" fill="${item.accentHex}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(`${item.numberLabel} · ${item.club.toUpperCase()}`)}</text>
+  <text x="96" y="${y + 52}" fill="${item.accentHex}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(`${item.numberLabel} · ${cleanClub}`)}</text>
   ${titleLines
     .map(
       (line, li) =>
@@ -3314,11 +3326,12 @@ function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
   const headline =
     params.slide === 4
       ? 'Który temat dzisiaj najmocniejszy?'
-      : fitCleanText(params.heroTitle, 110);
+      : cleanOgText(params.heroTitle, 110);
   const sub =
     params.slide === 4
       ? `Napisz numer (1–7) w komentarzu · ${SITE_DOMAIN} · ${INSTAGRAM_HANDLE} · ${TIKTOK_NAME}`
-      : fitCleanText(params.heroSub, 125);
+      : cleanOgText(params.heroSub, 125);
+  const heroClubClean = cleanOgText(params.heroClub || 'PIŁKA NOŻNA', 28).toUpperCase();
   const titleLines = wrapTextLines(headline, 24, 4);
   const subLines = wrapTextLines(sub, 42, 3);
   const subY = 560 + titleLines.length * 70 + 42;
@@ -3328,7 +3341,7 @@ function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
   <rect x="26" y="26" width="${WIDTH - 52}" height="${HEIGHT - 52}" rx="32" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
   <text x="64" y="108" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="36" font-weight="800">VELOGOAL</text>
   <text x="1016" y="108" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${counterLabel}</text>
-  <text x="64" y="486" fill="${accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(params.slide === 4 ? 'SERWIS PIŁKARSKI NA ŻYWO' : `${params.heroClub.toUpperCase()} · ${params.dateLabel}`)}</text>
+  <text x="64" y="486" fill="${accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(params.slide === 4 ? 'SERWIS PIŁKARSKI NA ŻYWO' : `${heroClubClean} · ${params.dateLabel}`)}</text>
   ${titleLines
     .map(
       (line, idx) =>
@@ -5675,18 +5688,18 @@ export default async function handler(
           ? parsedNum
           : defaultNumByType[slideType];
 
-      const dateLabel = fitCleanText(
+      const dateLabel = cleanOgText(
         searchParams.get('date') || getTodayPolishDate(),
         16
       );
       const handle = normalizeHandle(
-        searchParams.get('handle') || INSTAGRAM_HANDLE
+        stripAllHtml(searchParams.get('handle') || INSTAGRAM_HANDLE)
       );
-      const club = fitCleanText(
+      const club = cleanOgText(
         searchParams.get('club') || searchParams.get('tag') || 'PIŁKA NOŻNA',
         28
       );
-      const title = fitCleanText(
+      const title = cleanOgText(
         searchParams.get('title') ||
           searchParams.get('headline') ||
           searchParams.get('player') ||
@@ -5697,11 +5710,11 @@ export default async function handler(
               : 'Najważniejszy temat piłkarski dnia'),
         112
       );
-      const subtitle = fitCleanText(
+      const subtitle = cleanOgText(
         searchParams.get('subtitle') || searchParams.get('sub') || '',
         140
       );
-      const description = fitCleanText(
+      const description = cleanOgText(
         searchParams.get('description') ||
           searchParams.get('body') ||
           searchParams.get('summary') ||
@@ -5709,41 +5722,41 @@ export default async function handler(
           '',
         300
       );
-      const badge = fitCleanText(
+      const badge = cleanOgText(
         searchParams.get('badge') ||
           searchParams.get('category') ||
           (slideType === 'cover' ? '🔥 TEMAT DNIA' : '🔥 TEMAT'),
         26
       );
-      const sourceName = fitCleanText(searchParams.get('source') || '', 36);
-      const fromClub = fitCleanText(
+      const sourceName = cleanOgText(searchParams.get('source') || '', 36);
+      const fromClub = cleanOgText(
         searchParams.get('from') ||
           searchParams.get('clubFrom') ||
           searchParams.get('fromClub') ||
           'OBECNY KLUB',
         24
       );
-      const toClub = fitCleanText(
+      const toClub = cleanOgText(
         searchParams.get('to') ||
           searchParams.get('clubTo') ||
           searchParams.get('toClub') ||
           'NOWY KLUB',
         24
       );
-      const fee = fitCleanText(
+      const fee = cleanOgText(
         searchParams.get('fee') ||
           searchParams.get('price') ||
           searchParams.get('value') ||
           '',
         22
       );
-      const transferStatus = fitCleanText(
+      const transferStatus = cleanOgText(
         searchParams.get('status') ||
           searchParams.get('badge') ||
           'GORĄCA PLOTKA',
         24
       );
-      const question = fitCleanText(
+      const question = cleanOgText(
         searchParams.get('question') ||
           'Który temat dzisiaj najmocniejszy? Daj znać w komentarzu',
         120
@@ -5791,6 +5804,7 @@ export default async function handler(
           variant: 'cover',
           width: targetPhotoWidth,
           height: targetPhotoHeight,
+          minWidth: slideType === 'cover' ? MIN_HERO_PHOTO_WIDTH : MIN_BOX_THUMB_WIDTH,
         });
       }
 
@@ -5949,12 +5963,12 @@ export default async function handler(
     // Flagship 4-slide "Podsumowanie 7 Newsów" Daily Roundup Engine (1080x1350px 4:5)
     if (rawMode === 'daily4') {
       const dailySlide = parseDaily4SlideNum(searchParams.get('slide') || '1');
-      const dateLabel = fitCleanText(
+      const dateLabel = cleanOgText(
         searchParams.get('date') || getTodayPolishDate(),
         16
       );
       const handle = normalizeHandle(
-        searchParams.get('handle') || INSTAGRAM_HANDLE
+        stripAllHtml(searchParams.get('handle') || INSTAGRAM_HANDLE)
       );
 
       let sharpModule: (typeof import('sharp'))['default'] | null = null;
@@ -5967,14 +5981,14 @@ export default async function handler(
       // Slide 1 hero params (accept direct params, t1/d1/c1/i1, or items[0])
       const jsonItemsForHero = dailySlide === 1 ? parseDaily4JsonItems(searchParams) : [];
       const firstJsonItem = jsonItemsForHero[0];
-      const heroTitle = fitCleanText(
+      const heroTitle = cleanOgText(
         searchParams.get('title') ||
           searchParams.get('t1') ||
           firstJsonItem?.title ||
           'Najważniejszy temat piłkarski dnia',
         110
       );
-      const heroSub = fitCleanText(
+      const heroSub = cleanOgText(
         searchParams.get('description') ||
           searchParams.get('subtitle') ||
           searchParams.get('sub') ||
@@ -5984,7 +5998,7 @@ export default async function handler(
           '',
         125
       );
-      const heroClub = fitCleanText(
+      const heroClub = cleanOgText(
         searchParams.get('club') ||
           searchParams.get('tag') ||
           searchParams.get('c1') ||
@@ -5992,7 +6006,7 @@ export default async function handler(
           'PIŁKA NOŻNA',
         28
       );
-      const heroBadge = fitCleanText(
+      const heroBadge = cleanOgText(
         searchParams.get('badge') || 'TEMAT DNIA',
         22
       );
@@ -6020,11 +6034,12 @@ export default async function handler(
             variant: 'cover',
             width: WIDTH,
             height: HEIGHT,
+            minWidth: MIN_HERO_PHOTO_WIDTH,
           }
         );
       }
 
-      // Slides 2 & 3: resolve 3 small thumbnails in parallel (2.5s timeout each)
+      // Slides 2 & 3: resolve 3 crisp thumbnails in parallel (minWidth >= 360px, with og:image fallback)
       let resolvedBoxItems: Daily4BoxItemResolved[] = [];
       if (dailySlide === 2 || dailySlide === 3) {
         const rawBoxItems = extractDaily4BoxItemsForSlide(searchParams, dailySlide);
@@ -6032,23 +6047,30 @@ export default async function handler(
         resolvedBoxItems = await Promise.all(
           rawBoxItems.map(async (item, idx) => {
             const numberLabel = String(startNumber + idx).padStart(2, '0');
-            const accentHex = resolveDaily4Accent(item.club, item.title, item.accent);
+            const cleanItem: Daily4BoxItemInput = {
+              ...item,
+              title: cleanOgText(item.title, 96),
+              description: cleanOgText(item.description, 122),
+              club: cleanOgText(item.club || 'PIŁKA NOŻNA', 26),
+            };
+            const accentHex = resolveDaily4Accent(cleanItem.club, cleanItem.title, cleanItem.accent);
             const imageDataUri =
-              item.img || item.articleUrl
+              cleanItem.img || cleanItem.articleUrl
                 ? await withTimeout(
-                    resolveBestPhotoDataUri(item.img, item.articleUrl, {
+                    resolveBestPhotoDataUri(cleanItem.img, cleanItem.articleUrl, {
                       sharpModule,
                       variant: 'cover',
                       width: DAILY4_THUMB_WIDTH * 2,
                       height: DAILY4_THUMB_HEIGHT * 2,
+                      minWidth: MIN_BOX_THUMB_WIDTH,
                       timeoutMs: DAILY4_THUMB_TIMEOUT_MS,
                     }),
-                    DAILY4_THUMB_TIMEOUT_MS,
+                    DAILY4_THUMB_TIMEOUT_MS + 600,
                     null
                   )
                 : null;
             return {
-              ...item,
+              ...cleanItem,
               numberLabel,
               accentHex,
               imageDataUri,
@@ -6163,7 +6185,7 @@ export default async function handler(
             ? parsedNum
             : 2;
 
-    const dateLabel = fitCleanText(
+    const dateLabel = cleanOgText(
       searchParams.get('date') || getTodayPolishDate(),
       16
     );
@@ -6176,7 +6198,7 @@ export default async function handler(
     const accentHex = (searchParams.get('accent') || '').trim();
     const palette = getAccentPalette(type, accentHex);
 
-    const title = fitCleanText(
+    const title = cleanOgText(
       searchParams.get('title') || 'VeloGoal — Najważniejsze wiadomości piłkarskie',
       128
     );
@@ -6185,12 +6207,12 @@ export default async function handler(
       searchParams.get('body') ||
       searchParams.get('subtitle') ||
       '';
-    const description = fitCleanText(rawDescription, 460);
-    const sourceName = fitCleanText(searchParams.get('source') || '', 44);
-    const badge = fitCleanText(searchParams.get('badge') || palette.defaultBadge, 24);
-    const club = fitCleanText(searchParams.get('club') || 'VELOGOAL', 32);
-    const handle = normalizeHandle(searchParams.get('handle') || '@velogoal3k');
-    const question = fitCleanText(
+    const description = cleanOgText(rawDescription, 460);
+    const sourceName = cleanOgText(searchParams.get('source') || '', 44);
+    const badge = cleanOgText(searchParams.get('badge') || palette.defaultBadge, 24);
+    const club = cleanOgText(searchParams.get('club') || 'VELOGOAL', 32);
+    const handle = normalizeHandle(stripAllHtml(searchParams.get('handle') || '@velogoal3k'));
+    const question = cleanOgText(
       searchParams.get('question') || palette.defaultQuestion,
       130
     );
@@ -6218,6 +6240,7 @@ export default async function handler(
           variant: photoVariant,
           width: WIDTH,
           height: HEIGHT,
+          minWidth: photoVariant === 'cover' ? MIN_HERO_PHOTO_WIDTH : MIN_BOX_THUMB_WIDTH,
         })
       : null;
 

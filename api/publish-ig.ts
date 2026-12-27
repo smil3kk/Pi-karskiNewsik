@@ -1,4 +1,5 @@
 import { verifyAdminRequest } from './_lib/adminAuth.js';
+import { stripAllHtml } from './_lib/htmlSanitizer.js';
 import {
   buildCarouselOgImageUrls,
   buildPolishCaption,
@@ -65,26 +66,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const body = parseBody(req.body);
-    const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const rawTitle = stripAllHtml(typeof body.title === 'string' ? body.title : '');
     if (!rawTitle) {
       res.status(400).json({ ok: false, error: 'Brak wymaganego pola "title".' });
       return;
     }
 
-    const rawSubtitle = typeof body.subtitle === 'string' ? body.subtitle.trim() : '';
+    const rawSubtitle = stripAllHtml(typeof body.subtitle === 'string' ? body.subtitle : '');
     const rawDescription =
-      (typeof body.description === 'string' ? body.description.trim() : '') ||
-      (typeof body.body === 'string' ? body.body.trim() : '') ||
+      stripAllHtml(typeof body.description === 'string' ? body.description : '') ||
+      stripAllHtml(typeof body.body === 'string' ? body.body : '') ||
       rawSubtitle;
-    const rawBadge = typeof body.badge === 'string' ? body.badge.trim() : '';
-    const rawClub = typeof body.club === 'string' ? body.club.trim() : '';
-    const rawSourceName = typeof body.sourceName === 'string' ? body.sourceName.trim() : '';
+    const rawBadge = stripAllHtml(typeof body.badge === 'string' ? body.badge : '');
+    const rawClub = stripAllHtml(typeof body.club === 'string' ? body.club : '');
+    const rawSourceName = stripAllHtml(typeof body.sourceName === 'string' ? body.sourceName : '');
     const rawAccent = typeof body.accent === 'string' ? body.accent.trim() : '';
     const img = typeof body.img === 'string' ? body.img.trim() : '';
     const articleUrl =
       (typeof body.articleUrl === 'string' ? body.articleUrl.trim() : '') ||
       (typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '');
-    const rawQuestion = typeof body.question === 'string' ? body.question.trim() : '';
+    const rawQuestion = stripAllHtml(typeof body.question === 'string' ? body.question : '');
 
     const rawType = typeof body.type === 'string' ? body.type.toLowerCase() : 'news';
     const type: IgPostCategory | 'pick' =
@@ -93,7 +94,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         : 'news';
     const handle =
       typeof body.handle === 'string' && body.handle.trim()
-        ? body.handle.trim()
+        ? stripAllHtml(body.handle)
         : '@velogoal3k';
 
     const customCaption = typeof body.caption === 'string' ? body.caption.trim() : '';
@@ -107,15 +108,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         customCaption ? ensurePolish(customCaption) : Promise.resolve(''),
       ]);
 
-    const title = fitCleanText(plTitle || rawTitle, 125);
-    const description = fitCleanText(plDescription || plTitle || rawTitle, 450);
-    const subtitle = fitCleanText(plDescription || '', 180);
+    const title = fitCleanText(stripAllHtml(plTitle || rawTitle), 125);
+    const description = fitCleanText(stripAllHtml(plDescription || plTitle || rawTitle), 450);
+    const subtitle = fitCleanText(stripAllHtml(plDescription || ''), 180);
     const badge = truncateWords(rawBadge, 24);
     const club = truncateWords(rawClub, 32);
     const sourceName = truncateWords(rawSourceName, 44);
-    const question = fitCleanText(plQuestion, 130);
+    const question = fitCleanText(stripAllHtml(plQuestion), 130);
 
-    const caption =
+    const caption = (
       plCustomCaption ||
       buildPolishCaption({
         type,
@@ -124,7 +125,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         club,
         sourceName,
         question,
-      });
+      })
+    ).replace(/[<>]/g, '');
 
     const imageUrls = buildCarouselOgImageUrls({
       title,
