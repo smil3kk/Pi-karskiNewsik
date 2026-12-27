@@ -58,7 +58,7 @@ import { FootballSprintGame } from './FootballSprintGame';
 // Lazy-loaded 7 new game modules — keeps gamesExtendedData.ts strictly outside homepage & hub bundles
 const Top10Game = lazy(() => import('./Top10Game'));
 const LegacyGame = lazy(() => import('./LegacyGame'));
-const PlayerLinkGame = lazy(() => import('./PlayerLinkGame'));
+const LinkGame = lazy(() => import('./LinkGame'));
 const SquadSliceGame = lazy(() => import('./SquadSliceGame'));
 const TacticalIqGame = lazy(() => import('./TacticalIqGame'));
 const MemoryXiGame = lazy(() => import('./MemoryXiGame'));
@@ -259,7 +259,6 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     subtitleEn: 'Connect two stars via the shortest chain of shared clubs',
     tagPl: 'Połączenia',
     tagEn: 'Chain',
-    isComingSoon: true,
     icon: Link2,
     accentHex: '#BF5AF2',
     accentBgClass: 'bg-[#BF5AF2]/14 dark:bg-[#BF5AF2]/16',
@@ -600,7 +599,7 @@ export const GamesHubView = memo(function GamesHubView({
               />
             )}
             {activeGame.id === 'link' && (
-              <PlayerLinkGame
+              <LinkGame
                 lang={lang}
                 todayKey={todayKey}
                 onNotify={onNotify}
