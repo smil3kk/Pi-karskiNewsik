@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Activity,
   BarChart3,
   Check,
   ChevronDown,
   Flame,
+  LayoutGrid,
   Loader2,
   MapPin,
   Play,
@@ -12,7 +13,6 @@ import {
   RefreshCw,
   Share2,
   Sparkles,
-  Target,
   UserCheck,
   Users,
   X,
@@ -23,6 +23,7 @@ import type {
   MarketValuePick,
   MatchKeyEvent,
   MatchLineupPlayer,
+  MatchLineupsData,
   MatchLiveStatRow,
   MatchMathAnalytics,
   MatchPick,
@@ -62,14 +63,16 @@ import { QuickFanPoll } from '../ui/QuickFanPoll';
 import { SectionErrorBoundary } from '../ui/SectionErrorBoundary';
 import { isAbortError } from '../../utils/safeStorage';
 import { LeagueLogo } from '../LeagueLogo';
-import { MatchLineupsTab } from '../MatchLineupsTab';
-import { MatchTimelineTab } from '../MatchTimelineTab';
 import {
   PlayerProfileModal,
   type PlayerProfileSelection,
 } from '../PlayerProfileModal';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
+import { MatchCenterLineupPitch } from './MatchCenterLineupPitch';
+import { MatchCenterOverviewStrip } from './MatchCenterOverviewStrip';
+import { MatchCenterStatsBars } from './MatchCenterStatsBars';
+import { MatchCenterTimeline } from './MatchCenterTimeline';
 
 function formatIcsUtcStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
@@ -333,17 +336,23 @@ function extractSafeHighlightIframeSrc(embedHtml: string): string | null {
   return /^https:\/\/[a-z0-9.-]+\//i.test(src) ? src : null;
 }
 
-export type MatchSheetTab = 'timeline' | 'lineups' | 'stats' | 'picks';
+export type MatchSheetTab = 'overview' | 'timeline' | 'lineups' | 'stats' | 'picks';
+type MatchCenterTab = 'overview' | 'timeline' | 'lineups' | 'stats';
 
 function resolveDefaultSheetTab(
-  pick: MatchPick | null,
+  _pick: MatchPick | null,
   explicit?: MatchSheetTab
-): MatchSheetTab {
-  if (explicit) return explicit;
-  if (pick && (pick.matchState === 'in' || pick.matchState === 'post')) {
-    return 'timeline';
+): MatchCenterTab {
+  if (explicit === 'picks') return 'overview';
+  if (
+    explicit === 'overview' ||
+    explicit === 'timeline' ||
+    explicit === 'lineups' ||
+    explicit === 'stats'
+  ) {
+    return explicit;
   }
-  return 'lineups';
+  return 'overview';
 }
 
 function normalizePlayerLookupName(input?: string): string {
@@ -420,191 +429,32 @@ function getRatioBadgeClasses(tone: StreakTone): string {
 
 function SheetFormDots({
   form,
-  letters,
+  lang,
 }: {
   form: FormResult[];
-  letters: { W: string; D: string; L: string };
+  lang: Language;
 }) {
+  if (form.length === 0) return null;
   return (
     <div className="inline-flex items-center gap-0.5 sm:gap-1 shrink-0">
       {form.map((res, idx) => {
         const cls =
           res === 'W'
-            ? 'bg-[#30D158]/18 text-[#1C8D3E] dark:text-[#30D158] border-[#30D158]/40'
+            ? 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
             : res === 'D'
-              ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#515154] dark:text-[#A1A1AA] border-black/[0.08] dark:border-white/[0.12]'
-              : 'bg-[#FF375F]/15 text-[#D70039] dark:text-[#FF375F] border-[#FF375F]/35';
+              ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300 border-amber-500/40'
+              : 'bg-rose-500/18 text-rose-700 dark:text-rose-300 border-rose-500/40';
+        const letter =
+          res === 'W' ? 'W' : res === 'D' ? (lang === 'pl' ? 'R' : 'D') : lang === 'pl' ? 'P' : 'L';
         return (
           <span
             key={idx}
             className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border font-mono-num text-[8.5px] sm:text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${cls}`}
           >
-            {letters[res]}
+            {letter}
           </span>
         );
       })}
-    </div>
-  );
-}
-
-function DualComparisonBar({
-  label,
-  homeVal,
-  awayVal,
-  suffix = '',
-  maxScale,
-  lowerIsBetter = false,
-  homeColor = '#0A84FF',
-  awayColor = '#FFB340',
-}: {
-  label: string;
-  homeVal: number;
-  awayVal: number;
-  suffix?: string;
-  maxScale?: number;
-  lowerIsBetter?: boolean;
-  homeColor?: string;
-  awayColor?: string;
-}) {
-  const ceiling = maxScale ?? Math.max(homeVal, awayVal, 0.1);
-  const homeWidth = Math.max(6, Math.min(100, Math.round((homeVal / ceiling) * 100)));
-  const awayWidth = Math.max(6, Math.min(100, Math.round((awayVal / ceiling) * 100)));
-  const homeLeads = lowerIsBetter ? homeVal < awayVal : homeVal > awayVal;
-  const awayLeads = lowerIsBetter ? awayVal < homeVal : awayVal > homeVal;
-
-  return (
-    <div data-testid="h2h-comparison-row" className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span
-          className="font-mono-num tabular-nums font-extrabold"
-          style={{ color: homeLeads ? homeColor : undefined }}
-        >
-          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
-            {homeVal}
-            {suffix}
-          </span>
-        </span>
-        <span className="text-[11px] font-semibold text-[#515154] dark:text-[#A1A1AA] text-center">
-          {label}
-        </span>
-        <span
-          className="font-mono-num tabular-nums font-extrabold"
-          style={{ color: awayLeads ? awayColor : undefined }}
-        >
-          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
-            {awayVal}
-            {suffix}
-          </span>
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-1.5 items-center">
-        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
-          <div
-            className="h-full rounded-full transition-[width] duration-300"
-            style={{
-              width: `${homeWidth}%`,
-              backgroundColor: homeColor,
-              opacity: homeLeads || homeVal === awayVal ? 0.95 : 0.48,
-            }}
-          />
-        </div>
-        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
-          <div
-            className="h-full rounded-full transition-[width] duration-300"
-            style={{
-              width: `${awayWidth}%`,
-              backgroundColor: awayColor,
-              opacity: awayLeads || homeVal === awayVal ? 0.95 : 0.48,
-            }}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function LiveMatchStatBar({
-  row,
-  lang,
-  homeColor,
-  awayColor,
-}: {
-  row: MatchLiveStatRow;
-  lang: Language;
-  homeColor: string;
-  awayColor: string;
-}) {
-  const total = row.homeValue + row.awayValue;
-  const ceiling = row.maxScale ?? Math.max(row.homeValue, row.awayValue, 1);
-  const homeWidth =
-    row.key === 'possession' && total > 0
-      ? Math.max(6, Math.min(100, Math.round((row.homeValue / total) * 100)))
-      : row.homeValue === 0
-        ? 0
-        : Math.max(8, Math.min(100, Math.round((row.homeValue / ceiling) * 100)));
-  const awayWidth =
-    row.key === 'possession' && total > 0
-      ? Math.max(6, Math.min(100, Math.round((row.awayValue / total) * 100)))
-      : row.awayValue === 0
-        ? 0
-        : Math.max(8, Math.min(100, Math.round((row.awayValue / ceiling) * 100)));
-
-  const homeLeads = row.lowerIsBetter
-    ? row.homeValue < row.awayValue
-    : row.homeValue > row.awayValue;
-  const awayLeads = row.lowerIsBetter
-    ? row.awayValue < row.homeValue
-    : row.awayValue > row.homeValue;
-
-  return (
-    <div data-testid={`live-stat-row-${row.key}`} className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span
-          className="font-mono-num tabular-nums font-extrabold"
-          style={{ color: homeLeads ? homeColor : undefined }}
-        >
-          <span className={homeLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
-            {row.homeDisplay}
-            {row.suffix ?? ''}
-          </span>
-        </span>
-        <span className="text-[11px] font-semibold text-[#515154] dark:text-[#A1A1AA] text-center">
-          {row.label[lang]}
-        </span>
-        <span
-          className="font-mono-num tabular-nums font-extrabold"
-          style={{ color: awayLeads ? awayColor : undefined }}
-        >
-          <span className={awayLeads ? '' : 'text-[#515154] dark:text-[#A1A1AA] font-semibold'}>
-            {row.awayDisplay}
-            {row.suffix ?? ''}
-          </span>
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-1.5 items-center">
-        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-end">
-          <div
-            className="h-full rounded-full transition-[width] duration-300"
-            style={{
-              width: `${homeWidth}%`,
-              backgroundColor: homeColor,
-              opacity: homeLeads || row.homeValue === row.awayValue ? 0.95 : 0.48,
-            }}
-          />
-        </div>
-        <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden flex justify-start">
-          <div
-            className="h-full rounded-full transition-[width] duration-300"
-            style={{
-              width: `${awayWidth}%`,
-              backgroundColor: awayColor,
-              opacity: awayLeads || row.homeValue === row.awayValue ? 0.95 : 0.48,
-            }}
-          />
-        </div>
-      </div>
     </div>
   );
 }
@@ -756,9 +606,10 @@ export function MatchAnalyticsModal({
   customGoalSiteUrl = '',
   onNotify,
 }: MatchAnalyticsModalProps) {
-  const [activeTab, setActiveTab] = useState<MatchSheetTab>(() =>
+  const [activeTab, setActiveTab] = useState<MatchCenterTab>(() =>
     resolveDefaultSheetTab(pick, initialTab)
   );
+  const tabButtonRefs = useRef<Partial<Record<MatchCenterTab, HTMLButtonElement | null>>>({});
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerProfileSelection | null>(null);
   const hasSelectedPlayerRef = useRef(false);
   hasSelectedPlayerRef.current = Boolean(selectedPlayer);
@@ -1033,6 +884,138 @@ export function MatchAnalyticsModal({
             detail: g.detail,
           }));
 
+  const resolvedLineups: MatchLineupsData | undefined = (() => {
+    const base = analytics.lineups;
+    const baseHasStarters =
+      (base?.home.starters.length ?? 0) >= 7 || (base?.away.starters.length ?? 0) >= 7;
+    if (base && baseHasStarters) return base;
+
+    const liveRoster = liveSummary?.rosterPlayers;
+    if (liveRoster) {
+      const homeStarters = liveRoster.home.filter((p) => p.starter);
+      const homeBench = liveRoster.home.filter((p) => !p.starter);
+      const awayStarters = liveRoster.away.filter((p) => p.starter);
+      const awayBench = liveRoster.away.filter((p) => !p.starter);
+      if (homeStarters.length >= 7 || awayStarters.length >= 7) {
+        return {
+          isOfficial: true,
+          home: {
+            teamSide: 'home',
+            teamName: home.name,
+            teamLogoUrl: pick.homeLogoUrl,
+            formation: base?.home.formation || '4-3-3',
+            coach: base?.home.coach,
+            isOfficial: homeStarters.length >= 7,
+            starters: homeStarters,
+            bench: homeBench,
+          },
+          away: {
+            teamSide: 'away',
+            teamName: away.name,
+            teamLogoUrl: pick.awayLogoUrl,
+            formation: base?.away.formation || '4-3-3',
+            coach: base?.away.coach,
+            isOfficial: awayStarters.length >= 7,
+            starters: awayStarters,
+            bench: awayBench,
+          },
+          injuries: base?.injuries ?? [],
+        };
+      }
+    }
+    return base;
+  })();
+
+  const hasLineupStarters =
+    (resolvedLineups?.home.starters.length ?? 0) >= 7 ||
+    (resolvedLineups?.away.starters.length ?? 0) >= 7;
+  const hasLineupInjuries = (resolvedLineups?.injuries.length ?? 0) > 0;
+  const hasRealPreMatchStats =
+    analytics.comparison.homeSampleSize > 0 && analytics.comparison.awaySampleSize > 0;
+
+  const visibleTabs: Array<{
+    id: MatchCenterTab;
+    label: string;
+    icon: typeof LayoutGrid;
+    badgeCount?: number;
+  }> = [
+    {
+      id: 'overview',
+      label: lang === 'pl' ? 'Przegląd' : 'Overview',
+      icon: LayoutGrid,
+    },
+    ...(resolvedKeyEvents.length > 0
+      ? [
+          {
+            id: 'timeline' as const,
+            label: lang === 'pl' ? 'Oś czasu' : 'Timeline',
+            icon: Activity,
+            badgeCount: resolvedKeyEvents.length,
+          },
+        ]
+      : []),
+    ...(hasLineupStarters ||
+    hasLineupInjuries ||
+    effectiveMatchState === 'pre' ||
+    isLoadingDeep ||
+    isLoadingLiveSummary
+      ? [
+          {
+            id: 'lineups' as const,
+            label: lang === 'pl' ? 'Składy' : 'Lineups',
+            icon: Users,
+          },
+        ]
+      : []),
+    ...(resolvedLiveStats.length > 0 ||
+    hasRealPreMatchStats ||
+    (isLiveOrFinished && isLoadingLiveSummary)
+      ? [
+          {
+            id: 'stats' as const,
+            label: lang === 'pl' ? 'Statystyki' : 'Stats',
+            icon: BarChart3,
+          },
+        ]
+      : []),
+  ];
+
+  const effectiveActiveTab: MatchCenterTab = visibleTabs.some(
+    (tab) => tab.id === activeTab
+  )
+    ? activeTab
+    : 'overview';
+
+  const selectTab = (nextTab: MatchCenterTab, focusBtn = false) => {
+    setActiveTab(nextTab);
+    const btn = tabButtonRefs.current[nextTab];
+    if (btn) {
+      if (focusBtn) btn.focus();
+      btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+
+  const handleTabListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const idx = visibleTabs.findIndex((tab) => tab.id === effectiveActiveTab);
+    if (idx === -1 || visibleTabs.length <= 1) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      selectTab(visibleTabs[(idx + 1) % visibleTabs.length].id, true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      selectTab(
+        visibleTabs[(idx - 1 + visibleTabs.length) % visibleTabs.length].id,
+        true
+      );
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      selectTab(visibleTabs[0].id, true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      selectTab(visibleTabs[visibleTabs.length - 1].id, true);
+    }
+  };
+
   const handleOpenPlayerProfile = (args: {
     playerName: string;
     athleteId?: string;
@@ -1041,7 +1024,7 @@ export function MatchAnalyticsModal({
   }) => {
     const { playerName, athleteId, teamSide, fallbackPlayer } = args;
     const liveSideRoster = liveSummary?.rosterPlayers?.[teamSide] ?? [];
-    const lineupSide = analytics.lineups?.[teamSide];
+    const lineupSide = resolvedLineups?.[teamSide];
     const lineupSideRoster = lineupSide
       ? [...lineupSide.starters, ...lineupSide.bench]
       : [];
@@ -1529,7 +1512,7 @@ export function MatchAnalyticsModal({
                   </h2>
                 </div>
                 <div className="hidden sm:block">
-                  <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
+                  <SheetFormDots form={analytics.homeForm} lang={lang} />
                 </div>
               </div>
 
@@ -1612,20 +1595,20 @@ export function MatchAnalyticsModal({
                   <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
                 </div>
                 <div className="hidden sm:block">
-                  <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
+                  <SheetFormDots form={analytics.awayForm} lang={lang} />
                 </div>
               </div>
             </div>
 
             {/* Mobile-only clean 2nd row: Home Form | Countdown | Away Form (zero overlap at 360px) */}
             <div className="sm:hidden flex items-center justify-between gap-1.5 pt-0.5 min-w-0">
-              <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
+              <SheetFormDots form={analytics.homeForm} lang={lang} />
               {!isLiveOrFinished && (
                 <span className="font-mono-num tabular-nums text-[10px] font-semibold text-[#0A84FF] whitespace-nowrap shrink-0">
                   {countdown.label}
                 </span>
               )}
-              <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
+              <SheetFormDots form={analytics.awayForm} lang={lang} />
             </div>
           </div>
 
@@ -1806,38 +1789,54 @@ export function MatchAnalyticsModal({
             );
           })()}
 
-          {/* 4 Clean Apple Segmented Inner Tabs: Przebieg | Składy | Statystyki | Typy */}
+          {/* Compact Auto-Hiding Pill Tabs: Przegląd | Oś czasu | Składy | Statystyki */}
           <div
             role="tablist"
-            aria-label="Match sheet sections"
+            aria-label={lang === 'pl' ? 'Sekcje centrum meczowego' : 'Match center sections'}
             data-testid="match-sheet-tabs"
-            className="relative z-10 grid grid-cols-4 gap-1 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
+            onKeyDown={handleTabListKeyDown}
+            className="relative z-10 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
           >
-            {(
-              [
-                { id: 'timeline', label: ms.tabTimeline, icon: Activity },
-                { id: 'lineups', label: ms.tabLineups, icon: Users },
-                { id: 'stats', label: ms.tabStats, icon: BarChart3 },
-                { id: 'picks', label: ms.tabPicks, icon: Target },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = activeTab === id;
+            {visibleTabs.map(({ id, label, icon: Icon, badgeCount }) => {
+              const active = effectiveActiveTab === id;
               return (
                 <button
                   key={id}
+                  id={`match-center-tab-${id}`}
+                  ref={(el) => {
+                    tabButtonRefs.current[id] = el;
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  tabIndex={active ? 0 : -1}
                   data-testid={`sheet-tab-${id}`}
-                  onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap min-w-0 ${
+                  onClick={() => selectTab(id)}
+                  className={`relative inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 border ${
                     active
-                      ? 'bg-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.35)]'
-                      : 'text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                      ? 'bg-[#0A84FF] border-[#0A84FF] text-white shadow-[0_4px_14px_rgba(10,132,255,0.34)]'
+                      : 'bg-black/[0.045] dark:bg-white/[0.06] border-black/[0.06] dark:border-white/[0.09] text-[#515154] dark:text-[#CBD5E1] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] hover:text-[#1D1D1F] dark:hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{label}</span>
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                  {typeof badgeCount === 'number' && badgeCount > 0 && (
+                    <span
+                      className={`font-mono-num tabular-nums text-[10px] px-1.5 py-0.2 rounded-full ${
+                        active
+                          ? 'bg-white/22 text-white'
+                          : 'bg-black/[0.07] dark:bg-white/[0.10] text-[#515154] dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-4 bottom-0.5 border-b-2 border-white/85 rounded-full"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -1948,431 +1947,28 @@ export function MatchAnalyticsModal({
               );
             })()}
 
-          {/* TAB 1: PRZEBIEG (Dedicated Split Left-vs-Right Club-Glow Timeline) */}
-          {activeTab === 'timeline' && (
-            <MatchTimelineTab
-              lang={lang}
-              events={resolvedKeyEvents}
-              home={home}
-              away={away}
-              homeLogoUrl={pick.homeLogoUrl}
-              awayLogoUrl={pick.awayLogoUrl}
-              matchState={effectiveMatchState}
-              customGoalSiteUrl={customGoalSiteUrl}
-              onNotify={onNotify}
-              onSelectPlayer={({ playerName, athleteId, teamSide }) =>
-                handleOpenPlayerProfile({ playerName, athleteId, teamSide })
-              }
-            />
-          )}
-
-          {/* TAB 2: SKŁADY (Pitch + Structured List + Compact Bench + Injuries — all players clickable) */}
-          {activeTab === 'lineups' && (
-            <MatchLineupsTab
-              lang={lang}
-              pick={pick}
-              home={home}
-              away={away}
-              lineups={analytics.lineups}
-              keyEvents={resolvedKeyEvents}
-              onSelectPlayer={(player, side) =>
-                handleOpenPlayerProfile({
-                  playerName: player.name,
-                  athleteId: player.athleteId,
-                  teamSide: side,
-                  fallbackPlayer: player,
-                })
-              }
-            />
-          )}
-
-          {/* TAB 2: STATYSTYKI (Real Live/Finished Match Stats at TOP -> Pre-match Averages -> H2H -> Form Accordions) */}
-          {activeTab === 'stats' && (
-            <div data-testid="sheet-panel-stats" className="space-y-6">
-              {/* REAL LIVE & FINISHED MATCH STATS (VERY TOP OF "STATYSTYKI") */}
-              {isLiveOrFinished && (
-                <section
-                  data-testid="live-match-stats-section"
-                  className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.03] p-4 sm:p-5 space-y-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#1D1D1F] dark:text-white flex items-center gap-2">
-                      <span>{lang === 'pl' ? 'Statystyki meczu' : 'Match Stats'}</span>
-                      {effectiveMatchState === 'in' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FF375F]/15 text-[#FF375F] text-[10px] font-extrabold">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-pulse" />
-                          LIVE
-                        </span>
-                      )}
-                    </h3>
-                    {effectiveMatchState === 'in' && (
-                      <span className="text-[10px] font-mono-num text-[#86868B]">
-                        {lang === 'pl' ? 'Auto-odświeżanie 30s' : 'Auto-refresh 30s'}
-                      </span>
-                    )}
-                  </div>
-
-                  {isLoadingLiveSummary && resolvedLiveStats.length === 0 ? (
-                    <div className="space-y-3" aria-busy="true">
-                      <Shimmer className="h-5 w-full rounded-lg" />
-                      <Shimmer className="h-5 w-full rounded-lg" />
-                      <Shimmer className="h-5 w-full rounded-lg" />
-                    </div>
-                  ) : resolvedLiveStats.length > 0 ? (
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between text-xs font-bold gap-2">
-                        <span
-                          className="inline-flex items-center gap-1.5 truncate"
-                          style={{ color: homeBarColor }}
-                        >
-                          <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="xs" />
-                          <span className="truncate">{home.name}</span>
-                        </span>
-                        <span
-                          className="inline-flex items-center gap-1.5 truncate"
-                          style={{ color: awayBarColor }}
-                        >
-                          <span className="truncate">{away.name}</span>
-                          <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="xs" />
-                        </span>
-                      </div>
-                      {resolvedLiveStats.map((row) => (
-                        <LiveMatchStatBar
-                          key={row.key}
-                          row={row}
-                          lang={lang}
-                          homeColor={homeBarColor}
-                          awayColor={awayBarColor}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    liveSummaryDone && (
-                      <p
-                        data-testid="live-stats-unavailable-note"
-                        className="text-xs text-[#6E6E73] dark:text-[#8E8E93] rounded-xl bg-black/[0.03] dark:bg-white/[0.035] px-3.5 py-2.5"
-                      >
-                        {lang === 'pl'
-                          ? 'ESPN nie podaje szczegółowych statystyk na żywo dla tego meczu'
-                          : 'ESPN does not provide detailed live stats for this match'}
-                      </p>
-                    )
-                  )}
-                </section>
-              )}
-
-              {/* Pre-match Averages Header */}
-              {isLiveOrFinished && (
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl' ? 'Średnie przedmeczowe' : 'Pre-match averages'}
-                </h3>
-              )}
-
-              {/* Tempo Summary */}
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.metricAvgTotalGoals}
-                  </div>
-                  <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
-                    {analytics.comparison.combinedAvgTotalGoals.toFixed(1)}
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.metricAvgCards}
-                  </div>
-                  <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
-                    {analytics.comparison.avgCardsPerMatch.toFixed(1)}
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] p-3 text-center">
-                  <div className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.metricAvgCorners}
-                  </div>
-                  <div className="font-mono-num tabular-nums text-lg font-extrabold text-[#1D1D1F] dark:text-white mt-0.5">
-                    {analytics.comparison.avgCornersPerMatch.toFixed(1)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Dual-Sided Horizontal Comparison Bars */}
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between text-xs font-bold gap-2">
-                  <span
-                    className="inline-flex items-center gap-1.5 truncate"
-                    style={{ color: homeBarColor }}
-                  >
-                    <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="xs" />
-                    <span className="truncate">{home.name}</span>
-                  </span>
-                  <span
-                    className="inline-flex items-center gap-1.5 truncate"
-                    style={{ color: awayBarColor }}
-                  >
-                    <span className="truncate">{away.name}</span>
-                    <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="xs" />
-                  </span>
-                </div>
-                <DualComparisonBar
-                  label={ms.metricFormPoints}
-                  homeVal={homePointsSummary.points}
-                  awayVal={awayPointsSummary.points}
-                  suffix={` ${ms.formPtsUnit}`}
-                  maxScale={15}
-                  homeColor={homeBarColor}
-                  awayColor={awayBarColor}
-                />
-                <DualComparisonBar
-                  label={ms.metricGoalsFor}
-                  homeVal={analytics.comparison.homeAvgGoalsFor}
-                  awayVal={analytics.comparison.awayAvgGoalsFor}
-                  homeColor={homeBarColor}
-                  awayColor={awayBarColor}
-                />
-                <DualComparisonBar
-                  label={ms.metricGoalsAgainst}
-                  homeVal={analytics.comparison.homeAvgGoalsAgainst}
-                  awayVal={analytics.comparison.awayAvgGoalsAgainst}
-                  lowerIsBetter
-                  homeColor={homeBarColor}
-                  awayColor={awayBarColor}
-                />
-                <DualComparisonBar
-                  label={ms.metricOver25}
-                  homeVal={analytics.comparison.homeOver25Pct}
-                  awayVal={analytics.comparison.awayOver25Pct}
-                  suffix="%"
-                  maxScale={100}
-                  homeColor={homeBarColor}
-                  awayColor={awayBarColor}
-                />
-                <DualComparisonBar
-                  label={ms.metricBtts}
-                  homeVal={analytics.comparison.homeBttsPct}
-                  awayVal={analytics.comparison.awayBttsPct}
-                  suffix="%"
-                  maxScale={100}
-                  homeColor={homeBarColor}
-                  awayColor={awayBarColor}
-                />
-              </div>
-
-              {/* Form Trend Sparkline */}
-              <DualFormTrendSparkline
-                homeName={home.shortName}
-                awayName={away.shortName}
+          {/* TAB 1: PRZEGLĄD (Form W/R/P & Recent H2H Strip cleanly above Match Insights) */}
+          {effectiveActiveTab === 'overview' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="match-center-tab-overview"
+              data-testid="sheet-panel-overview"
+              className="space-y-6"
+            >
+              {/* Form (W/R/P emerald/amber/rose pills) & Recent H2H Strip */}
+              <MatchCenterOverviewStrip
+                lang={lang}
+                home={home}
+                away={away}
+                homeLogoUrl={pick.homeLogoUrl}
+                awayLogoUrl={pick.awayLogoUrl}
+                homeColor={homeBarColor}
+                awayColor={awayBarColor}
                 homeForm={analytics.homeForm}
                 awayForm={analytics.awayForm}
-                title={ms.formTrendTitle}
-                subtitle={ms.formTrendSubtitle}
-                ptsUnit={ms.formPtsUnit}
+                h2hRecentMatches={analytics.h2hRecentMatches}
               />
 
-              {/* H2H Recent Scores & Sofascore Streaks */}
-              <section className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                    {ms.h2hStreaksTitle}
-                  </h3>
-                  {analytics.h2hRecentMatches.length > 0 && (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {analytics.h2hRecentMatches.slice(0, 5).map((m) => (
-                        <span
-                          key={m.id}
-                          title={`${m.homeTeam} ${m.homeScore}:${m.awayScore} ${m.awayTeam}`}
-                          className="px-2 py-0.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.07] font-mono-num tabular-nums text-[10px] font-bold text-[#515154] dark:text-[#D1D1D6]"
-                        >
-                          {m.homeScore}:{m.awayScore}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {analytics.h2hStreaks.length === 0 ? (
-                  <p className="text-xs text-[#86868B] py-4 text-center rounded-2xl bg-black/[0.025] dark:bg-white/[0.03]">
-                    {ms.h2hEmpty}
-                  </p>
-                ) : (
-                  <div
-                    data-testid="h2h-streaks-list"
-                    className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]"
-                  >
-                    {analytics.h2hStreaks.map((st) => (
-                      <div
-                        key={st.id}
-                        data-testid="h2h-streak-row"
-                        className="cv-streak-row px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {st.teamLogoUrl || (st.teamName && st.teamName !== 'H2H') ? (
-                            <TeamCrest
-                              logoUrl={st.teamLogoUrl}
-                              name={st.teamName || 'H2H'}
-                              size="sm"
-                            />
-                          ) : (
-                            <span className="w-7 h-7 rounded-full bg-[#0A84FF]/15 text-[#0A84FF] font-mono-num text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
-                              H2H
-                            </span>
-                          )}
-                          <span className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {st.label[lang]}
-                          </span>
-                        </div>
-                        <span
-                          data-testid="streak-ratio-badge"
-                          className={`px-3 py-1 rounded-full border font-mono-num tabular-nums text-[13px] font-extrabold tracking-tight shrink-0 ${getRatioBadgeClasses(
-                            st.tone
-                          )}`}
-                        >
-                          {st.ratioText}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Home vs Away Form & Sofascore Streaks Accordions */}
-              <section className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-                  {ms.formAccordionTitle}
-                </h3>
-
-                {/* Home Accordion */}
-                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
-                  <button
-                    type="button"
-                    data-testid="accordion-home-form"
-                    aria-expanded={homeAccordionOpen}
-                    onClick={() => setHomeAccordionOpen((prev) => !prev)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="sm" />
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
-                          {home.name}
-                        </div>
-                        <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
-                          {homePointsSummary.points}/{homePointsSummary.maxPoints}{' '}
-                          {ms.formPtsUnit}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <SheetFormDots form={analytics.homeForm} letters={t.stats.formLetters} />
-                      <ChevronDown
-                        className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
-                          homeAccordionOpen ? 'rotate-180' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </button>
-
-                  {homeAccordionOpen && (
-                    <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
-                      {homeStreaks.length === 0 ? (
-                        <p className="px-4 py-3 text-xs text-[#86868B]">
-                          {ms.teamStreaksEmpty}
-                        </p>
-                      ) : (
-                        homeStreaks.map((st) => (
-                          <div
-                            key={st.id}
-                            data-testid="team-streak-row"
-                            className="px-4 py-2.5 flex items-center justify-between gap-3"
-                          >
-                            <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                              {st.label[lang]}
-                            </span>
-                            <span
-                              data-testid="streak-ratio-badge"
-                              className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
-                                st.tone
-                              )}`}
-                            >
-                              {st.ratioText}
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Away Accordion */}
-                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
-                  <button
-                    type="button"
-                    data-testid="accordion-away-form"
-                    aria-expanded={awayAccordionOpen}
-                    onClick={() => setAwayAccordionOpen((prev) => !prev)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="sm" />
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
-                          {away.name}
-                        </div>
-                        <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
-                          {awayPointsSummary.points}/{awayPointsSummary.maxPoints}{' '}
-                          {ms.formPtsUnit}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <SheetFormDots form={analytics.awayForm} letters={t.stats.formLetters} />
-                      <ChevronDown
-                        className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
-                          awayAccordionOpen ? 'rotate-180' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </button>
-
-                  {awayAccordionOpen && (
-                    <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
-                      {awayStreaks.length === 0 ? (
-                        <p className="px-4 py-3 text-xs text-[#86868B]">
-                          {ms.teamStreaksEmpty}
-                        </p>
-                      ) : (
-                        awayStreaks.map((st) => (
-                          <div
-                            key={st.id}
-                            data-testid="team-streak-row"
-                            className="px-4 py-2.5 flex items-center justify-between gap-3"
-                          >
-                            <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                              {st.label[lang]}
-                            </span>
-                            <span
-                              data-testid="streak-ratio-badge"
-                              className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
-                                st.tone
-                              )}`}
-                            >
-                              {st.ratioText}
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* TAB 3: TYPY (Dedicated Betting Tab ONLY for this specific match: Team Picks + Playerbetsy) */}
-          {activeTab === 'picks' && (
-            <div data-testid="sheet-panel-picks" className="space-y-6">
               {/* 1-Click Fan Sentiment Poll (upcoming & live matches only) */}
               {effectiveMatchState !== 'post' && (
                 <QuickFanPoll
@@ -2407,7 +2003,7 @@ export function MatchAnalyticsModal({
               )}
 
               {/* Team Picks Section */}
-              <section className="space-y-4">
+              <section data-testid="sheet-panel-picks" className="space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-white">
                     {ms.teamPicksTitle}
@@ -2572,6 +2168,282 @@ export function MatchAnalyticsModal({
                   </div>
                 )}
               </section>
+
+              {/* Form Trend Sparkline (when both teams have real recent form) */}
+              {analytics.homeForm.length > 0 && analytics.awayForm.length > 0 && (
+                <DualFormTrendSparkline
+                  homeName={home.shortName}
+                  awayName={away.shortName}
+                  homeForm={analytics.homeForm}
+                  awayForm={analytics.awayForm}
+                  title={ms.formTrendTitle}
+                  subtitle={ms.formTrendSubtitle}
+                  ptsUnit={ms.formPtsUnit}
+                />
+              )}
+
+              {/* H2H Streaks (rendered when present) */}
+              {analytics.h2hStreaks.length > 0 && (
+                <section className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                    {ms.h2hStreaksTitle}
+                  </h3>
+                  <div
+                    data-testid="h2h-streaks-list"
+                    className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.06] overflow-hidden bg-white/60 dark:bg-white/[0.025]"
+                  >
+                    {analytics.h2hStreaks.map((st) => (
+                      <div
+                        key={st.id}
+                        data-testid="h2h-streak-row"
+                        className="cv-streak-row px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {st.teamLogoUrl || (st.teamName && st.teamName !== 'H2H') ? (
+                            <TeamCrest
+                              logoUrl={st.teamLogoUrl}
+                              name={st.teamName || 'H2H'}
+                              size="sm"
+                            />
+                          ) : (
+                            <span className="w-7 h-7 rounded-full bg-[#0A84FF]/15 text-[#0A84FF] font-mono-num text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
+                              H2H
+                            </span>
+                          )}
+                          <span className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                            {st.label[lang]}
+                          </span>
+                        </div>
+                        <span
+                          data-testid="streak-ratio-badge"
+                          className={`px-3 py-1 rounded-full border font-mono-num tabular-nums text-[13px] font-extrabold tracking-tight shrink-0 ${getRatioBadgeClasses(
+                            st.tone
+                          )}`}
+                        >
+                          {st.ratioText}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Home vs Away Team Streaks Accordions (rendered when real streaks exist) */}
+              {(homeStreaks.length > 0 || awayStreaks.length > 0) && (
+                <section className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                    {ms.formAccordionTitle}
+                  </h3>
+
+                  {/* Home Accordion */}
+                  <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
+                    <button
+                      type="button"
+                      data-testid="accordion-home-form"
+                      aria-expanded={homeAccordionOpen}
+                      onClick={() => setHomeAccordionOpen((prev) => !prev)}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="sm" />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
+                            {home.name}
+                          </div>
+                          <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
+                            {homePointsSummary.points}/{homePointsSummary.maxPoints}{' '}
+                            {ms.formPtsUnit}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <SheetFormDots form={analytics.homeForm} lang={lang} />
+                        <ChevronDown
+                          className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
+                            homeAccordionOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </button>
+
+                    {homeAccordionOpen && (
+                      <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                        {homeStreaks.length === 0 ? (
+                          <p className="px-4 py-3 text-xs text-[#86868B]">
+                            {ms.teamStreaksEmpty}
+                          </p>
+                        ) : (
+                          homeStreaks.map((st) => (
+                            <div
+                              key={st.id}
+                              data-testid="team-streak-row"
+                              className="px-4 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                {st.label[lang]}
+                              </span>
+                              <span
+                                data-testid="streak-ratio-badge"
+                                className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
+                                  st.tone
+                                )}`}
+                              >
+                                {st.ratioText}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Away Accordion */}
+                  <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/65 dark:bg-white/[0.025] overflow-hidden">
+                    <button
+                      type="button"
+                      data-testid="accordion-away-form"
+                      aria-expanded={awayAccordionOpen}
+                      onClick={() => setAwayAccordionOpen((prev) => !prev)}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="sm" />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-bold text-[#1D1D1F] dark:text-white truncate">
+                            {away.name}
+                          </div>
+                          <div className="text-[11px] font-mono-num tabular-nums text-[#6E6E73] dark:text-[#8E8E93]">
+                            {awayPointsSummary.points}/{awayPointsSummary.maxPoints}{' '}
+                            {ms.formPtsUnit}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <SheetFormDots form={analytics.awayForm} lang={lang} />
+                        <ChevronDown
+                          className={`w-4 h-4 text-[#86868B] transition-transform duration-200 ${
+                            awayAccordionOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </button>
+
+                    {awayAccordionOpen && (
+                      <div className="border-t border-black/[0.06] dark:border-white/[0.06] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                        {awayStreaks.length === 0 ? (
+                          <p className="px-4 py-3 text-xs text-[#86868B]">
+                            {ms.teamStreaksEmpty}
+                          </p>
+                        ) : (
+                          awayStreaks.map((st) => (
+                            <div
+                              key={st.id}
+                              data-testid="team-streak-row"
+                              className="px-4 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <span className="text-xs sm:text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                {st.label[lang]}
+                              </span>
+                              <span
+                                data-testid="streak-ratio-badge"
+                                className={`px-2.5 py-0.5 rounded-full border font-mono-num tabular-nums text-xs font-extrabold shrink-0 ${getRatioBadgeClasses(
+                                  st.tone
+                                )}`}
+                              >
+                                {st.ratioText}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: OŚ CZASU (Center-Split Timeline: Home Left vs Away Right) */}
+          {effectiveActiveTab === 'timeline' && (
+            <div role="tabpanel" aria-labelledby="match-center-tab-timeline">
+              <MatchCenterTimeline
+                lang={lang}
+                events={resolvedKeyEvents}
+                home={home}
+                away={away}
+                homeLogoUrl={pick.homeLogoUrl}
+                awayLogoUrl={pick.awayLogoUrl}
+                homeColor={homeBarColor}
+                awayColor={awayBarColor}
+                matchState={effectiveMatchState}
+                customGoalSiteUrl={customGoalSiteUrl}
+                onNotify={onNotify}
+                onSelectPlayer={({ playerName, athleteId, teamSide }) =>
+                  handleOpenPlayerProfile({ playerName, athleteId, teamSide })
+                }
+              />
+            </div>
+          )}
+
+          {/* TAB 3: SKŁADY (Sleek Dark-Emerald SVG Pitch + Collapsible Ławka rezerwowych + Honest Pending Status) */}
+          {effectiveActiveTab === 'lineups' && (
+            <div role="tabpanel" aria-labelledby="match-center-tab-lineups">
+              <MatchCenterLineupPitch
+                lang={lang}
+                pick={pick}
+                home={home}
+                away={away}
+                homeColor={homeBarColor}
+                awayColor={awayBarColor}
+                lineups={resolvedLineups}
+                keyEvents={resolvedKeyEvents}
+                matchState={effectiveMatchState}
+                isLoading={isLoadingDeep || isLoadingLiveSummary}
+                onSelectPlayer={(player, side) =>
+                  handleOpenPlayerProfile({
+                    playerName: player.name,
+                    athleteId: player.athleteId,
+                    teamSide: side,
+                    fallbackPlayer: player,
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {/* TAB 4: STATYSTYKI (Dual Opposing Horizontal Progress Bars with Club Colors) */}
+          {effectiveActiveTab === 'stats' && (
+            <div role="tabpanel" aria-labelledby="match-center-tab-stats">
+              <MatchCenterStatsBars
+                lang={lang}
+                liveStats={resolvedLiveStats}
+                isLiveOrFinished={isLiveOrFinished}
+                isLive={effectiveMatchState === 'in'}
+                isLoadingLiveSummary={isLoadingLiveSummary}
+                liveSummaryDone={liveSummaryDone}
+                home={home}
+                away={away}
+                homeLogoUrl={pick.homeLogoUrl}
+                awayLogoUrl={pick.awayLogoUrl}
+                homeColor={homeBarColor}
+                awayColor={awayBarColor}
+                comparison={analytics.comparison}
+                homeForm={analytics.homeForm}
+                awayForm={analytics.awayForm}
+                labels={{
+                  metricAvgTotalGoals: ms.metricAvgTotalGoals,
+                  metricAvgCards: ms.metricAvgCards,
+                  metricAvgCorners: ms.metricAvgCorners,
+                  metricFormPoints: ms.metricFormPoints,
+                  metricGoalsFor: ms.metricGoalsFor,
+                  metricGoalsAgainst: ms.metricGoalsAgainst,
+                  metricOver25: ms.metricOver25,
+                  metricBtts: ms.metricBtts,
+                  formPtsUnit: ms.formPtsUnit,
+                }}
+              />
             </div>
           )}
         </div>
