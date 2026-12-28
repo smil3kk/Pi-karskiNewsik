@@ -27,6 +27,12 @@ import {
 } from './lineupsEngine';
 import { COMPETITIONS_BY_ID } from '../config/competitions';
 import { fetchJsonResilient } from '../src/utils/fetchResilient';
+import {
+  blendBookmakerAndFormProbabilities,
+  computeCalibratedFallbackOdd,
+  computeDoubleChanceDutchingOdds,
+  isValidDecimalOdd,
+} from '../src/utils/oddsMath';
 
 export const MATH_ANALYTICS_CACHE_PREFIX = 'velogoal_math_analytics_v4_';
 export const MATH_ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -1900,7 +1906,10 @@ export async function fetchLiveEspnMatchSummary(
 }
 
 /**
- * Extracts real DraftKings/ESPN decimal odds from summary.pickcenter or MatchPick.odds.
+ * Extracts odds strictly in 3-tier priority order:
+ * 1. The Odds API real EU bookmaker 1-X-2 odds (`source: 'bookmaker'`)
+ * 2. ESPN real 3-way moneyline odds (`source: 'espn'`)
+ * 3. Calibrated fallback from probability (`1 / (p * 1.06)`, `source: 'baseline'`)
  */
 function extractMatchOdds(
   pick: MatchPick,
@@ -1911,7 +1920,8 @@ function extractMatchOdds(
   away: number;
   over25: number;
   under25: number;
-  source: 'espn' | 'baseline';
+  source: 'bookmaker' | 'espn' | 'baseline';
+  overUnderSource: 'espn' | 'baseline';
 } {
   const pc = Array.isArray(summaryPayload?.pickcenter)
     ? (summaryPayload.pickcenter[0] as Record<string, unknown> | undefined)
@@ -1940,19 +1950,49 @@ function extractMatchOdds(
     return Number.isFinite(n) && n >= 1.05 ? n : null;
   };
 
-  const home =
-    pcHome ?? parseOdd(pick.odds?.home) ?? computeFairBaselineOdds(pick.probabilities.home);
-  const draw =
-    pcDraw ?? parseOdd(pick.odds?.draw) ?? computeFairBaselineOdds(pick.probabilities.draw);
-  const away =
-    pcAway ?? parseOdd(pick.odds?.away) ?? computeFairBaselineOdds(pick.probabilities.away);
+  const bm = pick.bookmakerOdds;
+  const hasBookmaker =
+    Boolean(bm) &&
+    bm?.source === 'bookmaker' &&
+    isValidDecimalOdd(bm.odd1) &&
+    isValidDecimalOdd(bm.oddX) &&
+    isValidDecimalOdd(bm.odd2);
+
+  const hasEspnMoneyline = Boolean(
+    pcHome || (pick.oddsAvailable && !hasBookmaker && parseOdd(pick.odds?.home))
+  );
+
+  const home = hasBookmaker
+    ? Number(bm!.odd1.toFixed(2))
+    : (pcHome ??
+      (pick.oddsAvailable ? parseOdd(pick.odds?.home) : null) ??
+      computeCalibratedFallbackOdd(pick.probabilities.home, 0.06));
+  const draw = hasBookmaker
+    ? Number(bm!.oddX.toFixed(2))
+    : (pcDraw ??
+      (pick.oddsAvailable ? parseOdd(pick.odds?.draw) : null) ??
+      computeCalibratedFallbackOdd(pick.probabilities.draw, 0.06));
+  const away = hasBookmaker
+    ? Number(bm!.odd2.toFixed(2))
+    : (pcAway ??
+      (pick.oddsAvailable ? parseOdd(pick.odds?.away) : null) ??
+      computeCalibratedFallbackOdd(pick.probabilities.away, 0.06));
+
   const over25 = pcOver25 ?? parseOdd(pick.odds?.over25) ?? 1.85;
   const under25 = pcUnder25 ?? parseOdd(pick.odds?.under25) ?? 1.95;
 
-  const source: 'espn' | 'baseline' =
-    pcHome || pcOver25 || pick.oddsAvailable ? 'espn' : 'baseline';
+  const source: 'bookmaker' | 'espn' | 'baseline' = hasBookmaker
+    ? 'bookmaker'
+    : hasEspnMoneyline || Boolean(pcOver25)
+      ? 'espn'
+      : 'baseline';
 
-  return { home, draw, away, over25, under25, source };
+  const overUnderSource: 'espn' | 'baseline' =
+    Boolean(pcOver25) || (Boolean(pick.oddsAvailable) && !hasBookmaker)
+      ? 'espn'
+      : 'baseline';
+
+  return { home, draw, away, over25, under25, source, overUnderSource };
 }
 
 /**
@@ -2118,33 +2158,41 @@ export function computeDeepMatchAnalytics(
   const markets: MarketValuePick[] = [];
 
   // 1. Over 2.5 Goals
+  const deepOver25Odd =
+    odds.overUnderSource === 'espn'
+      ? odds.over25
+      : computeCalibratedFallbackOdd(blendedOver25Pct, 0.06);
   markets.push({
     id: 'market-over25',
     marketType: 'over25',
     label: { pl: 'Powyżej 2.5 gola', en: 'Over 2.5 Goals' },
-    oddsSource: odds.source,
+    oddsSource: odds.overUnderSource,
     sampleText:
       totalRecentCount > 0 ? `${over25CombinedHits}/${totalRecentCount}` : undefined,
-    ...calculateMarketValue(blendedOver25Pct, odds.over25),
+    ...calculateMarketValue(blendedOver25Pct, deepOver25Odd),
   });
 
   // 2. Under 2.5 Goals
+  const deepUnder25Odd =
+    odds.overUnderSource === 'espn'
+      ? odds.under25
+      : computeCalibratedFallbackOdd(blendedUnder25Pct, 0.06);
   markets.push({
     id: 'market-under25',
     marketType: 'under25',
     label: { pl: 'Poniżej 2.5 gola', en: 'Under 2.5 Goals' },
-    oddsSource: odds.source,
+    oddsSource: odds.overUnderSource,
     sampleText:
       totalRecentCount > 0
         ? `${totalRecentCount - over25CombinedHits}/${totalRecentCount}`
         : undefined,
-    ...calculateMarketValue(blendedUnder25Pct, odds.under25),
+    ...calculateMarketValue(blendedUnder25Pct, deepUnder25Odd),
   });
 
   // 3. BTTS (Both Teams To Score)
-  const bttsBaselineOdd = computeFairBaselineOdds(
+  const bttsBaselineOdd = computeCalibratedFallbackOdd(
     clamp(53 + (combinedAvgTotalGoals - 2.65) * 6, 38, 68),
-    0.05
+    0.06
   );
   markets.push({
     id: 'market-btts',
@@ -2157,7 +2205,7 @@ export function computeDeepMatchAnalytics(
   });
 
   // 4. 1X2 Home & Away
-  const homeWinProb =
+  const formHomeWinProb =
     homeGames.length >= 4 && awayGames.length >= 4
       ? clamp(
           Math.round(
@@ -2168,7 +2216,7 @@ export function computeDeepMatchAnalytics(
           80
         )
       : pick.probabilities.home;
-  const awayWinProb =
+  const formAwayWinProb =
     homeGames.length >= 4 && awayGames.length >= 4
       ? clamp(
           Math.round(
@@ -2179,6 +2227,21 @@ export function computeDeepMatchAnalytics(
           76
         )
       : pick.probabilities.away;
+  const formDrawProb = clamp(100 - formHomeWinProb - formAwayWinProb, 16, 36);
+
+  // When real bookmaker odds exist, derive model chance from 85% vig-free bookmaker / 15% form
+  const resolved1x2Probs =
+    odds.source === 'bookmaker' && pick.bookmakerOdds
+      ? blendBookmakerAndFormProbabilities(pick.bookmakerOdds, {
+          home: formHomeWinProb,
+          draw: formDrawProb,
+          away: formAwayWinProb,
+        })
+      : { home: formHomeWinProb, draw: formDrawProb, away: formAwayWinProb };
+
+  const homeWinProb = resolved1x2Probs.home;
+  const drawProb = resolved1x2Probs.draw;
+  const awayWinProb = resolved1x2Probs.away;
 
   markets.push({
     id: 'market-1x2-home',
@@ -2196,18 +2259,19 @@ export function computeDeepMatchAnalytics(
     ...calculateMarketValue(awayWinProb, odds.away),
   });
 
-  // 4b. Double Chance (1X / X2) derived from real 1X2 probabilities & market/estimated odds
-  const drawProb = clamp(100 - homeWinProb - awayWinProb, 16, 36);
-  const dc1xProb = clamp(homeWinProb + drawProb, 44, 88);
-  const dcx2Prob = clamp(awayWinProb + drawProb, 36, 86);
-  const dc1xOdd =
-    odds.source === 'espn'
-      ? Number(clamp(1 / (1 / odds.home + 1 / odds.draw), 1.15, 3.8).toFixed(2))
-      : computeFairBaselineOdds(dc1xProb, 0.06);
-  const dcx2Odd =
-    odds.source === 'espn'
-      ? Number(clamp(1 / (1 / odds.away + 1 / odds.draw), 1.15, 3.8).toFixed(2))
-      : computeFairBaselineOdds(dcx2Prob, 0.06);
+  // 4b. Double Chance (1X / X2) derived via vig-free Dutching (5.5% margin) or calibrated fallback
+  const dc1xProb = clamp(homeWinProb + drawProb, 44, 92);
+  const dcx2Prob = clamp(awayWinProb + drawProb, 36, 92);
+  const dcDutching =
+    odds.source === 'bookmaker' || odds.source === 'espn'
+      ? computeDoubleChanceDutchingOdds(odds.home, odds.draw, odds.away, 0.055)
+      : null;
+  const dc1xOdd = dcDutching
+    ? dcDutching.odd1X
+    : computeCalibratedFallbackOdd(dc1xProb, 0.06);
+  const dcx2Odd = dcDutching
+    ? dcDutching.oddX2
+    : computeCalibratedFallbackOdd(dcx2Prob, 0.06);
 
   markets.push({
     id: 'market-dc-1x',
@@ -2465,28 +2529,52 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
   const homeRecordWinPct = parseWinRateFromRecord(pick.homeRecord) ?? pick.probabilities.home;
   const awayRecordWinPct = parseWinRateFromRecord(pick.awayRecord) ?? pick.probabilities.away;
 
-  const homeModelPct = clamp(
+  const formHomeModelPct = clamp(
     Math.round(pick.probabilities.home * 0.6 + homeRecordWinPct * 0.4),
     15,
     80
   );
-  const awayModelPct = clamp(
+  const formAwayModelPct = clamp(
     Math.round(pick.probabilities.away * 0.6 + awayRecordWinPct * 0.4),
     12,
     76
   );
+  const formDrawModelPct = clamp(100 - formHomeModelPct - formAwayModelPct, 16, 36);
 
-  const baseDrawProb = clamp(100 - homeModelPct - awayModelPct, 16, 36);
-  const baseDc1xProb = clamp(homeModelPct + baseDrawProb, 44, 88);
-  const baseDcx2Prob = clamp(awayModelPct + baseDrawProb, 36, 86);
-  const baseDc1xOdd =
-    odds.source === 'espn'
-      ? Number(clamp(1 / (1 / odds.home + 1 / odds.draw), 1.15, 3.8).toFixed(2))
-      : computeFairBaselineOdds(baseDc1xProb, 0.06);
-  const baseDcx2Odd =
-    odds.source === 'espn'
-      ? Number(clamp(1 / (1 / odds.away + 1 / odds.draw), 1.15, 3.8).toFixed(2))
-      : computeFairBaselineOdds(baseDcx2Prob, 0.06);
+  // When real bookmaker odds exist, derive model chance from 85% vig-free bookmaker / 15% form
+  const resolvedBaseProbs =
+    odds.source === 'bookmaker' && pick.bookmakerOdds
+      ? blendBookmakerAndFormProbabilities(pick.bookmakerOdds, {
+          home: formHomeModelPct,
+          draw: formDrawModelPct,
+          away: formAwayModelPct,
+        })
+      : { home: formHomeModelPct, draw: formDrawModelPct, away: formAwayModelPct };
+
+  const homeModelPct = resolvedBaseProbs.home;
+  const baseDrawProb = resolvedBaseProbs.draw;
+  const awayModelPct = resolvedBaseProbs.away;
+
+  const baseDc1xProb = clamp(homeModelPct + baseDrawProb, 44, 92);
+  const baseDcx2Prob = clamp(awayModelPct + baseDrawProb, 36, 92);
+  const baseDcDutching =
+    odds.source === 'bookmaker' || odds.source === 'espn'
+      ? computeDoubleChanceDutchingOdds(odds.home, odds.draw, odds.away, 0.055)
+      : null;
+  const baseDc1xOdd = baseDcDutching
+    ? baseDcDutching.odd1X
+    : computeCalibratedFallbackOdd(baseDc1xProb, 0.06);
+  const baseDcx2Odd = baseDcDutching
+    ? baseDcDutching.oddX2
+    : computeCalibratedFallbackOdd(baseDcx2Prob, 0.06);
+  const baseOver25Odd =
+    odds.overUnderSource === 'espn'
+      ? odds.over25
+      : computeCalibratedFallbackOdd(estOver25Pct, 0.06);
+  const baseUnder25Odd =
+    odds.overUnderSource === 'espn'
+      ? odds.under25
+      : computeCalibratedFallbackOdd(100 - estOver25Pct, 0.06);
   const baseCornersPct = clamp(Math.round(54 + (estCombinedGoals - 2.5) * 12), 46, 76);
   const baseCardsUnderPct = clamp(Math.round(58 - (pick.isMarquee ? 8 : 0)), 44, 72);
 
@@ -2495,15 +2583,15 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       id: 'base-over25',
       marketType: 'over25',
       label: { pl: 'Powyżej 2.5 gola', en: 'Over 2.5 Goals' },
-      oddsSource: odds.source,
-      ...calculateMarketValue(estOver25Pct, odds.over25),
+      oddsSource: odds.overUnderSource,
+      ...calculateMarketValue(estOver25Pct, baseOver25Odd),
     },
     {
       id: 'base-under25',
       marketType: 'under25',
       label: { pl: 'Poniżej 2.5 gola', en: 'Under 2.5 Goals' },
-      oddsSource: odds.source,
-      ...calculateMarketValue(100 - estOver25Pct, odds.under25),
+      oddsSource: odds.overUnderSource,
+      ...calculateMarketValue(100 - estOver25Pct, baseUnder25Odd),
     },
     {
       id: 'base-home',
@@ -2540,7 +2628,7 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       oddsSource: 'baseline',
       ...calculateMarketValue(
         estBttsPct,
-        computeFairBaselineOdds(clamp(estBttsPct - 3, 38, 74), 0.06)
+        computeCalibratedFallbackOdd(clamp(estBttsPct - 3, 38, 74), 0.06)
       ),
     },
     {
@@ -2551,7 +2639,7 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       sampleText: 'śr. 9.6/mecz',
       ...calculateMarketValue(
         baseCornersPct,
-        computeFairBaselineOdds(baseCornersPct, 0.06)
+        computeCalibratedFallbackOdd(baseCornersPct, 0.06)
       ),
     },
     {
@@ -2562,7 +2650,7 @@ export function computeBaselineMatchAnalytics(pick: MatchPick): MatchMathAnalyti
       sampleText: 'śr. 4.0/mecz',
       ...calculateMarketValue(
         baseCardsUnderPct,
-        computeFairBaselineOdds(baseCardsUnderPct, 0.06)
+        computeCalibratedFallbackOdd(baseCardsUnderPct, 0.06)
       ),
     },
   ];

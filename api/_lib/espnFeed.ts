@@ -5,6 +5,12 @@ import {
   COMPETITIONS,
   formatSeasonLabel,
 } from '../../config/competitions.js';
+import {
+  fetchOddsForActiveLeagues,
+  matchFixtureToOddsEvents,
+  type BookmakerConsensusOdds,
+  type UpcomingFixtureInput,
+} from './oddsProvider.js';
 
 export const ESPN_LEAGUES = COMPETITIONS.map((c) => ({
   leagueId: c.id,
@@ -45,6 +51,7 @@ export interface BootstrapMatchItem {
   };
   isExtraTime?: boolean;
   isPenalties?: boolean;
+  bookmakerOdds?: BookmakerConsensusOdds;
   priority: number;
 }
 
@@ -323,11 +330,15 @@ interface RawEspnScoreboardEvent {
   id?: string;
   date?: string;
   name?: string;
+  status?: { type?: { state?: string } };
   competitions?: Array<{
+    status?: { type?: { state?: string } };
     competitors?: Array<{
+      homeAway?: string;
       team?: { displayName?: string; shortDisplayName?: string; name?: string };
     }>;
   }>;
+  bookmakerOdds?: BookmakerConsensusOdds;
 }
 
 function isMensEspnEvent(ev: RawEspnScoreboardEvent): boolean {
@@ -511,6 +522,54 @@ export async function handleEspnScoreboard(
     }
 
     if (leagues.length > 0) {
+      // Attach real EU bookmaker consensus odds (The Odds API v4) to upcoming PRE fixtures
+      try {
+        const upcomingFixtures: UpcomingFixtureInput[] = [];
+        for (const lg of leagues) {
+          const evs = (lg.data as { events?: RawEspnScoreboardEvent[] })?.events ?? [];
+          for (const ev of evs) {
+            const comp = ev.competitions?.[0];
+            const home = comp?.competitors?.find((c) => c.homeAway === 'home') ?? comp?.competitors?.[0];
+            const away = comp?.competitors?.find((c) => c.homeAway === 'away') ?? comp?.competitors?.[1];
+            const homeName = home?.team?.displayName || home?.team?.shortDisplayName || home?.team?.name || '';
+            const awayName = away?.team?.displayName || away?.team?.shortDisplayName || away?.team?.name || '';
+            const state = (comp?.status?.type?.state || ev.status?.type?.state || 'pre').toLowerCase();
+            if (homeName && awayName) {
+              upcomingFixtures.push({
+                leagueSlug: lg.slug,
+                homeTeam: homeName,
+                awayTeam: awayName,
+                kickoffIso: ev.date,
+                state,
+              });
+            }
+          }
+        }
+
+        const oddsByLeague = await fetchOddsForActiveLeagues(upcomingFixtures);
+        if (oddsByLeague.size > 0) {
+          for (const lg of leagues) {
+            const leagueOdds = oddsByLeague.get(lg.slug);
+            if (!leagueOdds || leagueOdds.length === 0) continue;
+            const evs = (lg.data as { events?: RawEspnScoreboardEvent[] })?.events ?? [];
+            for (const ev of evs) {
+              const comp = ev.competitions?.[0];
+              const home = comp?.competitors?.find((c) => c.homeAway === 'home') ?? comp?.competitors?.[0];
+              const away = comp?.competitors?.find((c) => c.homeAway === 'away') ?? comp?.competitors?.[1];
+              const homeName = home?.team?.displayName || home?.team?.shortDisplayName || home?.team?.name || '';
+              const awayName = away?.team?.displayName || away?.team?.shortDisplayName || away?.team?.name || '';
+              if (!homeName || !awayName) continue;
+              const matched = matchFixtureToOddsEvents(homeName, awayName, ev.date, leagueOdds);
+              if (matched) {
+                ev.bookmakerOdds = matched;
+              }
+            }
+          }
+        }
+      } catch {
+        // Silent fallback to ESPN / calibrated odds — never block scoreboard response
+      }
+
       espnScoreboardCacheMap.set(cacheKey, {
         fetchedAt: Date.now(),
         ttlMs,
@@ -678,12 +737,43 @@ export async function fetchBootstrapMatches(timeoutMs = TIER1_TIMEOUT_MS): Promi
     }
   }
 
-  return matches
+  const topMatches = matches
     .sort((a, b) => {
       if (b.priority !== a.priority) return b.priority - a.priority;
       return Date.parse(a.kickoffIso) - Date.parse(b.kickoffIso);
     })
     .slice(0, 36);
+
+  try {
+    const oddsByLeague = await fetchOddsForActiveLeagues(
+      topMatches.map((m) => ({
+        leagueSlug: m.leagueSlug,
+        homeTeam: m.homeTeam.name,
+        awayTeam: m.awayTeam.name,
+        kickoffIso: m.kickoffIso,
+        state: m.state,
+      }))
+    );
+    if (oddsByLeague.size > 0) {
+      for (const m of topMatches) {
+        const leagueOdds = oddsByLeague.get(m.leagueSlug);
+        if (!leagueOdds || leagueOdds.length === 0) continue;
+        const matched = matchFixtureToOddsEvents(
+          m.homeTeam.name,
+          m.awayTeam.name,
+          m.kickoffIso,
+          leagueOdds
+        );
+        if (matched) {
+          m.bookmakerOdds = matched;
+        }
+      }
+    }
+  } catch {
+    // Silent fallback
+  }
+
+  return topMatches;
 }
 
 export async function handleEspnStandings(slug: string, force = false) {

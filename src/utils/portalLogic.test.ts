@@ -1959,6 +1959,194 @@ test('Task 21: extractCleanArticleFromHtml cleans Transfery.info & BBC HTML with
   assert.equal(socialBarSource.includes("VELOGOAL_TIKTOK_HANDLE = 'velogoal6'"), true);
 });
 
+test('The Odds API: normalizeClubForOdds & fixture matching align accented/aliased clubs within ±20h', async () => {
+  const {
+    clubNamesMatchForOdds,
+    LEAGUE_TO_ODDS_SPORT_KEY,
+    matchFixtureToOddsEvents,
+    normalizeClubForOdds,
+  } = await import('../../api/_lib/oddsProvider.ts');
+
+  // Verify official VeloGoal -> The Odds API v4 sport key mappings
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['eng.1'], 'soccer_epl');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['esp.1'], 'soccer_spain_la_liga');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['ger.1'], 'soccer_germany_bundesliga');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['ita.1'], 'soccer_italy_serie_a');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['fra.1'], 'soccer_france_ligue_one');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['uefa.champions'], 'soccer_uefa_champs_league');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['uefa.europa'], 'soccer_uefa_europa_league');
+  assert.equal(LEAGUE_TO_ODDS_SPORT_KEY['pol.1'], 'soccer_poland_ekstraklasa');
+
+  // Club normalizer checks
+  assert.equal(normalizeClubForOdds('RCD Espanyol'), normalizeClubForOdds('Espanyol'));
+  assert.equal(normalizeClubForOdds('FC Bayern München'), normalizeClubForOdds('Bayern Munich'));
+  assert.equal(normalizeClubForOdds('Man Utd'), normalizeClubForOdds('Manchester United'));
+  assert.equal(normalizeClubForOdds('Spurs'), normalizeClubForOdds('Tottenham Hotspur'));
+  assert.equal(normalizeClubForOdds('Lech'), normalizeClubForOdds('Lech Poznań'));
+  assert.equal(normalizeClubForOdds('PSG'), normalizeClubForOdds('Paris Saint-Germain'));
+  assert.equal(normalizeClubForOdds('Inter'), normalizeClubForOdds('Internazionale'));
+  assert.equal(normalizeClubForOdds('Atleti'), normalizeClubForOdds('Atlético de Madrid'));
+
+  // Disambiguation: Manchester United must NOT match Manchester City
+  assert.equal(clubNamesMatchForOdds('Man Utd', 'Man City'), false);
+  assert.equal(clubNamesMatchForOdds('Real Madrid', 'Atletico Madrid'), false);
+
+  const kickoffBase = '2026-12-29T19:45:00Z';
+  const oddsEvents = [
+    {
+      homeTeam: 'Espanyol',
+      awayTeam: 'Real Sociedad',
+      homeNorm: normalizeClubForOdds('Espanyol'),
+      awayNorm: normalizeClubForOdds('Real Sociedad'),
+      commenceMs: Date.parse('2026-12-29T20:00:00Z'),
+      odds: { odd1: 3.1, oddX: 3.25, odd2: 2.35, source: 'bookmaker' as const, bookmakerCount: 8 },
+    },
+    {
+      homeTeam: 'Bayern Munich',
+      awayTeam: 'Manchester United',
+      homeNorm: normalizeClubForOdds('Bayern Munich'),
+      awayNorm: normalizeClubForOdds('Manchester United'),
+      commenceMs: Date.parse('2026-12-30T20:00:00Z'),
+      odds: { odd1: 1.55, oddX: 4.4, odd2: 5.5, source: 'bookmaker' as const, bookmakerCount: 11 },
+    },
+  ];
+
+  // Matches within ±20 hours
+  const matchedEsp = matchFixtureToOddsEvents('RCD Espanyol', 'Real Sociedad', kickoffBase, oddsEvents);
+  assert.ok(matchedEsp);
+  assert.equal(matchedEsp.odd1, 3.1);
+  assert.equal(matchedEsp.source, 'bookmaker');
+
+  const matchedUcl = matchFixtureToOddsEvents(
+    'FC Bayern München',
+    'Man Utd',
+    '2026-12-30T19:00:00Z',
+    oddsEvents
+  );
+  assert.ok(matchedUcl);
+  assert.equal(matchedUcl.odd1, 1.55);
+  assert.equal(matchedUcl.bookmakerCount, 11);
+
+  // Rejects fixture more than ±20 hours away
+  const tooFar = matchFixtureToOddsEvents(
+    'RCD Espanyol',
+    'Real Sociedad',
+    '2027-01-02T20:00:00Z',
+    oddsEvents
+  );
+  assert.equal(tooFar, null);
+});
+
+test('The Odds API: median EU bookmaker consensus, vig-free Dutching Double Chance (1X/X2), and prob*odd <= 1.08 guard', async () => {
+  const { computeMedianConsensusOdds } = await import('../../api/_lib/oddsProvider.ts');
+  const {
+    blendBookmakerAndFormProbabilities,
+    computeCalibratedFallbackOdd,
+    computeDoubleChanceDutchingOdds,
+    enforceOddsSanityGuard,
+    getOddsSourceLabel,
+  } = await import('./oddsMath.ts');
+
+  // 1. Median consensus prefers sharp EU books & resists an extreme outlier
+  const bookmakers = [
+    {
+      key: 'pinnacle',
+      title: 'Pinnacle',
+      markets: [
+        {
+          key: 'h2h',
+          outcomes: [
+            { name: 'Arsenal', price: 1.82 },
+            { name: 'Draw', price: 3.7 },
+            { name: 'Chelsea', price: 4.5 },
+          ],
+        },
+      ],
+    },
+    {
+      key: 'betclic',
+      title: 'Betclic',
+      markets: [
+        {
+          key: 'h2h',
+          outcomes: [
+            { name: 'Arsenal', price: 1.8 },
+            { name: 'Draw', price: 3.65 },
+            { name: 'Chelsea', price: 4.4 },
+          ],
+        },
+      ],
+    },
+    {
+      key: 'unibet_eu',
+      title: 'Unibet',
+      markets: [
+        {
+          key: 'h2h',
+          outcomes: [
+            { name: 'Arsenal', price: 1.84 },
+            { name: 'Draw', price: 3.75 },
+            { name: 'Chelsea', price: 4.6 },
+          ],
+        },
+      ],
+    },
+    {
+      key: 'wild_outlier_book',
+      title: 'OutlierBook',
+      markets: [
+        {
+          key: 'h2h',
+          outcomes: [
+            { name: 'Arsenal', price: 9.5 },
+            { name: 'Draw', price: 12.0 },
+            { name: 'Chelsea', price: 1.15 },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const consensus = computeMedianConsensusOdds(bookmakers, 'Arsenal', 'Chelsea');
+  assert.ok(consensus);
+  assert.equal(consensus.source, 'bookmaker');
+  assert.equal(consensus.bookmakerCount, 4);
+  assert.equal(consensus.odd1, 1.82);
+  assert.equal(consensus.oddX, 3.7);
+  assert.equal(consensus.odd2, 4.5);
+
+  // 2. Vig-free Dutching Double Chance (5.5% margin)
+  const dc = computeDoubleChanceDutchingOdds(consensus.odd1, consensus.oddX, consensus.odd2, 0.055);
+  assert.ok(dc.odd1X >= 1.15 && dc.odd1X <= 1.32, `Expected realistic 1X odd, got ${dc.odd1X}`);
+  assert.ok(dc.oddX2 >= 1.85 && dc.oddX2 <= 2.15, `Expected realistic X2 odd, got ${dc.oddX2}`);
+  assert.ok(dc.odd12 >= 1.18 && dc.odd12 <= 1.38, `Expected realistic 12 odd, got ${dc.odd12}`);
+
+  // 3. 85% market / 15% form probability blending aligns with bookmaker favorite
+  const blended = blendBookmakerAndFormProbabilities(consensus, { home: 40, draw: 30, away: 30 });
+  assert.equal(blended.home + blended.draw + blended.away, 100);
+  assert.ok(blended.home >= 48 && blended.home <= 56, `Expected blended home prob ~51%, got ${blended.home}%`);
+
+  // 4. Calibrated fallback & hard prob * odd <= 1.08 sanity guard
+  for (const pct of [15, 25, 40, 55, 70, 85, 92]) {
+    const fallbackOdd = computeCalibratedFallbackOdd(pct, 0.06);
+    assert.ok(
+      (pct / 100) * fallbackOdd <= 1.08 + 1e-9,
+      `Calibrated fallback violated prob*odd <= 1.08 at ${pct}%: odd=${fallbackOdd}`
+    );
+    const guarded = enforceOddsSanityGuard(pct, 5.0);
+    assert.ok(
+      (pct / 100) * guarded <= 1.08 + 1e-9,
+      `Sanity guard violated prob*odd <= 1.08 at ${pct}%: guarded=${guarded}`
+    );
+  }
+
+  // 5. Honest 3-tier localized labels
+  assert.equal(getOddsSourceLabel('bookmaker', 'pl'), 'Kurs bukmacherski');
+  assert.equal(getOddsSourceLabel('espn', 'pl'), 'Kurs rynkowy');
+  assert.equal(getOddsSourceLabel('baseline', 'pl'), 'Kurs szacowany');
+});
+
+
 
 
 

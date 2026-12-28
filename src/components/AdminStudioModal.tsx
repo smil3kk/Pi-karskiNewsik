@@ -2034,6 +2034,12 @@ interface BootstrapHealthState {
   newsCount?: number;
   transfersCount?: number;
   matchesCount?: number;
+  oddsStatus?: {
+    configured: boolean;
+    remaining: number | null;
+    cachedLeagues?: number;
+    ttlHours?: number;
+  };
   checkedAt?: string;
   error?: string;
 }
@@ -2117,6 +2123,12 @@ function AdminSystemStatusTab({
         news?: unknown[];
         transfers?: unknown[];
         matches?: unknown[];
+        oddsStatus?: {
+          configured: boolean;
+          remaining: number | null;
+          cachedLeagues?: number;
+          ttlHours?: number;
+        };
       };
       setBootstrapHealth({
         status: 'ok',
@@ -2126,6 +2138,7 @@ function AdminSystemStatusTab({
         newsCount: Array.isArray(payload.news) ? payload.news.length : 0,
         transfersCount: Array.isArray(payload.transfers) ? payload.transfers.length : 0,
         matchesCount: Array.isArray(payload.matches) ? payload.matches.length : 0,
+        oddsStatus: payload.oddsStatus,
         checkedAt: new Date().toISOString(),
       });
       return true;
@@ -2453,6 +2466,30 @@ function AdminSystemStatusTab({
                 : '—'}
             </p>
           </div>
+        </div>
+
+        <div
+          data-testid="admin-odds-api-status"
+          className="rounded-xl bg-black/25 border border-white/[0.07] px-3.5 py-2 text-xs flex items-center justify-between gap-2"
+        >
+          <span className="text-slate-300 font-medium">
+            Kursy (The Odds API):{' '}
+            <span
+              className={
+                bootstrapHealth.oddsStatus?.configured
+                  ? 'text-[#30D158] font-semibold'
+                  : 'text-slate-400 font-semibold'
+              }
+            >
+              {bootstrapHealth.status !== 'ok'
+                ? 'Sprawdzanie…'
+                : bootstrapHealth.oddsStatus?.configured
+                  ? typeof bootstrapHealth.oddsStatus.remaining === 'number'
+                    ? `Aktywne — pozostało ok. ${bootstrapHealth.oddsStatus.remaining} zapytań`
+                    : 'Aktywne — cache gotowy'
+                  : 'Brak klucza ODDS_API_KEY'}
+            </span>
+          </span>
         </div>
       </section>
     </div>

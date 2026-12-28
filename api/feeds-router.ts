@@ -16,6 +16,7 @@ import {
   handleTranslateRelay,
   handleYoutubeHighlights,
 } from './_lib/rssBootstrap.js';
+import { getOddsProviderStatus } from './_lib/oddsProvider.js';
 
 export const maxDuration = 30;
 
@@ -405,6 +406,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       } else {
         res.end(fetched.buffer);
       }
+      return;
+    }
+
+    // 13. Safe The Odds API status readout for Admin Panel (NEVER exposes ODDS_API_KEY)
+    if (route === 'odds-status') {
+      if (req.method && req.method !== 'GET') {
+        res.status(405).json({ ok: false, error: 'Method Not Allowed. Use GET.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ ok: true, ...getOddsProviderStatus() });
       return;
     }
 

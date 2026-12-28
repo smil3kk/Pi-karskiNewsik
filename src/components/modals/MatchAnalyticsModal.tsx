@@ -601,16 +601,28 @@ function DualFormTrendSparkline({
   );
 }
 
-function isRealMarketOddsForPick(
+function resolvePickOddsTier(
   market: MarketValuePick,
   analytics: MatchMathAnalytics
-): boolean {
-  if (analytics.oddsSource !== 'espn') return false;
-  return (
-    market.marketType === '1x2' ||
-    market.id === 'over-2.5' ||
-    market.id === 'under-2.5'
-  );
+): 'bookmaker' | 'espn' | 'baseline' {
+  if (market.oddsSource === 'bookmaker') return 'bookmaker';
+  if (market.oddsSource === 'espn') return 'espn';
+  if (
+    analytics.oddsSource === 'bookmaker' &&
+    (market.marketType === '1x2' || market.marketType === 'double-chance')
+  ) {
+    return 'bookmaker';
+  }
+  if (
+    analytics.oddsSource === 'espn' &&
+    (market.marketType === '1x2' ||
+      market.marketType === 'double-chance' ||
+      market.id === 'over-2.5' ||
+      market.id === 'under-2.5')
+  ) {
+    return 'espn';
+  }
+  return 'baseline';
 }
 
 export function MatchAnalyticsModal({
@@ -1280,7 +1292,7 @@ export function MatchAnalyticsModal({
   const renderTeamPickRow = (m: MarketValuePick) => {
     const marketLeg = makeLeg(`mkt-${m.id}`, m.label, m.odds, m.hitRatePct);
     const inSlip = isLegInSlip(slipLegs, marketLeg.id);
-    const isMarketOdds = isRealMarketOddsForPick(m, analytics);
+    const oddsTier = resolvePickOddsTier(m, analytics);
     const outcome = isFinishedMatch
       ? evaluateBetOutcome(
           m.label.pl || m.label.en,
@@ -1343,7 +1355,13 @@ export function MatchAnalyticsModal({
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span>{isMarketOdds ? tb.marketOddsTag : tb.estimatedOddsTag}</span>
+            <span>
+              {oddsTier === 'bookmaker'
+                ? tb.bookmakerOddsTag
+                : oddsTier === 'espn'
+                  ? tb.marketOddsTag
+                  : tb.estimatedOddsTag}
+            </span>
           </div>
         </div>
 

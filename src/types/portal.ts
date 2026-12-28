@@ -151,6 +151,14 @@ export interface TransferRumor {
 
 export type FormResult = 'W' | 'D' | 'L';
 
+export interface BookmakerConsensusOdds {
+  odd1: number;
+  oddX: number;
+  odd2: number;
+  source: 'bookmaker';
+  bookmakerCount: number;
+}
+
 export interface MatchPick {
   id: string;
   matchExternalId?: string;
@@ -195,6 +203,7 @@ export interface MatchPick {
     over25: string;
     under25?: string;
   };
+  bookmakerOdds?: BookmakerConsensusOdds;
   oddsAvailable?: boolean;
   keyStatBadge?: LocalizedText;
   keyStats: LocalizedStringArray;
@@ -279,7 +288,7 @@ export interface MarketValuePick {
   label: LocalizedText;
   hitRatePct: number;
   odds: number;
-  oddsSource: 'espn' | 'baseline';
+  oddsSource: 'bookmaker' | 'espn' | 'baseline';
   valueIndex: number; // (hitRatePct / 100) * odds
   edgePct: number; // Math.round((valueIndex - 1) * 100)
   sampleText?: string; // e.g. "8/10"
@@ -399,7 +408,7 @@ export interface MatchMathAnalytics {
   bestValue: MarketValuePick;
   over25Odds: number;
   under25Odds: number;
-  oddsSource: 'espn' | 'baseline';
+  oddsSource: 'bookmaker' | 'espn' | 'baseline';
   isHotMatch: boolean;
   hotMatchReason?: LocalizedText;
   wildnessScore: number;
@@ -438,7 +447,7 @@ export interface AggregatedTopBet {
   statProof: LocalizedText;
   hitRatePct: number;
   odds: number;
-  oddsType: 'market' | 'estimated';
+  oddsType: 'bookmaker' | 'market' | 'estimated';
   edgePct: number;
   confidenceScore: number;
   playerName?: string;

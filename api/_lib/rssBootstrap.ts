@@ -1,4 +1,5 @@
 import { fetchBootstrapMatches, type BootstrapMatchItem } from './espnFeed.js';
+import { getOddsProviderStatus, type OddsProviderStatus } from './oddsProvider.js';
 import {
   cleanRssText,
   computeArticleImpactScore,
@@ -106,6 +107,7 @@ export interface BootstrapPayload {
   news: BootstrapStoryItem[];
   transfers: BootstrapStoryItem[];
   matches: BootstrapMatchItem[];
+  oddsStatus?: OddsProviderStatus;
 }
 
 function decodeXmlEntities(text: string): string {
@@ -402,7 +404,10 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
     bootstrapWarmCache &&
     Date.now() - bootstrapWarmCache.fetchedAt < BOOTSTRAP_WARM_TTL_MS
   ) {
-    return bootstrapWarmCache.payload;
+    return {
+      ...bootstrapWarmCache.payload,
+      oddsStatus: getOddsProviderStatus(),
+    };
   }
 
   // Request coalescing: concurrent visitors hitting /api/feeds/bootstrap share ONE upstream fetch
@@ -515,6 +520,7 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
       news,
       transfers,
       matches,
+      oddsStatus: getOddsProviderStatus(),
     };
 
     // Never cache empty bootstrap responses

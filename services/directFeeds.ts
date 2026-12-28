@@ -1,4 +1,5 @@
 import type {
+  BookmakerConsensusOdds,
   FormResult,
   Language,
   LeagueId,
@@ -9,6 +10,11 @@ import type {
   StandingZone,
   TransferRumor,
 } from '../src/types/portal';
+import {
+  blendBookmakerAndFormProbabilities,
+  computeCalibratedFallbackOdd,
+  isValidDecimalOdd,
+} from '../src/utils/oddsMath';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../src/data/catalog';
 import { getClubCrestUrl, getLeagueLogoUrl } from '../config/crests';
 import { formatRelativeTime, resolveClubId } from '../src/utils/clubResolver';
@@ -1758,7 +1764,28 @@ export function parseEspnScoreboard(
 
       const homeForm = parseFormString(homeComp?.form);
       const awayForm = parseFormString(awayComp?.form);
-      const probabilities = computeFormProbabilities(homeForm, awayForm);
+      const formProbabilities = computeFormProbabilities(homeForm, awayForm);
+
+      const rawBookmaker = (ev as { bookmakerOdds?: BookmakerConsensusOdds })?.bookmakerOdds;
+      const bookmakerOdds: BookmakerConsensusOdds | undefined =
+        rawBookmaker &&
+        rawBookmaker.source === 'bookmaker' &&
+        isValidDecimalOdd(rawBookmaker.odd1) &&
+        isValidDecimalOdd(rawBookmaker.oddX) &&
+        isValidDecimalOdd(rawBookmaker.odd2)
+          ? {
+              odd1: Number(rawBookmaker.odd1.toFixed(2)),
+              oddX: Number(rawBookmaker.oddX.toFixed(2)),
+              odd2: Number(rawBookmaker.odd2.toFixed(2)),
+              source: 'bookmaker',
+              bookmakerCount: Math.max(1, Number(rawBookmaker.bookmakerCount) || 1),
+            }
+          : undefined;
+
+      // Priority #1: When real bookmaker odds exist, derive model probabilities 85% market / 15% form
+      const probabilities = bookmakerOdds
+        ? blendBookmakerAndFormProbabilities(bookmakerOdds, formProbabilities)
+        : formProbabilities;
 
       const rawOdds = comp?.odds?.[0];
       const oddsLine = rawOdds?.details;
@@ -1781,7 +1808,7 @@ export function parseEspnScoreboard(
       const awayTeamEspnId = awayComp?.team?.id ?? awayComp?.id;
 
       const impliedOdd = (pct: number) =>
-        pct > 0 ? Math.max(1.12, Math.min(9.5, 96 / pct)).toFixed(2) : '—';
+        pct > 0 ? computeCalibratedFallbackOdd(pct, 0.06).toFixed(2) : '—';
 
       const favoredTeam =
         probabilities.home >= probabilities.away ? homeTeamName : awayTeamName;
@@ -1865,13 +1892,14 @@ export function parseEspnScoreboard(
         awayForm,
         probabilities,
         odds: {
-          home: realHomeOdd ?? impliedOdd(probabilities.home),
-          draw: realDrawOdd ?? impliedOdd(probabilities.draw),
-          away: realAwayOdd ?? impliedOdd(probabilities.away),
+          home: bookmakerOdds ? bookmakerOdds.odd1.toFixed(2) : (realHomeOdd ?? impliedOdd(probabilities.home)),
+          draw: bookmakerOdds ? bookmakerOdds.oddX.toFixed(2) : (realDrawOdd ?? impliedOdd(probabilities.draw)),
+          away: bookmakerOdds ? bookmakerOdds.odd2.toFixed(2) : (realAwayOdd ?? impliedOdd(probabilities.away)),
           over25: realOver25Odd ?? '1.85',
           under25: realUnder25Odd ?? '1.95',
         },
-        oddsAvailable: Boolean(oddsLine || realHomeOdd || realOver25Odd),
+        bookmakerOdds,
+        oddsAvailable: Boolean(bookmakerOdds || oddsLine || realHomeOdd || realOver25Odd),
         keyStatBadge: {
           pl: keyStatsPl[0],
           en: keyStatsEn[0],
@@ -2856,6 +2884,26 @@ export function hydrateBootstrapToBundle(
               })
             : m.statusDetail || 'Dziś';
 
+        const rawBookmaker = (m as { bookmakerOdds?: BookmakerConsensusOdds }).bookmakerOdds;
+        const bookmakerOdds: BookmakerConsensusOdds | undefined =
+          rawBookmaker &&
+          rawBookmaker.source === 'bookmaker' &&
+          isValidDecimalOdd(rawBookmaker.odd1) &&
+          isValidDecimalOdd(rawBookmaker.oddX) &&
+          isValidDecimalOdd(rawBookmaker.odd2)
+            ? {
+                odd1: Number(rawBookmaker.odd1.toFixed(2)),
+                oddX: Number(rawBookmaker.oddX.toFixed(2)),
+                odd2: Number(rawBookmaker.odd2.toFixed(2)),
+                source: 'bookmaker',
+                bookmakerCount: Math.max(1, Number(rawBookmaker.bookmakerCount) || 1),
+              }
+            : undefined;
+        const baseFormProb = { home: 42, draw: 27, away: 31 };
+        const probabilities = bookmakerOdds
+          ? blendBookmakerAndFormProbabilities(bookmakerOdds, baseFormProb)
+          : baseFormProb;
+
         return {
           id: `espn-${m.id}`,
           matchExternalId: m.id,
@@ -2883,9 +2931,17 @@ export function hydrateBootstrapToBundle(
           isMarquee: idx < 4,
           homeForm: ['W', 'D', 'W', 'L', 'W'],
           awayForm: ['D', 'W', 'L', 'W', 'D'],
-          probabilities: { home: 42, draw: 27, away: 31 },
-          odds: { home: '2.25', draw: '3.30', away: '3.05', over25: '1.88' },
-          oddsAvailable: false,
+          probabilities,
+          odds: bookmakerOdds
+            ? {
+                home: bookmakerOdds.odd1.toFixed(2),
+                draw: bookmakerOdds.oddX.toFixed(2),
+                away: bookmakerOdds.odd2.toFixed(2),
+                over25: '1.88',
+              }
+            : { home: '2.25', draw: '3.30', away: '3.05', over25: '1.88' },
+          bookmakerOdds,
+          oddsAvailable: Boolean(bookmakerOdds),
           keyStats: {
             pl: [m.leagueName, `Start: ${kickoffTime}`],
             en: [m.leagueName, `Kickoff: ${kickoffTime}`],

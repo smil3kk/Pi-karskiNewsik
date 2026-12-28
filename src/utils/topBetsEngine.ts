@@ -238,8 +238,12 @@ export function aggregateTopBets(
       seen.add(key);
 
       const category = classifyMarketCategory(market.marketType);
-      const oddsType: 'market' | 'estimated' =
-        market.oddsSource === 'espn' ? 'market' : 'estimated';
+      const oddsType: 'bookmaker' | 'market' | 'estimated' =
+        market.oddsSource === 'bookmaker'
+          ? 'bookmaker'
+          : market.oddsSource === 'espn'
+            ? 'market'
+            : 'estimated';
       const liveBonus = pick.matchState === 'in' ? 4 : 0;
       const deepBonus = analytics.source === 'espn-deep' ? 5 : 0;
       const marqueeBonus = pick.isMarquee ? 3 : 0;

@@ -263,6 +263,7 @@ export interface Translations {
     presetSafe: string;
     presetSweetSpot: string;
     presetHigh: string;
+    bookmakerOddsTag: string;
     marketOddsTag: string;
     estimatedOddsTag: string;
     addSlipShort: string;
@@ -872,6 +873,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       presetSafe: 'Bezpieczne (1.20–1.55)',
       presetSweetSpot: 'Złoty środek (1.55–2.20)',
       presetHigh: 'Wyższe kursy (2.20+)',
+      bookmakerOddsTag: 'Kurs bukmacherski',
       marketOddsTag: 'Kurs rynkowy',
       estimatedOddsTag: 'Kurs szacowany',
       addSlipShort: '+ Kupon',
@@ -1479,6 +1481,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       presetSafe: 'Safe (1.20–1.55)',
       presetSweetSpot: 'Sweet Spot (1.55–2.20)',
       presetHigh: 'Higher Odds (2.20+)',
+      bookmakerOddsTag: 'Bookmaker Odds',
       marketOddsTag: 'Market Odds',
       estimatedOddsTag: 'Estimated Odds',
       addSlipShort: '+ Slip',

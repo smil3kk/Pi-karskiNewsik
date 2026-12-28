@@ -496,9 +496,11 @@ export const TopBetsView = memo(function TopBetsView({
                         data-testid="top-bet-odds-origin"
                         className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] whitespace-nowrap shrink-0"
                       >
-                        {bet.oddsType === 'market'
-                          ? tb.marketOddsTag
-                          : tb.estimatedOddsTag}
+                        {bet.oddsType === 'bookmaker'
+                          ? tb.bookmakerOddsTag
+                          : bet.oddsType === 'market'
+                            ? tb.marketOddsTag
+                            : tb.estimatedOddsTag}
                       </span>
                     </div>
                   </div>
