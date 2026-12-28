@@ -2301,6 +2301,8 @@ export default function App() {
                   onRefreshHighlights={handleRefreshHighlightsManual}
                   onOpenVideoSettings={handleOpenVideoSettings}
                   customGoalSiteUrl={customGoalSiteUrl}
+                  articles={articles}
+                  onOpenArticle={(article) => handleOpenArticle(article, 'summary')}
                 />
               </Suspense>
             </SectionErrorBoundary>
@@ -2597,6 +2599,12 @@ export default function App() {
               customGoalSiteUrl={customGoalSiteUrl}
               onPlayVideo={setActiveTheaterVideo}
               onNotify={showToast}
+              articles={articles}
+              allPicks={mensMatchPicks}
+              followedClubIds={followedClubIds}
+              onToggleFollowClub={handleToggleFollowClub}
+              onOpenMatch={handleOpenMatchSheet}
+              onOpenArticle={(article) => handleOpenArticle(article, 'summary')}
             />
           </Suspense>
         </SectionErrorBoundary>

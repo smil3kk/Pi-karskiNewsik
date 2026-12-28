@@ -26,6 +26,7 @@ import type {
   MatchesSubView,
   MatchMathAnalytics,
   MatchPick,
+  NewsArticle,
   StudioItem,
   VideoHighlightItem,
 } from '../types/portal';
@@ -106,6 +107,8 @@ interface StatsPicksViewProps {
   onRefreshHighlights?: () => void;
   onOpenVideoSettings?: () => void;
   customGoalSiteUrl?: string;
+  articles?: NewsArticle[];
+  onOpenArticle?: (article: NewsArticle) => void;
 }
 
 function TinyFormDots({
@@ -326,6 +329,8 @@ export const StatsPicksView = memo(function StatsPicksView({
   onRefreshHighlights,
   onOpenVideoSettings,
   customGoalSiteUrl = '',
+  articles = [],
+  onOpenArticle,
 }: StatsPicksViewProps) {
   const t = TRANSLATIONS[lang];
   const [activeSubView, setActiveSubView] = useState<MatchesSubView>('matches');
@@ -1485,10 +1490,12 @@ export const StatsPicksView = memo(function StatsPicksView({
         <TablesAndLeadersView
           lang={lang}
           picks={picks}
+          articles={articles}
           followedClubIds={followedClubIds}
           initialLeagueId={selectedLeague !== 'all' ? selectedLeague : 'premier-league'}
           onToggleFollowClub={onToggleFollowClub}
           onOpenMatch={(p) => handleOpenMatchSheet(p)}
+          onOpenArticle={onOpenArticle}
         />
       )}
 
@@ -1497,6 +1504,12 @@ export const StatsPicksView = memo(function StatsPicksView({
         <InlineStandingsPanel
           lang={lang}
           initialLeagueId={selectedLeague !== 'all' ? selectedLeague : 'premier-league'}
+          picks={picks}
+          articles={articles}
+          followedClubIds={followedClubIds}
+          onToggleFollowClub={onToggleFollowClub}
+          onOpenMatch={(p) => handleOpenMatchSheet(p)}
+          onOpenArticle={onOpenArticle}
         />
       )}
 
@@ -1529,6 +1542,12 @@ export const StatsPicksView = memo(function StatsPicksView({
           videoHighlights={videoHighlights}
           customGoalSiteUrl={customGoalSiteUrl}
           onPlayVideo={onPlayVideo}
+          articles={articles}
+          allPicks={picks}
+          followedClubIds={followedClubIds}
+          onToggleFollowClub={onToggleFollowClub}
+          onOpenMatch={(p) => handleOpenMatchSheet(p)}
+          onOpenArticle={onOpenArticle}
         />
       )}
     </div>

@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import {
   Activity,
   BarChart3,
@@ -27,6 +35,7 @@ import type {
   MatchLiveStatRow,
   MatchMathAnalytics,
   MatchPick,
+  NewsArticle,
   StreakTone,
   StudioItem,
   VideoHighlightItem,
@@ -67,12 +76,15 @@ import {
   PlayerProfileModal,
   type PlayerProfileSelection,
 } from '../PlayerProfileModal';
+import type { ClubProfileSelection } from './ClubProfileModal';
 import { TeamCrest } from '../TeamCrest';
 import { Shimmer } from '../ui/Skeletons';
 import { MatchCenterLineupPitch } from './MatchCenterLineupPitch';
 import { MatchCenterOverviewStrip } from './MatchCenterOverviewStrip';
 import { MatchCenterStatsBars } from './MatchCenterStatsBars';
 import { MatchCenterTimeline } from './MatchCenterTimeline';
+
+const ClubProfileModal = lazy(() => import('./ClubProfileModal'));
 
 function formatIcsUtcStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
@@ -412,6 +424,12 @@ interface MatchAnalyticsModalProps {
   customGoalSiteUrl?: string;
   onPlayVideo?: (video: VideoHighlightItem) => void;
   onNotify?: (message: string, accent?: 'sapphire' | 'gold') => void;
+  articles?: NewsArticle[];
+  allPicks?: MatchPick[];
+  followedClubIds?: string[];
+  onToggleFollowClub?: (clubId: string) => void;
+  onOpenMatch?: (pick: MatchPick) => void;
+  onOpenArticle?: (article: NewsArticle) => void;
 }
 
 function getRatioBadgeClasses(tone: StreakTone): string {
@@ -605,14 +623,21 @@ export function MatchAnalyticsModal({
   onToggleSlipLeg,
   customGoalSiteUrl = '',
   onNotify,
+  articles = [],
+  allPicks = [],
+  followedClubIds = [],
+  onToggleFollowClub,
+  onOpenMatch,
+  onOpenArticle,
 }: MatchAnalyticsModalProps) {
   const [activeTab, setActiveTab] = useState<MatchCenterTab>(() =>
     resolveDefaultSheetTab(pick, initialTab)
   );
   const tabButtonRefs = useRef<Partial<Record<MatchCenterTab, HTMLButtonElement | null>>>({});
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerProfileSelection | null>(null);
+  const [selectedClub, setSelectedClub] = useState<ClubProfileSelection | null>(null);
   const hasSelectedPlayerRef = useRef(false);
-  hasSelectedPlayerRef.current = Boolean(selectedPlayer);
+  hasSelectedPlayerRef.current = Boolean(selectedPlayer || selectedClub);
   const [homeAccordionOpen, setHomeAccordionOpen] = useState(true);
   const [awayAccordionOpen, setAwayAccordionOpen] = useState(true);
   const [liveSummary, setLiveSummary] = useState<LiveEspnSummarySnapshot | null>(null);
@@ -624,6 +649,7 @@ export function MatchAnalyticsModal({
     if (pick?.id) {
       setActiveTab(resolveDefaultSheetTab(pick, initialTab));
       setSelectedPlayer(null);
+      setSelectedClub(null);
       setHomeAccordionOpen(true);
       setAwayAccordionOpen(true);
       setLiveSummary(null);
@@ -1498,11 +1524,31 @@ export function MatchAnalyticsModal({
                   sheetAwayWon ? 'opacity-65' : ''
                 }`}
               >
-                <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 w-full">
+                <button
+                  type="button"
+                  data-testid="match-header-home-club-btn"
+                  onClick={() =>
+                    setSelectedClub({
+                      clubId: home.id,
+                      teamId: pick.homeTeamEspnId,
+                      name: home.name,
+                      shortName: home.shortName,
+                      logoUrl: pick.homeLogoUrl,
+                      leagueId: pick.leagueId,
+                      leagueName: league?.name[lang],
+                      leagueLogoUrl: pick.leagueLogoUrl,
+                      form: analytics.homeForm,
+                      primaryColor: home.primaryColor,
+                      secondaryColor: home.secondaryColor,
+                    })
+                  }
+                  aria-label={`${lang === 'pl' ? 'Profil klubu' : 'Club profile'}: ${home.name}`}
+                  className="group flex items-center gap-1.5 sm:gap-2.5 min-w-0 max-w-full rounded-xl px-1 py-0.5 -ml-1 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] transition-colors text-left cursor-pointer active:scale-[0.98]"
+                >
                   <ClubCrest club={home} logoUrl={pick.homeLogoUrl} size="md" />
                   <h2
                     id="match-sheet-title"
-                    className={`font-display text-[14.5px] sm:text-xl truncate ${
+                    className={`font-display text-[14.5px] sm:text-xl truncate group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] transition-colors ${
                       sheetHomeWon
                         ? 'font-extrabold text-[#1D1D1F] dark:text-white'
                         : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
@@ -1510,7 +1556,7 @@ export function MatchAnalyticsModal({
                   >
                     {home.name}
                   </h2>
-                </div>
+                </button>
                 <div className="hidden sm:block">
                   <SheetFormDots form={analytics.homeForm} lang={lang} />
                 </div>
@@ -1582,9 +1628,29 @@ export function MatchAnalyticsModal({
                   sheetHomeWon ? 'opacity-65' : ''
                 }`}
               >
-                <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 w-full">
+                <button
+                  type="button"
+                  data-testid="match-header-away-club-btn"
+                  onClick={() =>
+                    setSelectedClub({
+                      clubId: away.id,
+                      teamId: pick.awayTeamEspnId,
+                      name: away.name,
+                      shortName: away.shortName,
+                      logoUrl: pick.awayLogoUrl,
+                      leagueId: pick.leagueId,
+                      leagueName: league?.name[lang],
+                      leagueLogoUrl: pick.leagueLogoUrl,
+                      form: analytics.awayForm,
+                      primaryColor: away.primaryColor,
+                      secondaryColor: away.secondaryColor,
+                    })
+                  }
+                  aria-label={`${lang === 'pl' ? 'Profil klubu' : 'Club profile'}: ${away.name}`}
+                  className="group flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 max-w-full rounded-xl px-1 py-0.5 -mr-1 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] transition-colors text-right cursor-pointer active:scale-[0.98]"
+                >
                   <span
-                    className={`font-display text-[14.5px] sm:text-xl truncate text-right ${
+                    className={`font-display text-[14.5px] sm:text-xl truncate text-right group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] transition-colors ${
                       sheetAwayWon
                         ? 'font-extrabold text-[#1D1D1F] dark:text-white'
                         : 'font-bold text-[#1D1D1F] dark:text-[#F5F5F7]'
@@ -1593,7 +1659,7 @@ export function MatchAnalyticsModal({
                     {away.name}
                   </span>
                   <ClubCrest club={away} logoUrl={pick.awayLogoUrl} size="md" />
-                </div>
+                </button>
                 <div className="hidden sm:block">
                   <SheetFormDots form={analytics.awayForm} lang={lang} />
                 </div>
@@ -2456,7 +2522,7 @@ export function MatchAnalyticsModal({
         </div>
       </div>
 
-      {/* Stacked Player Profile Modal (Match Stats vs Real ESPN Season Averages) */}
+      {/* Stacked Player Profile Modal (Match Stats vs Real ESPN Season Averages + Related News) */}
       <SectionErrorBoundary
         compact
         sectionName="Profil zawodnika"
@@ -2467,9 +2533,52 @@ export function MatchAnalyticsModal({
           player={selectedPlayer}
           matchState={effectiveMatchState}
           lang={lang}
+          articles={articles}
+          onOpenArticle={onOpenArticle}
+          onOpenClub={(club, logoUrl) => {
+            const isHomeClub = club.id === home.id;
+            setSelectedClub({
+              clubId: club.id,
+              teamId: isHomeClub ? pick.homeTeamEspnId : pick.awayTeamEspnId,
+              name: club.name,
+              shortName: club.shortName,
+              logoUrl: logoUrl ?? (isHomeClub ? pick.homeLogoUrl : pick.awayLogoUrl),
+              leagueId: pick.leagueId,
+              leagueName: league?.name[lang],
+              leagueLogoUrl: pick.leagueLogoUrl,
+              form: isHomeClub ? analytics.homeForm : analytics.awayForm,
+              primaryColor: club.primaryColor,
+              secondaryColor: club.secondaryColor,
+            });
+          }}
           onClose={() => setSelectedPlayer(null)}
         />
       </SectionErrorBoundary>
+
+      {/* Stacked Lazy-Loaded Club Profile Modal (Opened from Match Header or Player Profile) */}
+      {selectedClub && (
+        <SectionErrorBoundary
+          compact
+          sectionName="Profil klubu"
+          resetKey={selectedClub.clubId ?? selectedClub.teamId ?? selectedClub.name}
+          onReset={() => setSelectedClub(null)}
+        >
+          <Suspense fallback={null}>
+            <ClubProfileModal
+              club={selectedClub}
+              lang={lang}
+              picks={allPicks.length > 0 ? allPicks : [pick]}
+              articles={articles}
+              followedClubIds={followedClubIds}
+              onToggleFollowClub={onToggleFollowClub}
+              onOpenMatch={onOpenMatch}
+              onOpenArticle={onOpenArticle}
+              zIndexClass="z-[92]"
+              onClose={() => setSelectedClub(null)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
     </div>
   );
 }

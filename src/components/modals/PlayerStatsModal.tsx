@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Shield, Target, X } from 'lucide-react';
+import { ChevronRight, Globe2, Newspaper, Target, X } from 'lucide-react';
 import type {
   Language,
   LeagueId,
   LeagueLeaderPlayer,
+  NewsArticle,
   StandingRow,
 } from '../../types/portal';
 import {
@@ -14,6 +15,7 @@ import {
 import { resolveClubColorRgb } from '../../../services/ambientTheme';
 import { CLUBS_BY_ID } from '../../data/catalog';
 import { resolveClubDisplay } from '../../utils/clubResolver';
+import { filterRelatedPlayerNews } from '../../utils/profileNewsMatcher';
 import { LeagueLogo } from '../LeagueLogo';
 import { TeamCrest } from '../TeamCrest';
 
@@ -23,6 +25,8 @@ interface PlayerStatsModalProps {
   leagueName: string;
   lang: Language;
   clubRow?: StandingRow | null;
+  articles?: NewsArticle[];
+  onOpenArticle?: (article: NewsArticle) => void;
   onOpenClub?: (row: StandingRow) => void;
   onClose: () => void;
 }
@@ -33,6 +37,8 @@ export function PlayerStatsModal({
   leagueName,
   lang,
   clubRow,
+  articles = [],
+  onOpenArticle,
   onOpenClub,
   onClose,
 }: PlayerStatsModalProps) {
@@ -46,25 +52,28 @@ export function PlayerStatsModal({
 
   useEffect(() => {
     if (!player) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
     };
   }, [player, onClose]);
 
+  const relatedNews = useMemo(
+    () => (player ? filterRelatedPlayerNews(articles, player.name, 4) : []),
+    [articles, player]
+  );
+
   if (!player) return null;
 
   const ga = player.goals + player.assists;
-  const gaPerMatch =
-    player.matches > 0 ? (ga / player.matches).toFixed(2) : '—';
-  const goalsPerMatch =
-    player.matches > 0 ? (player.goals / player.matches).toFixed(2) : '—';
+  const hasMatches = typeof player.matches === 'number' && player.matches > 0;
+  const gaPerMatch = hasMatches ? (ga / player.matches).toFixed(2) : null;
+  const goalsPerMatch = hasMatches
+    ? (player.goals / player.matches).toFixed(2)
+    : null;
   const initials = getPlayerInitials(player.name);
 
   const catalogClubId = clubRow ? resolveStandingsClubId(clubRow) : null;
@@ -80,29 +89,64 @@ export function PlayerStatsModal({
     '10, 132, 255'
   );
 
+  const statTiles = [
+    ...(hasMatches
+      ? [
+          {
+            key: 'matches',
+            label: lang === 'pl' ? 'Mecze' : 'Matches',
+            value: String(player.matches),
+            cls: 'bg-white/95 dark:bg-[#151925]/92 border-black/[0.06] dark:border-white/[0.08] text-[#1D1D1F] dark:text-white',
+            labelCls: 'text-[#6E6E73] dark:text-[#8E8E93]',
+          },
+        ]
+      : []),
+    {
+      key: 'goals',
+      label: lang === 'pl' ? 'Gole' : 'Goals',
+      value: String(player.goals),
+      cls: 'bg-[#0A84FF]/10 border-[#0A84FF]/28 text-[#0066CC] dark:text-white',
+      labelCls: 'text-[#0066CC] dark:text-[#5AC8FA]',
+    },
+    {
+      key: 'assists',
+      label: lang === 'pl' ? 'Asysty' : 'Assists',
+      value: String(player.assists),
+      cls: 'bg-[#30D158]/10 border-[#30D158]/28 text-[#1C8D3E] dark:text-[#30D158]',
+      labelCls: 'text-[#1C8D3E] dark:text-[#30D158]',
+    },
+    {
+      key: 'cards',
+      label: lang === 'pl' ? 'Kartki' : 'Cards',
+      value: `🟨 ${player.yellowCards} · 🟥 ${player.redCards}`,
+      cls: 'bg-amber-500/10 border-amber-500/28 text-amber-800 dark:text-amber-200',
+      labelCls: 'text-amber-700 dark:text-amber-300',
+    },
+  ];
+
   const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={player.name}
       data-testid="player-stats-modal"
-      className="fixed inset-0 z-[82] flex items-end sm:items-center justify-center sm:p-6 bg-black/62 backdrop-blur-md"
+      className="fixed inset-0 z-[82] flex items-end sm:items-center justify-center sm:p-6 bg-black/62 backdrop-blur-md overscroll-contain"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="ios-sheet-enter relative w-full max-w-[calc(100vw-24px)] sm:max-w-lg max-h-[90dvh] rounded-[26px] sm:rounded-[28px] bg-[#F8F9FC]/96 dark:bg-[#10131C]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_32px_90px_-24px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden">
+      <div className="ios-sheet-enter relative w-full max-w-[calc(100vw-16px)] sm:max-w-lg max-h-[88dvh] rounded-t-[26px] sm:rounded-[28px] bg-[#F8F9FC]/96 dark:bg-[#10131C]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_32px_90px_-24px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden">
         {/* Soft Top-Center Ambient Club Glow */}
         <div
           aria-hidden="true"
           data-testid="player-modal-ambient-glow"
           className="pointer-events-none absolute inset-x-0 top-0 h-44"
           style={{
-            backgroundImage: `radial-gradient(ellipse 72% 100% at 50% -18%, rgba(${clubGlowRgb}, 0.16) 0%, transparent 74%)`,
+            backgroundImage: `radial-gradient(ellipse 72% 100% at 50% -18%, rgba(${clubGlowRgb}, 0.18) 0%, transparent 74%)`,
           }}
         />
         {/* Mobile iOS drag handle */}
-        <div className="relative z-10 sm:hidden flex justify-center pt-2.5 pb-1">
+        <div className="relative z-10 sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
           <span
             className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20"
             aria-hidden="true"
@@ -110,7 +154,7 @@ export function PlayerStatsModal({
         </div>
 
         {/* Header */}
-        <div className="relative z-10 px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.06] flex items-start justify-between gap-3">
+        <div className="relative z-10 px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.06] flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
             {/* Player Headshot or Crisp Initials Avatar */}
             <div className="relative w-16 h-16 rounded-full bg-gradient-to-br from-[#0A84FF]/20 via-black/[0.04] to-[#FFB340]/15 dark:from-[#0A84FF]/25 dark:via-white/[0.06] dark:to-[#FFB340]/20 border border-black/[0.08] dark:border-white/[0.12] overflow-hidden flex items-center justify-center shrink-0">
@@ -147,21 +191,22 @@ export function PlayerStatsModal({
               <h2 className="font-display font-bold text-xl sm:text-2xl tracking-[-0.02em] text-[#1D1D1F] dark:text-white truncate">
                 {player.name}
               </h2>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73] dark:text-[#A1A1AA]">
-                {player.position && <span>{player.position}</span>}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6E73] dark:text-[#A1A1AA]">
+                {player.position && (
+                  <span className="px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] font-semibold">
+                    {player.position}
+                  </span>
+                )}
                 {player.nationality && (
-                  <>
-                    {player.position && <span aria-hidden="true">·</span>}
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] font-semibold">
+                    <Globe2 className="w-3 h-3 opacity-75 shrink-0" aria-hidden="true" />
                     <span>{player.nationality}</span>
-                  </>
+                  </span>
                 )}
                 {typeof player.age === 'number' && player.age > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num tabular-nums">
-                      {player.age} {lang === 'pl' ? 'lat' : 'y/o'}
-                    </span>
-                  </>
+                  <span className="font-mono-num tabular-nums px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07]">
+                    {player.age} {lang === 'pl' ? 'lat' : 'y/o'}
+                  </span>
                 )}
               </div>
             </div>
@@ -178,9 +223,9 @@ export function PlayerStatsModal({
           </button>
         </div>
 
-        {/* Body */}
-        <div className="overflow-y-auto flex-1 px-5 sm:px-6 py-5 space-y-5">
-          {/* Club Banner (clickable to open ClubStatsModal if clubRow is known) */}
+        {/* Scrollable Body */}
+        <div className="relative z-10 overflow-y-auto overscroll-contain flex-1 min-h-0 px-5 sm:px-6 py-5 space-y-5">
+          {/* Club Banner (clickable to open ClubProfileModal if clubRow is known) */}
           {clubRow && onOpenClub ? (
             <button
               type="button"
@@ -204,7 +249,7 @@ export function PlayerStatsModal({
                 </div>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0A84FF] shrink-0">
-                <span>{lang === 'pl' ? 'Profil klubu' : 'Club stats'}</span>
+                <span>{lang === 'pl' ? 'Profil klubu' : 'Club profile'}</span>
                 <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
               </span>
             </button>
@@ -222,110 +267,147 @@ export function PlayerStatsModal({
             </div>
           )}
 
-          {/* Primary 4 KPI Tiles */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="p-3.5 rounded-2xl bg-[#0A84FF]/10 border border-[#0A84FF]/28">
-              <div className="text-[11px] font-semibold text-[#0066CC] dark:text-[#5AC8FA]">
-                {lang === 'pl' ? 'Gole' : 'Goals'}
+          {/* Compact Stat Tiles Grid: Mecze, Gole, Asysty, Kartki */}
+          <div
+            data-testid="player-stats-kpi-grid"
+            className={`grid ${
+              statTiles.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+            } gap-2.5`}
+          >
+            {statTiles.map((tile) => (
+              <div
+                key={tile.key}
+                className={`p-3.5 rounded-2xl border text-center ${tile.cls}`}
+              >
+                <div className={`text-[11px] font-semibold ${tile.labelCls}`}>
+                  {tile.label}
+                </div>
+                <div className="mt-1 font-mono-num tabular-nums font-extrabold text-lg sm:text-xl whitespace-nowrap">
+                  {tile.value}
+                </div>
               </div>
-              <div className="mt-1 font-mono-num tabular-nums font-extrabold text-2xl text-[#0066CC] dark:text-white">
-                {player.goals}
-              </div>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-[#30D158]/10 border border-[#30D158]/28">
-              <div className="text-[11px] font-semibold text-[#1C8D3E] dark:text-[#30D158]">
-                {lang === 'pl' ? 'Asysty' : 'Assists'}
-              </div>
-              <div className="mt-1 font-mono-num tabular-nums font-extrabold text-2xl text-[#1C8D3E] dark:text-[#30D158]">
-                {player.assists}
-              </div>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-[#FFB340]/12 border border-[#FFB340]/32">
-              <div className="text-[11px] font-semibold text-[#B26A00] dark:text-[#FFD60A]">
-                {lang === 'pl' ? 'Kanadyjska' : 'G + A'}
-              </div>
-              <div className="mt-1 font-mono-num tabular-nums font-extrabold text-2xl text-[#B26A00] dark:text-[#FFD60A]">
-                {ga}
-              </div>
-            </div>
-            <div className="p-3.5 rounded-2xl bg-white/95 dark:bg-[#151925]/92 border border-black/[0.06] dark:border-white/[0.08]">
-              <div className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                {lang === 'pl' ? 'Mecze' : 'Matches'}
-              </div>
-              <div className="mt-1 font-mono-num tabular-nums font-extrabold text-2xl text-[#1D1D1F] dark:text-white">
-                {player.matches > 0 ? player.matches : '—'}
-              </div>
-            </div>
+            ))}
           </div>
 
-          {/* Efficiency & Discipline */}
-          <div className="grid grid-cols-2 gap-2.5">
+          {/* Efficiency Metrics (only shown when real per-match / shot / pass metrics exist) */}
+          {(goalsPerMatch !== null ||
+            (typeof player.shotsOnTarget === 'number' && player.shotsOnTarget > 0) ||
+            (typeof player.accuratePasses === 'number' && player.accuratePasses > 0)) && (
             <div className="p-3.5 rounded-2xl bg-white/95 dark:bg-[#151925]/92 border border-black/[0.06] dark:border-white/[0.08] space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6E6E73] dark:text-[#8E8E93]">
-                <Target className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Skuteczność' : 'Efficiency'}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                  {lang === 'pl' ? 'Gole / mecz' : 'Goals / match'}
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#6E6E73] dark:text-[#8E8E93]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'pl' ? 'Skuteczność i wkład' : 'Efficiency & output'}</span>
                 </span>
-                <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
-                  {goalsPerMatch}
+                <span className="font-mono-num tabular-nums text-[#B26A00] dark:text-[#FFD60A]">
+                  {lang === 'pl' ? 'Kanadyjska' : 'G+A'}: {ga}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                  {lang === 'pl' ? 'G+A / mecz' : 'G+A / match'}
-                </span>
-                <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
-                  {gaPerMatch}
-                </span>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                {goalsPerMatch !== null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
+                      {lang === 'pl' ? 'Gole / mecz' : 'Goals / match'}
+                    </span>
+                    <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
+                      {goalsPerMatch}
+                    </span>
+                  </div>
+                )}
+                {gaPerMatch !== null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
+                      {lang === 'pl' ? 'G+A / mecz' : 'G+A / match'}
+                    </span>
+                    <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
+                      {gaPerMatch}
+                    </span>
+                  </div>
+                )}
+                {typeof player.shotsOnTarget === 'number' && player.shotsOnTarget > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
+                      {lang === 'pl' ? 'Strzały celne' : 'Shots on target'}
+                    </span>
+                    <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
+                      {player.shotsOnTarget}
+                    </span>
+                  </div>
+                )}
+                {typeof player.accuratePasses === 'number' && player.accuratePasses > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
+                      {lang === 'pl' ? 'Celne podania' : 'Accurate passes'}
+                    </span>
+                    <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
+                      {player.accuratePasses}
+                    </span>
+                  </div>
+                )}
               </div>
-              {typeof player.shotsOnTarget === 'number' && player.shotsOnTarget > 0 && (
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                    {lang === 'pl' ? 'Strzały celne' : 'Shots on target'}
-                  </span>
-                  <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
-                    {player.shotsOnTarget}
-                  </span>
-                </div>
-              )}
             </div>
+          )}
 
-            <div className="p-3.5 rounded-2xl bg-white/95 dark:bg-[#151925]/92 border border-black/[0.06] dark:border-white/[0.08] space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6E6E73] dark:text-[#8E8E93]">
-                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Dyscyplina' : 'Discipline'}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                  🟨 {lang === 'pl' ? 'Żółte kartki' : 'Yellow cards'}
-                </span>
-                <span className="font-mono-num tabular-nums font-bold text-[#B26A00] dark:text-[#FFD60A]">
-                  {player.yellowCards}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                  🟥 {lang === 'pl' ? 'Czerwone kartki' : 'Red cards'}
-                </span>
-                <span className="font-mono-num tabular-nums font-bold text-[#D70039] dark:text-[#FF375F]">
-                  {player.redCards}
+          {/* Powiązane newsy (strict surname word match from live news feed) */}
+          {relatedNews.length > 0 && (
+            <section
+              data-testid="player-stats-related-news"
+              className="space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#94A3B8]">
+                  <Newspaper className="w-3.5 h-3.5 text-[#0A84FF]" aria-hidden="true" />
+                  <span>{lang === 'pl' ? 'Powiązane newsy' : 'Related news'}</span>
+                </h3>
+                <span className="font-mono-num tabular-nums text-[11px] text-[#86868B] dark:text-[#8E8E93]">
+                  {relatedNews.length}
                 </span>
               </div>
-              {typeof player.accuratePasses === 'number' && player.accuratePasses > 0 && (
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#6E6E73] dark:text-[#A1A1AA]">
-                    {lang === 'pl' ? 'Celne podania' : 'Accurate passes'}
-                  </span>
-                  <span className="font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-white">
-                    {player.accuratePasses}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
+
+              <div className="space-y-2">
+                {relatedNews.map((article) => {
+                  const title =
+                    lang === 'pl'
+                      ? article.titlePl || article.title.pl
+                      : article.title.en;
+                  return (
+                    <button
+                      key={article.id}
+                      type="button"
+                      onClick={() => {
+                        if (!onOpenArticle) return;
+                        onClose();
+                        onOpenArticle(article);
+                      }}
+                      disabled={!onOpenArticle}
+                      className="w-full text-left px-3.5 py-3 rounded-2xl bg-white/95 dark:bg-[#151925]/92 hover:bg-black/[0.03] dark:hover:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:cursor-default"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[#6E6E73] dark:text-[#94A3B8]">
+                          <span className="truncate max-w-[140px]">
+                            {article.sourceName}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num tabular-nums whitespace-nowrap shrink-0">
+                            {article.publishedAgo[lang]}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-[13px] font-semibold leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] line-clamp-2">
+                          {title}
+                        </p>
+                      </div>
+                      {onOpenArticle && (
+                        <ChevronRight
+                          className="w-4 h-4 text-[#86868B] dark:text-[#71717A] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           <p className="text-center font-mono-num text-[11px] text-[#86868B] dark:text-[#71717A]">
             {lang === 'pl'

@@ -1,9 +1,12 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type {
   Language,
   LeagueId,
   LeagueStandings,
+  MatchPick,
+  NewsArticle,
+  StandingRow,
   StandingZone,
 } from '../types/portal';
 import { STANDINGS_LEAGUES } from '../data/catalog';
@@ -15,11 +18,21 @@ import {
 import { isAbortError } from '../utils/safeStorage';
 import { LeagueLogo } from './LeagueLogo';
 import { TeamCrest } from './TeamCrest';
+import { SectionErrorBoundary } from './ui/SectionErrorBoundary';
 import { Shimmer } from './ui/Skeletons';
+import type { ClubProfileSelection } from './modals/ClubProfileModal';
+
+const ClubProfileModal = lazy(() => import('./modals/ClubProfileModal'));
 
 interface InlineStandingsPanelProps {
   lang: Language;
   initialLeagueId?: Exclude<LeagueId, 'all'>;
+  picks?: MatchPick[];
+  articles?: NewsArticle[];
+  followedClubIds?: string[];
+  onToggleFollowClub?: (clubId: string) => void;
+  onOpenMatch?: (pick: MatchPick) => void;
+  onOpenArticle?: (article: NewsArticle) => void;
 }
 
 function getZoneBarClass(zone: StandingZone): string {
@@ -40,6 +53,12 @@ function getZoneBarClass(zone: StandingZone): string {
 export const InlineStandingsPanel = memo(function InlineStandingsPanel({
   lang,
   initialLeagueId,
+  picks = [],
+  articles = [],
+  followedClubIds = [],
+  onToggleFollowClub,
+  onOpenMatch,
+  onOpenArticle,
 }: InlineStandingsPanelProps) {
   const t = TRANSLATIONS[lang].standingsModal;
 
@@ -58,6 +77,7 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
   >({});
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedClubRow, setSelectedClubRow] = useState<StandingRow | null>(null);
   const reqSeqRef = useRef(0);
   const activeControllerRef = useRef<AbortController | null>(null);
 
@@ -271,17 +291,22 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
                         </div>
                       </td>
                       <td className="py-2.5 px-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          data-testid={`inline-standings-club-${row.teamId}`}
+                          onClick={() => setSelectedClubRow(row)}
+                          className="flex items-center gap-2 min-w-0 max-w-full text-left group cursor-pointer hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] transition-colors"
+                        >
                           <TeamCrest
                             name={row.teamName}
                             shortName={row.shortName}
                             logoUrl={row.logoUrl}
                             size="sm"
                           />
-                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] truncate transition-colors">
                             {row.teamName}
                           </span>
-                        </div>
+                        </button>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA]">
                         {row.played}
@@ -324,6 +349,43 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
         </div>
         <span className="font-mono-num tabular-nums">ESPN Live</span>
       </div>
+
+      {/* Lazy-Loaded Club Profile Modal */}
+      {selectedClubRow && (
+        <SectionErrorBoundary
+          compact
+          sectionName="Profil klubu"
+          resetKey={selectedClubRow.teamId}
+          onReset={() => setSelectedClubRow(null)}
+        >
+          <Suspense fallback={null}>
+            <ClubProfileModal
+              club={
+                {
+                  teamId: selectedClubRow.teamId,
+                  name: selectedClubRow.teamName,
+                  shortName: selectedClubRow.shortName,
+                  logoUrl: selectedClubRow.logoUrl,
+                  leagueId: activeLeagueId,
+                  leagueName:
+                    STANDINGS_LEAGUES.find((l) => l.id === activeLeagueId)?.name[lang],
+                  leagueLogoUrl: activeData?.leagueLogoUrl,
+                  standingRow: selectedClubRow,
+                  form: selectedClubRow.form,
+                } satisfies ClubProfileSelection
+              }
+              lang={lang}
+              picks={picks}
+              articles={articles}
+              followedClubIds={followedClubIds}
+              onToggleFollowClub={onToggleFollowClub}
+              onOpenMatch={onOpenMatch}
+              onOpenArticle={onOpenArticle}
+              onClose={() => setSelectedClubRow(null)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
     </section>
   );
 });

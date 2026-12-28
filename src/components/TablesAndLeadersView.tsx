@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -23,6 +32,7 @@ import type {
   LeagueLeadersData,
   LeagueStandings,
   MatchPick,
+  NewsArticle,
   StandingRow,
   StandingZone,
 } from '../types/portal';
@@ -44,17 +54,21 @@ import { TeamCrest } from './TeamCrest';
 import { AppleSegmentedControl } from './ui/AppleSegmentedControl';
 import { SectionErrorBoundary } from './ui/SectionErrorBoundary';
 import { Shimmer } from './ui/Skeletons';
-import { ClubStatsModal } from './modals/ClubStatsModal';
+import type { ClubProfileSelection } from './modals/ClubProfileModal';
 import { PlayerStatsModal } from './modals/PlayerStatsModal';
 import { formatSeasonLabel } from '../../config/competitions';
+
+const ClubProfileModal = lazy(() => import('./modals/ClubProfileModal'));
 
 interface TablesAndLeadersViewProps {
   lang: Language;
   picks: MatchPick[];
+  articles?: NewsArticle[];
   followedClubIds: string[];
   initialLeagueId?: Exclude<LeagueId, 'all'>;
   onToggleFollowClub?: (clubId: string) => void;
   onOpenMatch?: (pick: MatchPick) => void;
+  onOpenArticle?: (article: NewsArticle) => void;
 }
 
 type InnerMode = 'table' | 'leaders';
@@ -192,10 +206,12 @@ function RankMedalBadge({ rank }: { rank: number }) {
 export const TablesAndLeadersView = memo(function TablesAndLeadersView({
   lang,
   picks,
+  articles = [],
   followedClubIds,
   initialLeagueId,
   onToggleFollowClub,
   onOpenMatch,
+  onOpenArticle,
 }: TablesAndLeadersViewProps) {
   const resolveInitialLeague = (
     candidate?: Exclude<LeagueId, 'all'>
@@ -1157,31 +1173,46 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
         </div>
       )}
 
-      {/* CLUB STATS MODAL */}
-      <SectionErrorBoundary
-        compact
-        sectionName="Statystyki klubu"
-        resetKey={selectedClub?.teamId ?? 'none'}
-        onReset={() => setSelectedClub(null)}
-      >
-        <ClubStatsModal
-          row={selectedClub}
-          leagueId={activeLeagueId}
-          leagueName={activeLeagueMeta.name[lang]}
-          leagueLogoUrl={activeStandings?.leagueLogoUrl}
-          lang={lang}
-          picks={picks}
-          leaguePlayers={activeLeadersData?.players ?? []}
-          followedClubIds={followedClubIds}
-          onToggleFollowClub={onToggleFollowClub}
-          onSelectPlayer={(player) => {
-            setSelectedClub(null);
-            setSelectedPlayer(player);
-          }}
-          onOpenMatch={onOpenMatch}
-          onClose={() => setSelectedClub(null)}
-        />
-      </SectionErrorBoundary>
+      {/* CLUB PROFILE MODAL (LAZY-LOADED) */}
+      {selectedClub && (
+        <SectionErrorBoundary
+          compact
+          sectionName="Profil klubu"
+          resetKey={selectedClub.teamId}
+          onReset={() => setSelectedClub(null)}
+        >
+          <Suspense fallback={null}>
+            <ClubProfileModal
+              club={
+                {
+                  teamId: selectedClub.teamId,
+                  name: selectedClub.teamName,
+                  shortName: selectedClub.shortName,
+                  logoUrl: selectedClub.logoUrl,
+                  leagueId: activeLeagueId,
+                  leagueName: activeLeagueMeta.name[lang],
+                  leagueLogoUrl: activeStandings?.leagueLogoUrl,
+                  standingRow: selectedClub,
+                  form: selectedClub.form,
+                } satisfies ClubProfileSelection
+              }
+              lang={lang}
+              picks={picks}
+              articles={articles}
+              followedClubIds={followedClubIds}
+              onToggleFollowClub={onToggleFollowClub}
+              leaguePlayers={activeLeadersData?.players ?? []}
+              onSelectPlayer={(player) => {
+                setSelectedClub(null);
+                setSelectedPlayer(player);
+              }}
+              onOpenMatch={onOpenMatch}
+              onOpenArticle={onOpenArticle}
+              onClose={() => setSelectedClub(null)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
 
       {/* PLAYER STATS MODAL */}
       <SectionErrorBoundary
@@ -1196,6 +1227,8 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
           leagueName={activeLeagueMeta.name[lang]}
           lang={lang}
           clubRow={clubRowForSelectedPlayer}
+          articles={articles}
+          onOpenArticle={onOpenArticle}
           onOpenClub={(club) => {
             setSelectedPlayer(null);
             setSelectedClub(club);

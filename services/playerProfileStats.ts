@@ -4,6 +4,7 @@ export interface PlayerSeasonStatsSummary {
   headshotUrl?: string;
   position?: string;
   jersey?: string;
+  nationality?: string;
   totals: {
     goals: number | null;
     assists: number | null;
@@ -246,7 +247,19 @@ function buildSummaryFromPayload(
     headshot?: { href?: string };
     position?: { abbreviation?: string; displayName?: string };
     jersey?: string | number;
+    citizenship?: string;
+    nationality?: string;
+    flag?: { alt?: string };
+    birthPlace?: { country?: string };
   };
+
+  const rawNationality =
+    athleteObj.citizenship ||
+    athleteObj.nationality ||
+    athleteObj.flag?.alt ||
+    athleteObj.birthPlace?.country ||
+    '';
+  const nationality = rawNationality.trim() || undefined;
 
   return {
     athleteId,
@@ -254,6 +267,7 @@ function buildSummaryFromPayload(
     headshotUrl: athleteObj.headshot?.href || undefined,
     position: athleteObj.position?.abbreviation || athleteObj.position?.displayName || undefined,
     jersey: athleteObj.jersey !== undefined ? String(athleteObj.jersey) : undefined,
+    nationality,
     totals: {
       goals,
       assists,
