@@ -1585,6 +1585,12 @@ export const StatsPicksView = memo(function StatsPicksView({
           onToggleFollowClub={onToggleFollowClub}
           onOpenMatch={(p) => handleOpenMatchSheet(p)}
           onOpenArticle={onOpenArticle}
+          isReminderArmed={
+            activeSheetPick
+              ? isMatchReminderActive(matchReminders, activeSheetPick.id)
+              : false
+          }
+          onToggleMatchReminder={onToggleMatchReminder}
         />
       )}
     </div>

@@ -10,6 +10,8 @@ import {
 import {
   Activity,
   BarChart3,
+  Bell,
+  BellRing,
   Check,
   ChevronDown,
   Flame,
@@ -430,6 +432,8 @@ interface MatchAnalyticsModalProps {
   onToggleFollowClub?: (clubId: string) => void;
   onOpenMatch?: (pick: MatchPick) => void;
   onOpenArticle?: (article: NewsArticle) => void;
+  isReminderArmed?: boolean;
+  onToggleMatchReminder?: (pick: MatchPick) => void;
 }
 
 function getRatioBadgeClasses(tone: StreakTone): string {
@@ -629,6 +633,8 @@ export function MatchAnalyticsModal({
   onToggleFollowClub,
   onOpenMatch,
   onOpenArticle,
+  isReminderArmed = false,
+  onToggleMatchReminder,
 }: MatchAnalyticsModalProps) {
   const [activeTab, setActiveTab] = useState<MatchCenterTab>(() =>
     resolveDefaultSheetTab(pick, initialTab)
@@ -1685,6 +1691,11 @@ export function MatchAnalyticsModal({
               !isLiveOrFinished &&
               Boolean(pick.kickoffIso) &&
               !Number.isNaN(Date.parse(pick.kickoffIso ?? ''));
+            const canBrowserNotify =
+              canDownloadIcs &&
+              Boolean(onToggleMatchReminder) &&
+              typeof window !== 'undefined' &&
+              'Notification' in window;
             const canShareStory = isLiveOrFinished;
             if (!tvPl && !canDownloadIcs && !canShareStory) return null;
 
@@ -1706,6 +1717,44 @@ export function MatchAnalyticsModal({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {canBrowserNotify && onToggleMatchReminder && (
+                    <button
+                      type="button"
+                      data-testid="match-sheet-notify-btn"
+                      aria-pressed={isReminderArmed}
+                      aria-label={
+                        isReminderArmed
+                          ? lang === 'pl'
+                            ? `Wyłącz powiadomienie o meczu ${home.name} vs ${away.name}`
+                            : `Disable match notification for ${home.name} vs ${away.name}`
+                          : lang === 'pl'
+                            ? `Włącz powiadomienie o meczu ${home.name} vs ${away.name}`
+                            : `Enable match notification for ${home.name} vs ${away.name}`
+                      }
+                      onClick={() => onToggleMatchReminder(pick)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
+                        isReminderArmed
+                          ? 'bg-[#FFB340]/20 border-[#FFB340]/50 text-[#9A5B00] dark:text-[#FFB340]'
+                          : 'bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA]'
+                      }`}
+                    >
+                      {isReminderArmed ? (
+                        <BellRing className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Bell className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isReminderArmed
+                          ? lang === 'pl'
+                            ? 'Alert aktywny'
+                            : 'Alert on'
+                          : lang === 'pl'
+                            ? 'Powiadom'
+                            : 'Notify'}
+                      </span>
+                    </button>
+                  )}
+
                   {canDownloadIcs && (
                     <button
                       type="button"
@@ -1730,10 +1779,10 @@ export function MatchAnalyticsModal({
                           );
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] hover:bg-[#0A84FF]/15 dark:bg-white/[0.06] dark:hover:bg-[#0A84FF]/20 border border-black/[0.06] dark:border-white/[0.10] hover:border-[#0A84FF]/40 text-[#1D1D1F] dark:text-[#E5E7EB] hover:text-[#0A84FF] dark:hover:text-[#5AC8FA] font-semibold transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
                     >
                       <span aria-hidden="true">📅</span>
-                      <span>{lang === 'pl' ? 'Przypomnij' : 'Remind me'}</span>
+                      <span>{lang === 'pl' ? 'Kalendarz .ics' : 'Calendar .ics'}</span>
                     </button>
                   )}
 

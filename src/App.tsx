@@ -64,6 +64,7 @@ import {
   findDueMatchReminders,
   formatArticleShareMessage,
   formatDailyTopMatchesDigest,
+  isMatchReminderActive,
   markRemindersNotified,
   readMatchReminders,
   REMINDER_CHECK_INTERVAL_MS,
@@ -210,13 +211,58 @@ const SocialPackModal = lazy(() =>
 );
 const GamesHubView = lazy(() => import('./components/games/GamesHubView'));
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+function readInitialTabFromUrl(): TabId {
+  if (typeof window === 'undefined') return 'home';
+  const raw = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase();
+  if (raw === 'stats' || raw === 'games' || raw === 'report' || raw === 'home') {
+    return raw;
+  }
+  return 'home';
+}
+
+function readInitialReportSubViewFromUrl(): DailyReportSubView {
+  if (typeof window === 'undefined') return 'digest';
+  const raw = new URLSearchParams(window.location.search).get('sub')?.trim().toLowerCase();
+  return raw === 'transfers' ? 'transfers' : 'digest';
+}
+
+function detectStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    Boolean(nav.standalone) ||
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches)
+  );
+}
+
+function detectIosDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
+  );
+}
+
 export default function App() {
   // CRITICAL: Application MUST default to Polish (PL) and Dark Titanium mode on initial load
   const [lang, setLang] = useState<Language>('pl');
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredThemeMode());
-  const [activeTab, setActiveTab] = useState<TabId>('home');
-  const [reportSubView, setReportSubView] =
-    useState<DailyReportSubView>('digest');
+  const [activeTab, setActiveTab] = useState<TabId>(() => readInitialTabFromUrl());
+  const [reportSubView, setReportSubView] = useState<DailyReportSubView>(() =>
+    readInitialReportSubViewFromUrl()
+  );
+  const [deferredPwaPrompt, setDeferredPwaPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isPwaInstalled, setIsPwaInstalled] = useState<boolean>(() =>
+    detectStandalonePwa()
+  );
+  const isIosDevice = useMemo(() => detectIosDevice(), []);
   const [selectedLeague, setSelectedLeague] = useState<LeagueId>('all');
   const [myClubsOnly, setMyClubsOnly] = useState(false);
 
@@ -608,10 +654,29 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', theme === 'dark' ? '#050507' : '#F5F5F7');
+      themeMeta.setAttribute('content', theme === 'dark' ? '#080B12' : '#F5F5F7');
     }
     writeStoredThemeMode(theme);
   }, [theme]);
+
+  // Passive PWA install capture (NEVER shows any popup on homepage; used discreetly in Profile drawer only)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredPwaPrompt(event as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setDeferredPwaPrompt(null);
+      setIsPwaInstalled(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
 
   const ambientGlow = useMemo(
     () => resolveClubAmbientGlow(followedClubIds, CLUBS_BY_ID),
@@ -764,6 +829,28 @@ export default function App() {
     },
     []
   );
+
+  const handlePromptPwaInstall = useCallback(async (): Promise<boolean> => {
+    if (!deferredPwaPrompt) return false;
+    try {
+      await deferredPwaPrompt.prompt();
+      const choice = await deferredPwaPrompt.userChoice;
+      setDeferredPwaPrompt(null);
+      if (choice.outcome === 'accepted') {
+        setIsPwaInstalled(true);
+        showToast(
+          lang === 'pl'
+            ? 'VeloGoal dodano do ekranu głównego'
+            : 'VeloGoal added to home screen',
+          'sapphire'
+        );
+        return true;
+      }
+    } catch {
+      setDeferredPwaPrompt(null);
+    }
+    return false;
+  }, [deferredPwaPrompt, lang, showToast]);
 
   // Direct RSS + ESPN live fetch (FREE, NO API KEY)
   const loadDirectFeeds = useCallback(
@@ -2569,6 +2656,10 @@ export default function App() {
               onAddYouTubeChannel={handleAddYouTubeChannel}
               onRemoveYouTubeChannel={handleRemoveYouTubeChannel}
               onRequestAdminAccess={handleRequestAdminAccess}
+              canPromptPwaInstall={Boolean(deferredPwaPrompt)}
+              isPwaInstalled={isPwaInstalled}
+              isIosDevice={isIosDevice}
+              onPromptPwaInstall={handlePromptPwaInstall}
             />
           </Suspense>
         </SectionErrorBoundary>
@@ -2605,6 +2696,8 @@ export default function App() {
               onToggleFollowClub={handleToggleFollowClub}
               onOpenMatch={handleOpenMatchSheet}
               onOpenArticle={(article) => handleOpenArticle(article, 'summary')}
+              isReminderArmed={isMatchReminderActive(matchReminders, activeSheetPick.id)}
+              onToggleMatchReminder={handleToggleMatchReminderCallback}
             />
           </Suspense>
         </SectionErrorBoundary>

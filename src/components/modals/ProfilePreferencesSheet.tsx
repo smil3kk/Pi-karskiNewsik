@@ -80,6 +80,10 @@ interface ProfilePreferencesSheetProps {
   onAddYouTubeChannel?: (idOrUrl: string, name?: string) => boolean;
   onRemoveYouTubeChannel?: (channelId: string) => void;
   onRequestAdminAccess?: () => Promise<void> | void;
+  canPromptPwaInstall?: boolean;
+  isPwaInstalled?: boolean;
+  isIosDevice?: boolean;
+  onPromptPwaInstall?: () => Promise<boolean> | void;
 }
 
 export function ProfilePreferencesSheet({
@@ -111,6 +115,10 @@ export function ProfilePreferencesSheet({
   onAddYouTubeChannel,
   onRemoveYouTubeChannel,
   onRequestAdminAccess,
+  canPromptPwaInstall = false,
+  isPwaInstalled = false,
+  isIosDevice = false,
+  onPromptPwaInstall,
 }: ProfilePreferencesSheetProps) {
   const t = TRANSLATIONS[lang];
 
@@ -127,6 +135,7 @@ export function ProfilePreferencesSheet({
   const [ytChannelNameInput, setYtChannelNameInput] = useState('');
   const [ytChannelError, setYtChannelError] = useState(false);
   const [isCheckingAdmin, setIsCheckingAdmin] = useState(false);
+  const [showIosInstallTip, setShowIosInstallTip] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -1307,6 +1316,61 @@ export function ProfilePreferencesSheet({
                 </div>
               )}
             </div>
+
+            {/* Discreet PWA App Install Row (Profile Drawer ONLY — never a blocking homepage popup) */}
+            {!isPwaInstalled && (
+              <div
+                data-testid="profile-pwa-install-section"
+                className="shrink-0 px-5 pt-3 pb-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2"
+              >
+                <button
+                  type="button"
+                  data-testid="profile-pwa-install-btn"
+                  aria-expanded={!canPromptPwaInstall ? showIosInstallTip : undefined}
+                  onClick={() => {
+                    if (canPromptPwaInstall && onPromptPwaInstall) {
+                      void onPromptPwaInstall();
+                    } else {
+                      setShowIosInstallTip((prev) => !prev);
+                    }
+                  }}
+                  className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-black/[0.07] dark:border-white/[0.09] text-left transition-colors active:scale-[0.99] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span aria-hidden="true" className="text-sm leading-none shrink-0">
+                      📲
+                    </span>
+                    <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                      {lang === 'pl'
+                        ? 'Zainstaluj VeloGoal na telefonie'
+                        : 'Install VeloGoal on your phone'}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#0A84FF] whitespace-nowrap shrink-0">
+                    {canPromptPwaInstall
+                      ? lang === 'pl'
+                        ? 'Zainstaluj'
+                        : 'Install'
+                      : isIosDevice
+                        ? 'iOS Safari'
+                        : lang === 'pl'
+                          ? 'Jak dodać?'
+                          : 'How to add'}
+                  </span>
+                </button>
+
+                {!canPromptPwaInstall && showIosInstallTip && (
+                  <p
+                    data-testid="profile-pwa-ios-tip"
+                    className="px-3 py-2 rounded-xl bg-[#0A84FF]/[0.08] dark:bg-[#0A84FF]/[0.12] border border-[#0A84FF]/25 text-[11.5px] leading-relaxed text-[#1D1D1F] dark:text-[#E5E7EB]"
+                  >
+                    {lang === 'pl'
+                      ? 'iOS Safari: Kliknij Udostępnij (□↑) → „Do ekranu początkowego”. Na Androidzie/Chrome otwórz menu ⋮ → „Zainstaluj aplikację”.'
+                      : 'iOS Safari: Tap Share (□↑) → “Add to Home Screen”. On Android/Chrome open menu ⋮ → “Install app”.'}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Compact Follow VeloGoal Strip */}
             <div className="shrink-0 px-5 py-3 border-t border-black/[0.06] dark:border-white/[0.08]">

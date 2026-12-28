@@ -11,8 +11,8 @@ export const BRAND_SHORT_PL = 'VeloGoal';
 export const BRAND_SHORT_EN = 'VeloGoal';
 export const USE_SINGLE_GLOBAL_NAME = true;
 
-export const PWA_THEME_COLOR = '#050507';
-export const PWA_BACKGROUND_COLOR = '#050507';
+export const PWA_THEME_COLOR = '#080B12';
+export const PWA_BACKGROUND_COLOR = '#080B12';
 
 export const BRAND_COPYRIGHT_YEAR = 2026;
 

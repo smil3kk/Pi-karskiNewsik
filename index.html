@@ -3,29 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#050507" />
+    <meta name="theme-color" content="#080B12" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="VeloGoal" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" href="/velogoal-icon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="canonical" href="https://velogoal.vercel.app/" />
     <title>VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki</title>
     <meta
       name="description"
-      content="VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy i statystyki meczowe."
+      content="VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy, tabele ligowe i gry piłkarskie."
     />
+    <meta property="og:site_name" content="VeloGoal" />
+    <meta property="og:locale" content="pl_PL" />
     <meta property="og:url" content="https://velogoal.vercel.app/" />
     <meta property="og:title" content="VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki" />
     <meta
       property="og:description"
-      content="VeloGoal — piłka nożna na żywo, Raport Dnia, transfery, tabele ligowe i statystyki meczowe."
+      content="Wyniki na żywo, Raport Dnia, transfery, składy, tabele ligowe i codzienne gry piłkarskie w jednym miejscu."
     />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="https://velogoal.vercel.app/pwa-512x512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="VeloGoal — Piłka Nożna na Żywo, Raport Dnia i Statystyki" />
+    <meta
+      name="twitter:description"
+      content="Wyniki na żywo, Raport Dnia, transfery, składy, tabele ligowe i gry piłkarskie."
+    />
     <meta name="twitter:image" content="https://velogoal.vercel.app/pwa-512x512.png" />
     <script type="application/ld+json">
       {
@@ -33,17 +44,32 @@
         "@graph": [
           {
             "@type": "WebSite",
+            "@id": "https://velogoal.vercel.app/#website",
             "name": "VeloGoal",
+            "alternateName": "VeloGoal+",
             "url": "https://velogoal.vercel.app/",
-            "inLanguage": "pl",
-            "description": "VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy i statystyki meczowe."
+            "inLanguage": "pl-PL",
+            "description": "VeloGoal — nowoczesny portal piłkarski: wyniki na żywo, Raport Dnia, transfery, składy, tabele ligowe i gry piłkarskie.",
+            "publisher": {
+              "@id": "https://velogoal.vercel.app/#organization"
+            }
           },
           {
             "@type": "SportsOrganization",
+            "@id": "https://velogoal.vercel.app/#organization",
             "name": "VeloGoal",
             "url": "https://velogoal.vercel.app/",
             "sport": "Football",
-            "logo": "https://velogoal.vercel.app/pwa-512x512.png"
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://velogoal.vercel.app/pwa-512x512.png",
+              "width": 512,
+              "height": 512
+            },
+            "sameAs": [
+              "https://instagram.com/velogoal3k",
+              "https://www.tiktok.com/@velogoal6"
+            ]
           }
         ]
       }

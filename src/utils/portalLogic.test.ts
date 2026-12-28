@@ -1562,6 +1562,59 @@ test('My Club 2.0 defaults empty for new visitors, formats live/today/fallback m
   );
 });
 
+test('PWA 2.0 manifest, robots.txt, and index.html SEO/OpenGraph/JSON-LD metadata meet VeloGoal+ standards', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const manifestRaw = fs.readFileSync(path.join(repoRoot, 'public/manifest.json'), 'utf8');
+  const manifest = JSON.parse(manifestRaw) as {
+    name: string;
+    short_name: string;
+    display: string;
+    theme_color: string;
+    background_color: string;
+    icons: Array<{ src: string; sizes: string; type: string }>;
+    shortcuts: Array<{ name: string; url: string }>;
+  };
+
+  assert.equal(manifest.name, 'VeloGoal');
+  assert.equal(manifest.short_name, 'VeloGoal');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.theme_color, '#080B12');
+  assert.equal(manifest.background_color, '#080B12');
+  assert.ok(manifest.icons.some((i) => i.sizes === '192x192' && i.type === 'image/png'));
+  assert.ok(manifest.icons.some((i) => i.sizes === '512x512' && i.type === 'image/png'));
+  assert.ok(manifest.icons.some((i) => i.src.includes('apple-touch-icon.png')));
+  assert.deepEqual(
+    manifest.shortcuts.map((s) => s.name),
+    ['Mecze na żywo', 'Strefa Gier', 'Transfery']
+  );
+
+  const robotsTxt = fs.readFileSync(path.join(repoRoot, 'public/robots.txt'), 'utf8');
+  assert.ok(robotsTxt.includes('Allow: /'));
+  assert.ok(robotsTxt.includes('Disallow: /?admin=1'));
+  assert.ok(robotsTxt.includes('Disallow: /api/'));
+
+  const indexHtml = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<meta name="theme-color" content="#080B12" />'));
+  assert.ok(indexHtml.includes('property="og:title"'));
+  assert.ok(indexHtml.includes('property="og:description"'));
+  assert.ok(indexHtml.includes('property="og:image"'));
+  assert.ok(indexHtml.includes('property="og:type"'));
+  assert.ok(indexHtml.includes('name="twitter:card" content="summary_large_image"'));
+  assert.ok(indexHtml.includes('name="twitter:title"'));
+
+  const jsonLdMatch = indexHtml.match(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
+  );
+  assert.ok(jsonLdMatch);
+  const parsedLd = JSON.parse(jsonLdMatch[1]) as {
+    '@graph': Array<{ '@type': string }>;
+  };
+  const types = parsedLd['@graph'].map((node) => node['@type']);
+  assert.ok(types.includes('WebSite'));
+  assert.ok(types.includes('SportsOrganization'));
+});
+
+
 
 
 

@@ -46,12 +46,6 @@ export default defineConfig(() => {
           categories: ['sports', 'news'],
           icons: [
             {
-              src: '/icon.svg',
-              sizes: 'any',
-              type: 'image/svg+xml',
-              purpose: 'any',
-            },
-            {
               src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
@@ -68,6 +62,35 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
+            },
+            {
+              src: '/apple-touch-icon.png',
+              sizes: '180x180',
+              type: 'image/png',
+              purpose: 'any',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Mecze na żywo',
+              short_name: 'Mecze',
+              description: 'Wyniki na żywo, składy i statystyki meczowe',
+              url: '/?tab=stats',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Strefa Gier',
+              short_name: 'Gry',
+              description: 'Codzienne quizy i gry piłkarskie VeloGoal',
+              url: '/?tab=games',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Transfery',
+              short_name: 'Transfery',
+              description: 'Centrum transferowe i radar dziennikarzy',
+              url: '/?tab=report&sub=transfers',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
         },
