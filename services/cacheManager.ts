@@ -11,12 +11,14 @@ import {
   LIVE_STANDINGS_CACHE_PREFIX,
 } from './standingsEngine';
 import { TRANSLATION_CACHE_KEY } from './translator';
-import { LIVE_INTEL_CACHE_KEY } from './liveFootballEngine';
 import { DEEP_ARTICLE_CACHE_KEY } from './deepArticleEngine';
 import { MATH_ANALYTICS_CACHE_PREFIX } from './mathAnalytics';
-import { STUDIO_AI_CACHE_KEY } from './appleGraphicGenerator';
 import { VIDEO_HIGHLIGHTS_CACHE_KEY } from './videoHighlights';
 import { LINEUPS_CACHE_KEY } from './lineupsEngine';
+
+// Canonical cache keys defined inline to avoid pulling lazy studio/engine modules into the homepage bundle.
+const LIVE_INTEL_CACHE_KEY = 'pitchpulse_live_intel_v1';
+const STUDIO_AI_CACHE_KEY = 'pilkarski_studio_ai_copy_v1';
 import {
   getSafeLocalStorage,
   safeGetItem,

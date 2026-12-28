@@ -152,7 +152,6 @@ import { BreakingTicker } from './components/BreakingTicker';
 import { Navbar } from './components/Navbar';
 import { LivePulseDrawer } from './components/layout/LivePulseDrawer';
 import { HomeView } from './components/HomeView';
-import { DailyReportHubView } from './components/DailyReportHubView';
 import {
   ArticleReaderModal,
   type ReaderMode,
@@ -182,6 +181,9 @@ declare global {
   }
 }
 
+const DailyReportHubView = lazy(() =>
+  import('./components/DailyReportHubView').then((m) => ({ default: m.DailyReportHubView }))
+);
 const StatsPicksView = lazy(() =>
   import('./components/StatsPicksView').then((m) => ({ default: m.StatsPicksView }))
 );
@@ -2325,29 +2327,37 @@ export default function App() {
 
           {activeTab === 'report' && (
             <SectionErrorBoundary sectionName="Raport Dnia" resetKey={`${activeTab}:${reportSubView}`}>
-              <DailyReportHubView
-                lang={lang}
-                activeSubView={reportSubView}
-                onSelectSubView={setReportSubView}
-                articles={articles}
-                transfers={transfers}
-                isLoading={isLoadingLive}
-                isTranslating={isTranslatingFeed}
-                error={liveError}
-                onFetchLive={handleFetchLiveManual}
-                followedClubIds={followedClubIds}
-                trackedKeywords={trackedKeywords}
-                myClubsOnly={myClubsOnly}
-                onToggleMyClubsOnly={handleToggleMyClubsOnly}
-                onOpenArticle={handleOpenArticle}
-                onOpenTransfer={setActiveTransfer}
-                onManageClubs={handleManageClubs}
-                bookmarks={bookmarks}
-                onToggleTransferBookmark={handleToggleTransferBookmark}
-                onNotify={showToast}
-                isAdminAuthenticated={isAdminAuthenticated}
-                onOpenSocialPackTransfer={handleOpenSocialPackForTransfer}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[60vh] py-12 text-center text-sm text-[#6E6E73] dark:text-white/50">
+                    Ładowanie...
+                  </div>
+                }
+              >
+                <DailyReportHubView
+                  lang={lang}
+                  activeSubView={reportSubView}
+                  onSelectSubView={setReportSubView}
+                  articles={articles}
+                  transfers={transfers}
+                  isLoading={isLoadingLive}
+                  isTranslating={isTranslatingFeed}
+                  error={liveError}
+                  onFetchLive={handleFetchLiveManual}
+                  followedClubIds={followedClubIds}
+                  trackedKeywords={trackedKeywords}
+                  myClubsOnly={myClubsOnly}
+                  onToggleMyClubsOnly={handleToggleMyClubsOnly}
+                  onOpenArticle={handleOpenArticle}
+                  onOpenTransfer={setActiveTransfer}
+                  onManageClubs={handleManageClubs}
+                  bookmarks={bookmarks}
+                  onToggleTransferBookmark={handleToggleTransferBookmark}
+                  onNotify={showToast}
+                  isAdminAuthenticated={isAdminAuthenticated}
+                  onOpenSocialPackTransfer={handleOpenSocialPackForTransfer}
+                />
+              </Suspense>
             </SectionErrorBoundary>
           )}
 

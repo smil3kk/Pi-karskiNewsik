@@ -30,7 +30,6 @@ import {
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import { triggerHaptic } from '../../utils/haptics';
-import { GAMES_PLAYERS_COUNT } from '../../data/gamesPlayers';
 import {
   ALL_GAME_IDS,
   buildDailyHubShareText,
@@ -44,16 +43,31 @@ import {
   isGameCompletedToday,
   readGamesStats,
   shareGameResult,
+  VERIFIED_GAMES_PLAYERS_COUNT,
   type DailyCountdown,
   type GameId,
   type GamesStatsState,
 } from '../../utils/gamesEngine';
-import { FutbolGridGame } from './FutbolGridGame';
-import { FutbolConnectionsGame } from './FutbolConnectionsGame';
-import { CareerPathGame } from './CareerPathGame';
-import { FutbolBingoGame } from './FutbolBingoGame';
-import { HigherLowerGame } from './HigherLowerGame';
-import { FootballSprintGame } from './FootballSprintGame';
+
+// Lazy-loaded 6 Classic Games — keeps GamesHubView lightweight and gamesPlayers.ts in its own shared lazy chunk
+const FutbolGridGame = lazy(() =>
+  import('./FutbolGridGame').then((m) => ({ default: m.FutbolGridGame }))
+);
+const FutbolConnectionsGame = lazy(() =>
+  import('./FutbolConnectionsGame').then((m) => ({ default: m.FutbolConnectionsGame }))
+);
+const CareerPathGame = lazy(() =>
+  import('./CareerPathGame').then((m) => ({ default: m.CareerPathGame }))
+);
+const FutbolBingoGame = lazy(() =>
+  import('./FutbolBingoGame').then((m) => ({ default: m.FutbolBingoGame }))
+);
+const HigherLowerGame = lazy(() =>
+  import('./HigherLowerGame').then((m) => ({ default: m.HigherLowerGame }))
+);
+const FootballSprintGame = lazy(() =>
+  import('./FootballSprintGame').then((m) => ({ default: m.FootballSprintGame }))
+);
 
 // Lazy-loaded 7 new game modules — keeps gamesExtendedData.ts strictly outside homepage & hub bundles
 const Top10Game = lazy(() => import('./Top10Game'));
@@ -519,128 +533,118 @@ export const GamesHubView = memo(function GamesHubView({
           </div>
         </div>
 
-        {/* 6 Classic Games (untouched) */}
-        {activeGame.id === 'grid' && (
-          <FutbolGridGame
-            lang={lang}
-            todayKey={todayKey}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-        {activeGame.id === 'connections' && (
-          <FutbolConnectionsGame
-            lang={lang}
-            todayKey={todayKey}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-        {activeGame.id === 'career' && (
-          <CareerPathGame
-            lang={lang}
-            todayKey={todayKey}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-        {activeGame.id === 'bingo' && (
-          <FutbolBingoGame
-            lang={lang}
-            todayKey={todayKey}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-        {activeGame.id === 'higher_lower' && (
-          <HigherLowerGame
-            lang={lang}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-        {activeGame.id === 'sprint' && (
-          <FootballSprintGame
-            lang={lang}
-            onNotify={onNotify}
-            onStatsUpdated={handleRefreshStats}
-          />
-        )}
-
-        {/* 7 Lazy-Loaded New & Exclusive Games */}
-        {(activeGame.id === 'top10' ||
-          activeGame.id === 'legacy' ||
-          activeGame.id === 'link' ||
-          activeGame.id === 'squad_slice' ||
-          activeGame.id === 'tactical_iq' ||
-          activeGame.id === 'memory_xi' ||
-          activeGame.id === 'stadium_detective') && (
-          <Suspense fallback={<LazyGameFallback lang={lang} />}>
-            {activeGame.id === 'top10' && (
-              <Top10Game
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'legacy' && (
-              <LegacyGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'link' && (
-              <LinkGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'squad_slice' && (
-              <SquadSliceGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'tactical_iq' && (
-              <TacticalIQGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'memory_xi' && (
-              <MemoryXIGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-            {activeGame.id === 'stadium_detective' && (
-              <StadiumDetectiveGame
-                lang={lang}
-                todayKey={todayKey}
-                onNotify={onNotify}
-                onStatsUpdated={handleRefreshStats}
-                onBack={handleBackToHub}
-              />
-            )}
-          </Suspense>
-        )}
+        {/* All 13 Lazy-Loaded Games */}
+        <Suspense fallback={<LazyGameFallback lang={lang} />}>
+          {activeGame.id === 'grid' && (
+            <FutbolGridGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'connections' && (
+            <FutbolConnectionsGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'career' && (
+            <CareerPathGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'bingo' && (
+            <FutbolBingoGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'higher_lower' && (
+            <HigherLowerGame
+              lang={lang}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'sprint' && (
+            <FootballSprintGame
+              lang={lang}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+            />
+          )}
+          {activeGame.id === 'top10' && (
+            <Top10Game
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'legacy' && (
+            <LegacyGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'link' && (
+            <LinkGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'squad_slice' && (
+            <SquadSliceGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'tactical_iq' && (
+            <TacticalIQGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'memory_xi' && (
+            <MemoryXIGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'stadium_detective' && (
+            <StadiumDetectiveGame
+              lang={lang}
+              todayKey={todayKey}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+        </Suspense>
       </div>
     );
   }
@@ -667,8 +671,8 @@ export const GamesHubView = memo(function GamesHubView({
                 </h1>
                 <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA] mt-1">
                   {lang === 'pl'
-                    ? `${TOTAL_DAILY_GAMES} codziennych wyzwań piłkarskich · ${GAMES_PLAYERS_COUNT} zweryfikowanych piłkarzy`
-                    : `${TOTAL_DAILY_GAMES} daily men's football challenges · ${GAMES_PLAYERS_COUNT} verified players`}
+                    ? `${TOTAL_DAILY_GAMES} codziennych wyzwań piłkarskich · ${VERIFIED_GAMES_PLAYERS_COUNT} zweryfikowanych piłkarzy`
+                    : `${TOTAL_DAILY_GAMES} daily men's football challenges · ${VERIFIED_GAMES_PLAYERS_COUNT} verified players`}
                 </p>
               </div>
             </div>

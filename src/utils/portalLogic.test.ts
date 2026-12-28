@@ -1614,6 +1614,198 @@ test('PWA 2.0 manifest, robots.txt, and index.html SEO/OpenGraph/JSON-LD metadat
   assert.ok(types.includes('SportsOrganization'));
 });
 
+test('V4 final audit: all 7 new games data integrity (Top10, Legacy, Link BFS, SquadSlice, MemoryXI, StadiumDetective, TacticalIQ)', async () => {
+  const [ext, playersMod, engine, linkMod, legacyMod, stadiumMod] = await Promise.all([
+    import('../data/gamesExtendedData.ts'),
+    import('../data/gamesPlayers.ts'),
+    import('./gamesEngine.ts'),
+    import('../components/games/LinkGame.tsx'),
+    import('../components/games/LegacyGame.tsx'),
+    import('../components/games/StadiumDetectiveGame.tsx'),
+  ]);
+
+  // 1. TOP10_LISTS: strictly 10 valid unique items per list with bilingual headers
+  assert.ok(ext.TOP10_LISTS.length >= 18);
+  for (const list of ext.TOP10_LISTS) {
+    assert.ok(list.titlePl.trim().length > 4, `Missing titlePl in ${list.id}`);
+    assert.ok(list.titleEn.trim().length > 4, `Missing titleEn in ${list.id}`);
+    assert.equal(list.entries.length, 10, `Top10 list ${list.id} must contain strictly 10 items`);
+    const seenPlayers = new Set<string>();
+    list.entries.forEach((entry, idx) => {
+      assert.equal(entry.rank, idx + 1, `Invalid rank order in ${list.id}`);
+      const normName = entry.playerName.trim().toLowerCase();
+      assert.ok(normName.length > 1, `Empty playerName in ${list.id}#${entry.rank}`);
+      assert.ok(!seenPlayers.has(normName), `Duplicate player "${entry.playerName}" in ${list.id}`);
+      seenPlayers.add(normName);
+      assert.ok(entry.aliases.length >= 1 && entry.aliases.every((a) => a.trim().length > 0));
+      assert.ok(entry.statLabel.trim().length > 0);
+      assert.ok(entry.nationalityFlag.trim().length > 0);
+      assert.ok(entry.hint.trim().length > 4);
+    });
+  }
+
+  // 2. LegacyGame + verified player count sync
+  assert.equal(
+    engine.VERIFIED_GAMES_PLAYERS_COUNT,
+    playersMod.GAMES_PLAYERS_COUNT,
+    'VERIFIED_GAMES_PLAYERS_COUNT in gamesEngine.ts must stay synced with GAMES_PLAYERS_COUNT'
+  );
+  assert.equal(legacyMod.LEGACY_MAX_ATTEMPTS, 6);
+  const legacyA = legacyMod.selectDailyLegacyTarget('2026-12-28');
+  const legacyB = legacyMod.selectDailyLegacyTarget('2026-12-28');
+  assert.equal(legacyA.id, legacyB.id, 'Daily Legacy target must be deterministic per date');
+  assert.ok(legacyA.name.trim().length > 1);
+  assert.ok(legacyA.clubs.length >= 1);
+
+  // 3. LinkGame BFS solver finds valid club-chain paths cleanly & every hop shares a canonical club
+  const directBfs = linkMod.findShortestClubLinkPath('robert_lewandowski', 'lukasz_piszczek');
+  assert.equal(directBfs.solvable, true);
+  assert.equal(directBfs.distance, 1);
+  assert.equal(directBfs.steps.length, 1);
+
+  const dailyLinkA = linkMod.selectDailyLinkPuzzle('2026-12-28');
+  const dailyLinkB = linkMod.selectDailyLinkPuzzle('2026-12-28');
+  assert.equal(dailyLinkA.id, dailyLinkB.id, 'Daily Link puzzle must be deterministic per date');
+  assert.equal(dailyLinkA.optimalPath.solvable, true);
+  assert.ok(dailyLinkA.optimalSteps >= 1 && dailyLinkA.optimalSteps <= 5);
+  assert.notEqual(dailyLinkA.startPlayer.id, dailyLinkA.targetPlayer.id);
+
+  // Validate every step of daily + generated BFS paths against GAMES_PLAYERS_BY_ID
+  const puzzlesToVerify = [
+    dailyLinkA,
+    linkMod.generateLinkPuzzle('audit-link-1'),
+    linkMod.generateLinkPuzzle('audit-link-2'),
+    linkMod.generateLinkPuzzle('audit-link-3'),
+  ];
+  for (const puzzle of puzzlesToVerify) {
+    assert.equal(puzzle.optimalPath.solvable, true);
+    assert.equal(puzzle.optimalPath.steps.length, puzzle.optimalPath.distance);
+    assert.equal(puzzle.optimalPath.playerIds[0], puzzle.startPlayer.id);
+    assert.equal(
+      puzzle.optimalPath.playerIds[puzzle.optimalPath.playerIds.length - 1],
+      puzzle.targetPlayer.id
+    );
+    for (const step of puzzle.optimalPath.steps) {
+      const fromPlayer = playersMod.GAMES_PLAYERS_BY_ID[step.fromPlayerId];
+      const toPlayer = playersMod.GAMES_PLAYERS_BY_ID[step.toPlayerId];
+      assert.ok(fromPlayer && toPlayer, `BFS step referenced unknown player: ${step.fromPlayerId} -> ${step.toPlayerId}`);
+      const shared = linkMod.getSharedClubIds(fromPlayer, toPlayer);
+      assert.ok(
+        shared.includes(step.sharedClubId),
+        `BFS step club ${step.sharedClubId} not shared between ${fromPlayer.id} and ${toPlayer.id}`
+      );
+    }
+  }
+
+  // 4. FAMOUS_SQUADS (SquadSlice & MemoryXI): strictly 11 distinct valid players per squad
+  assert.ok(ext.FAMOUS_SQUADS.length >= 14);
+  for (const squad of ext.FAMOUS_SQUADS) {
+    assert.ok(squad.matchTitlePl.trim().length > 3);
+    assert.ok(squad.matchTitleEn.trim().length > 3);
+    assert.ok(squad.teamName.trim().length > 1);
+    assert.ok(squad.formation.trim().length >= 3);
+    assert.equal(squad.players.length, 11, `Squad ${squad.id} must have strictly 11 players`);
+    const squadPlayerNames = new Set<string>();
+    for (const p of squad.players) {
+      const norm = p.name.trim().toLowerCase();
+      assert.ok(norm.length > 1);
+      assert.ok(!squadPlayerNames.has(norm), `Duplicate starter "${p.name}" in squad ${squad.id}`);
+      squadPlayerNames.add(norm);
+      assert.ok(p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, `Out-of-bounds pitch coords in ${squad.id}`);
+      assert.ok(p.position.trim().length >= 2);
+      assert.ok(p.aliases.length >= 1);
+      assert.ok(p.flag.trim().length > 0);
+    }
+  }
+
+  // 5. STADIUMS_DATA + StadiumDetectiveGame: valid capacities, names, clues, and search
+  assert.ok(ext.STADIUMS_DATA.length >= 25);
+  assert.equal(stadiumMod.STADIUM_MAX_ATTEMPTS, 5);
+  for (const stadium of ext.STADIUMS_DATA) {
+    assert.ok(stadium.name.trim().length > 2, `Invalid stadium name in ${stadium.id}`);
+    assert.ok(stadium.city.trim().length > 1, `Invalid city in ${stadium.id}`);
+    assert.ok(stadium.country.trim().length > 1, `Invalid country in ${stadium.id}`);
+    assert.ok(stadium.flag.trim().length > 0);
+    assert.ok(
+      Number.isInteger(stadium.capacity) && stadium.capacity >= 20000 && stadium.capacity <= 150000,
+      `Unrealistic capacity ${stadium.capacity} in ${stadium.id}`
+    );
+    assert.ok(stadium.openedYear >= 1850 && stadium.openedYear <= 2026);
+    assert.ok(stadium.clubs.length >= 1);
+    assert.ok(stadium.iconicMoment.trim().length > 10);
+  }
+  const dailyStadium = stadiumMod.selectDailyStadium('2026-12-28');
+  assert.equal(dailyStadium.id, stadiumMod.selectDailyStadium('2026-12-28').id);
+  const bernabeuMatches = stadiumMod.searchStadiums('Bernabeu');
+  assert.ok(bernabeuMatches.length >= 1);
+
+  // 6. TACTICAL_SCENARIOS: strictly 4 distinct options + valid answer index + valid pitch tokens
+  assert.ok(ext.TACTICAL_SCENARIOS.length >= 20);
+  for (const scenario of ext.TACTICAL_SCENARIOS) {
+    assert.ok(scenario.titlePl.trim().length > 4);
+    assert.ok(scenario.promptPl.trim().length > 10);
+    assert.equal(scenario.options.length, 4, `Tactical scenario ${scenario.id} must have strictly 4 options`);
+    assert.ok(
+      Number.isInteger(scenario.correctIndex) && scenario.correctIndex >= 0 && scenario.correctIndex <= 3,
+      `Invalid correctIndex ${scenario.correctIndex} in ${scenario.id}`
+    );
+    const uniqueOpts = new Set(scenario.options.map((o) => o.trim().toLowerCase()));
+    assert.equal(uniqueOpts.size, 4, `Duplicate option detected in tactical scenario ${scenario.id}`);
+    for (const token of scenario.tokens) {
+      assert.ok(token.x >= 0 && token.x <= 100 && token.y >= 0 && token.y <= 100);
+    }
+    assert.ok(scenario.explanationPl.trim().length > 15);
+  }
+});
+
+test('V4 final audit: lazy-chunk isolation prevents games, datasets, and admin studios from leaking into homepage bundle', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const appSource = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
+  const gamesHubSource = fs.readFileSync(path.join(repoRoot, 'src/components/games/GamesHubView.tsx'), 'utf8');
+  const adminSource = fs.readFileSync(path.join(repoRoot, 'src/components/AdminStudioModal.tsx'), 'utf8');
+  const cacheMgrSource = fs.readFileSync(path.join(repoRoot, 'services/cacheManager.ts'), 'utf8');
+
+  // Homepage App.tsx must lazy-load GamesHubView, AdminStudioModal, StatsPicksView, and DailyReportHubView
+  assert.match(appSource, /const GamesHubView = lazy\(/);
+  assert.match(appSource, /const AdminStudioModal = lazy\(/);
+  assert.match(appSource, /const StatsPicksView = lazy\(/);
+  assert.match(appSource, /const DailyReportHubView = lazy\(/);
+  assert.equal(appSource.includes('gamesPlayers'), false);
+  assert.equal(appSource.includes('gamesExtendedData'), false);
+
+  // GamesHubView must lazy-load ALL 13 games and never statically import heavy player/extended datasets
+  const all13Games = [
+    'FutbolGridGame',
+    'FutbolConnectionsGame',
+    'CareerPathGame',
+    'FutbolBingoGame',
+    'HigherLowerGame',
+    'FootballSprintGame',
+    'Top10Game',
+    'LegacyGame',
+    'LinkGame',
+    'SquadSliceGame',
+    'TacticalIQGame',
+    'MemoryXIGame',
+    'StadiumDetectiveGame',
+  ];
+  for (const gameComp of all13Games) {
+    assert.match(
+      gamesHubSource,
+      new RegExp(`const ${gameComp} = lazy\\(`),
+      `Expected ${gameComp} to be React.lazy-loaded inside GamesHubView.tsx`
+    );
+  }
+  assert.equal(gamesHubSource.includes("from '../../data/gamesPlayers'"), false);
+  assert.equal(gamesHubSource.includes("from '../../data/gamesExtendedData'"), false);
+
+  // AdminStudioModal must lazy-load DailyStoriesStudio
+  assert.match(adminSource, /const DailyStoriesStudio = lazy\(/);
+
+  // cacheManager must not pull lazy appleGraphicGenerator into the homepage bundle
+  assert.equal(cacheMgrSource.includes("from './appleGraphicGenerator'"), false);
+});
+
 
 
 
