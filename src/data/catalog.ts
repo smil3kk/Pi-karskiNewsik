@@ -1260,5 +1260,5 @@ export function getClubLocalizedName(club: Club, lang: 'pl' | 'en'): string {
   return lang === 'pl' && club.displayNamePl ? club.displayNamePl : club.name;
 }
 
-export const DEFAULT_FOLLOWED_CLUBS = ['barcelona', 'arsenal', 'lech', 'bayern'];
+export const DEFAULT_FOLLOWED_CLUBS: string[] = [];
 export const DEFAULT_TRACKED_KEYWORDS = ['Lewandowski', 'Yamal', 'Musiala'];

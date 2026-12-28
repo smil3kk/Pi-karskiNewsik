@@ -11,9 +11,9 @@ import {
   LayoutGrid,
   List,
   Newspaper,
+  Settings,
   Share2,
   Sparkles,
-  Star,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -26,7 +26,12 @@ import type {
   StudioItem,
   TransferRumor,
 } from '../types/portal';
-import { CLUBS_BY_ID, LEAGUES, LEAGUES_BY_ID } from '../data/catalog';
+import {
+  CLUBS_BY_ID,
+  LEAGUES,
+  LEAGUES_BY_ID,
+  getClubLocalizedName,
+} from '../data/catalog';
 import { TRANSLATIONS } from '../data/translations';
 import { filterNewsArticles } from '../utils/portalLogic';
 import {
@@ -34,6 +39,11 @@ import {
   handleClubSpotlightMouseMove,
   resolveClubAccentHex,
 } from '../utils/clubColors';
+import {
+  findNextFollowedClubMatch,
+  formatClubMatchSnippet,
+  resolvePrimaryFollowedClub,
+} from '../utils/myClubHelpers';
 import { evaluateBetOutcome } from '../utils/betSettlement';
 import { resolveClubDisplay } from '../utils/clubResolver';
 import type { TopValuePickSelection } from '../utils/liveAwareness';
@@ -341,61 +351,38 @@ export const HomeView = memo(function HomeView({
     [matches, followedClubIds]
   );
 
-  // Favorite Club Pinning ("Twój klub") — connects directly to followedClubIds in localStorage
-  const pinnedClub = useMemo(() => {
-    for (const id of followedClubIds) {
-      if (CLUBS_BY_ID[id]) return CLUBS_BY_ID[id];
-    }
-    return null;
-  }, [followedClubIds]);
+  // Favorite Club ("Mój klub") — strictly tied to user's saved followedClubIds
+  const pinnedClub = useMemo(
+    () => resolvePrimaryFollowedClub(followedClubIds, CLUBS_BY_ID),
+    [followedClubIds]
+  );
+
+  const pinnedClubDisplayName = useMemo(
+    () => (pinnedClub ? getClubLocalizedName(pinnedClub, lang) : ''),
+    [pinnedClub, lang]
+  );
 
   const pinnedClubAccent = useMemo(() => {
     if (!pinnedClub) return null;
     return getClubAccent(pinnedClub.id, pinnedClub.name, pinnedClub.primaryColor);
   }, [pinnedClub]);
 
-  const { latestPinnedClubArticle, nextPinnedClubMatch } = useMemo(() => {
-    if (!pinnedClub) {
-      return {
-        latestPinnedClubArticle: null as NewsArticle | null,
-        nextPinnedClubMatch: null as MatchPick | null,
-      };
-    }
+  const nextPinnedClubMatch = useMemo(
+    () => findNextFollowedClubMatch(pinnedClub, matches),
+    [pinnedClub, matches]
+  );
 
-    const clubTerms = [
-      pinnedClub.name,
-      pinnedClub.displayNamePl ?? '',
-      pinnedClub.id.replace(/-/g, ' '),
-    ]
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.length >= 4);
+  const pinnedClubMatchSnippet = useMemo(() => {
+    if (!pinnedClub) return null;
+    return formatClubMatchSnippet(
+      nextPinnedClubMatch,
+      pinnedClub,
+      CLUBS_BY_ID,
+      lang
+    );
+  }, [nextPinnedClubMatch, pinnedClub, lang]);
 
-    const matchingArticles = articles
-      .filter((a) => {
-        if (a.clubIds.includes(pinnedClub.id)) return true;
-        const hay = `${a.title.pl} ${a.title.en} ${a.summary.pl} ${a.summary.en}`.toLowerCase();
-        return clubTerms.some((term) => hay.includes(term));
-      })
-      .sort((a, b) => a.minutesAgo - b.minutesAgo);
-
-    const matchingMatches = matches
-      .filter((m) => {
-        if (m.matchState === 'post') return false;
-        if (m.homeClubId === pinnedClub.id || m.awayClubId === pinnedClub.id) return true;
-        const teams = `${m.homeTeamName ?? ''} ${m.awayTeamName ?? ''}`.toLowerCase();
-        return clubTerms.some((term) => teams.includes(term));
-      })
-      .sort((a, b) => {
-        if (a.matchState === 'in' && b.matchState !== 'in') return -1;
-        if (b.matchState === 'in' && a.matchState !== 'in') return 1;
-        return Date.parse(a.kickoffIso ?? '') - Date.parse(b.kickoffIso ?? '');
-      });
-
-    return {
-      latestPinnedClubArticle: matchingArticles[0] ?? null,
-      nextPinnedClubMatch: matchingMatches[0] ?? null,
-    };
-  }, [pinnedClub, articles, matches]);
+  const effectiveMyClubsOnly = myClubsOnly && Boolean(pinnedClub);
 
   const handleToggleTrend = (topicId: string) => {
     setActiveTrendId((curr) => (curr === topicId ? null : topicId));
@@ -406,13 +393,13 @@ export const HomeView = memo(function HomeView({
     const isCategoryFiltered = activeCategory !== 'all';
     const isStreamFiltered =
       selectedLeague !== 'all' ||
-      myClubsOnly ||
+      effectiveMyClubsOnly ||
       Boolean(activeTrend) ||
       isCategoryFiltered;
     const secondaryIds = new Set(secondaryStories.map((s) => s.id));
     const streamBaseArticles = activeTrend
       ? articles.filter((a) => articleMatchesTrendingTopic(a, activeTrend))
-      : isCategoryFiltered
+      : isCategoryFiltered || effectiveMyClubsOnly
         ? articles
         : isStreamFiltered
           ? nonHeroArticles
@@ -421,9 +408,9 @@ export const HomeView = memo(function HomeView({
     const leagueAndClubFiltered = filterNewsArticles(
       streamBaseArticles,
       selectedLeague,
-      myClubsOnly,
+      effectiveMyClubsOnly,
       followedClubIds,
-      trackedKeywords
+      effectiveMyClubsOnly ? [] : trackedKeywords
     );
 
     return filterArticlesByNewsCategory(leagueAndClubFiltered, activeCategory);
@@ -432,7 +419,7 @@ export const HomeView = memo(function HomeView({
     nonHeroArticles,
     secondaryStories,
     selectedLeague,
-    myClubsOnly,
+    effectiveMyClubsOnly,
     activeTrend,
     activeCategory,
     followedClubIds,
@@ -487,7 +474,12 @@ export const HomeView = memo(function HomeView({
   );
 
   if (isLoading && articles.length === 0) {
-    return <HomeNewsLoadingSkeleton layoutMode={layoutMode} />;
+    return (
+      <HomeNewsLoadingSkeleton
+        layoutMode={layoutMode}
+        hasPinnedClub={Boolean(pinnedClub)}
+      />
+    );
   }
 
   if (articles.length === 0 || !heroStory) {
@@ -1249,148 +1241,6 @@ export const HomeView = memo(function HomeView({
       </section>
       )}
 
-      {/* FAVORITE CLUB PINNING ("Twój klub") — Compact 1-Row Glass Strip BELOW the Hero */}
-      {!activeTrend && pinnedClub && (
-        <section
-          aria-label={lang === 'pl' ? 'Twój klub' : 'Your club'}
-          data-testid="home-favorite-club-strip"
-          style={
-            pinnedClubAccent
-              ? ({
-                  borderColor: `${pinnedClubAccent}44`,
-                  boxShadow: `inset 0 1px 0 rgba(255,255,255,0.06), 0 10px 28px -18px ${pinnedClubAccent}55`,
-                } as CSSProperties)
-              : undefined
-          }
-          className="relative overflow-hidden rounded-2xl glass-card border px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-        >
-          {pinnedClubAccent && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute left-0 inset-y-2.5 w-[3px] rounded-r-full"
-              style={{ backgroundColor: pinnedClubAccent }}
-            />
-          )}
-
-          {/* Left: Pinned Club Crest + Name */}
-          <div className="flex items-center gap-2.5 min-w-0 shrink-0 pl-1">
-            <ClubCrest club={pinnedClub} size="sm" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: pinnedClubAccent ?? '#0A84FF' }}
-                  aria-hidden="true"
-                />
-                <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#6E6E73] dark:text-[#98989D]">
-                  {lang === 'pl' ? 'Twój klub' : 'Your club'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-display font-bold text-sm text-[#1D1D1F] dark:text-white truncate">
-                  {pinnedClub.name}
-                </span>
-                {onManageClubs && (
-                  <button
-                    type="button"
-                    onClick={onManageClubs}
-                    className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93] hover:text-[#0A84FF] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {lang === 'pl' ? 'Zmień' : 'Change'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Latest Club News + Next Scheduled Match */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:justify-end">
-            {latestPinnedClubArticle && (
-              <button
-                type="button"
-                data-testid="favorite-club-latest-news"
-                onClick={() => handleOpenArticle(latestPinnedClubArticle, 'deep')}
-                className="group/clubnews inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.045] dark:hover:bg-white/[0.08] border border-black/[0.05] dark:border-white/[0.07] text-left min-w-0 max-w-full lg:max-w-[380px] transition-colors cursor-pointer"
-              >
-                <Newspaper
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: pinnedClubAccent ?? '#0A84FF' }}
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover/clubnews:text-[#0A84FF] dark:group-hover/clubnews:text-[#5AC8FA] truncate">
-                  {getArticleDisplayTitle(latestPinnedClubArticle, lang)}
-                </span>
-                <ChevronRight
-                  className="w-3.5 h-3.5 text-[#86868B] shrink-0 group-hover/clubnews:translate-x-0.5 transition-transform"
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-
-            {nextPinnedClubMatch && (() => {
-              const homeD = resolveClubDisplay(
-                nextPinnedClubMatch.homeClubId,
-                nextPinnedClubMatch.homeTeamName,
-                CLUBS_BY_ID,
-                lang
-              );
-              const awayD = resolveClubDisplay(
-                nextPinnedClubMatch.awayClubId,
-                nextPinnedClubMatch.awayTeamName,
-                CLUBS_BY_ID,
-                lang
-              );
-              const isLiveNow = nextPinnedClubMatch.matchState === 'in';
-              return (
-                <button
-                  type="button"
-                  data-testid="favorite-club-next-match"
-                  onClick={() => {
-                    if (onOpenMatch) {
-                      onOpenMatch(nextPinnedClubMatch);
-                    } else {
-                      onNavigateStats();
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.045] dark:hover:bg-white/[0.08] border border-black/[0.05] dark:border-white/[0.07] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  {isLiveNow ? (
-                    <span className="inline-flex items-center gap-1 text-[#FF375F] font-mono-num tabular-nums font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#FF375F] animate-breaking-dot" />
-                      <span>
-                        {nextPinnedClubMatch.homeScore ?? '0'}:
-                        {nextPinnedClubMatch.awayScore ?? '0'}
-                      </span>
-                    </span>
-                  ) : (
-                    <Clock
-                      className="w-3.5 h-3.5 text-[#0A84FF] shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="truncate max-w-[180px]">
-                    {homeD.name} – {awayD.name}
-                  </span>
-                  {!isLiveNow && (
-                    <span className="font-mono-num tabular-nums text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                      {nextPinnedClubMatch.kickoff[lang]}
-                    </span>
-                  )}
-                </button>
-              );
-            })()}
-
-            {!latestPinnedClubArticle && !nextPinnedClubMatch && (
-              <span className="text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                {lang === 'pl'
-                  ? 'Brak nowych depesz i nadchodzących meczów w tym oknie.'
-                  : 'No new stories or upcoming fixtures in this window.'}
-              </span>
-            )}
-          </div>
-        </section>
-      )}
-
       {/* RADAR DZIENNIKARZY X / INSIDER PULSE (100% Free Live RSS · Zero Gemini) */}
       {!activeTrend && (
         <InsiderRadarStrip
@@ -1523,93 +1373,198 @@ export const HomeView = memo(function HomeView({
               testId="news-view-mode-switcher"
               size="sm"
             />
-
-            {/* 1-Click "Tylko Moje Kluby" Filter Switch (with subtle favorite club accent dot) */}
-            <label
-              style={
-                myClubsOnly && pinnedClubAccent
-                  ? ({ borderColor: `${pinnedClubAccent}66` } as CSSProperties)
-                  : undefined
-              }
-              className={`inline-flex items-center gap-2.5 cursor-pointer select-none px-3.5 py-1.5 rounded-full glass-card ${
-                myClubsOnly ? 'ring-1 ring-[#0A84FF]/45' : ''
-              }`}
-            >
-              <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap inline-flex items-center gap-1.5">
-                {pinnedClubAccent && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: pinnedClubAccent }}
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{t.home.myClubsOnly}</span>
-                <span className="font-mono-num text-[11px] text-[#86868B] dark:text-[#8E8E93]">
-                  {followedClubIds.length}
-                </span>
-              </span>
-              <button
-                type="button"
-                role="switch"
-                data-testid="toggle-my-clubs-home"
-                aria-checked={myClubsOnly}
-                onClick={onToggleMyClubsOnly}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                  myClubsOnly
-                    ? 'bg-[#0A84FF]'
-                    : 'bg-black/[0.14] dark:bg-white/[0.18]'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                    myClubsOnly ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </label>
           </div>
         </div>
 
-        {/* Scrollable League Filter Pills */}
-        <div className="relative -mx-4 px-4 sm:mx-0 sm:px-0">
-          <div
-            role="group"
-            aria-label="Competitions"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth scroll-fade-x py-1 pr-6"
-          >
-            {leagueFilters.map((lf) => {
-              const active = selectedLeague === lf.id;
-              return (
+        {/* Personalized "Mój klub" Mini-Strip (ONLY when a club is selected) + Scrollable League Filter Pills */}
+        <div className="space-y-3">
+          {pinnedClub && pinnedClubMatchSnippet && (
+            <div
+              role="region"
+              aria-label={lang === 'pl' ? `Mój klub: ${pinnedClubDisplayName}` : `My club: ${pinnedClubDisplayName}`}
+              data-testid="home-favorite-club-strip"
+              style={
+                pinnedClubAccent
+                  ? ({
+                      borderColor: `${pinnedClubAccent}38`,
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.06), 0 8px 22px -18px ${pinnedClubAccent}55`,
+                    } as CSSProperties)
+                  : undefined
+              }
+              className="relative h-[46px] sm:h-[48px] max-h-[52px] overflow-hidden rounded-2xl glass-card border px-3 sm:px-3.5 flex items-center justify-between gap-2 sm:gap-3"
+            >
+              {/* Subtle club-color left accent bar */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-0 inset-y-2 w-[3px] rounded-r-full"
+                style={{ backgroundColor: pinnedClubAccent ?? '#10B981' }}
+              />
+
+              {/* Left: Club crest/dot + Club name + next upcoming or live match snippet */}
+              <div className="flex items-center gap-2 min-w-0 flex-1 pl-1">
+                <span className="inline-flex items-center gap-1.5 min-w-0 shrink-0 max-w-[46%] sm:max-w-[185px]">
+                  <ClubCrest club={pinnedClub} size="xs" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: pinnedClubAccent ?? '#10B981' }}
+                    aria-hidden="true"
+                  />
+                  <span className="font-display font-bold text-xs sm:text-[13px] text-[#1D1D1F] dark:text-white truncate">
+                    {pinnedClubDisplayName}
+                  </span>
+                </span>
+
+                <span
+                  className="text-black/20 dark:text-white/20 shrink-0 select-none"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+
+                {nextPinnedClubMatch ? (
+                  <button
+                    type="button"
+                    data-testid="favorite-club-next-match"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      if (onOpenMatch) {
+                        onOpenMatch(nextPinnedClubMatch);
+                      } else {
+                        onNavigateStats();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-left rounded-lg py-1 px-1.5 -mx-1.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.07] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] transition-colors cursor-pointer group/clubmatch"
+                  >
+                    {pinnedClubMatchSnippet.mode === 'live' ? (
+                      <>
+                        <span
+                          className="relative flex h-1.5 w-1.5 shrink-0"
+                          aria-hidden="true"
+                        >
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF375F] opacity-75" />
+                          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#FF375F]" />
+                        </span>
+                        <span className="font-mono-num tabular-nums text-[11px] sm:text-xs font-extrabold text-[#D70039] dark:text-[#FF6482] whitespace-nowrap shrink-0">
+                          {pinnedClubMatchSnippet.label}
+                        </span>
+                        {pinnedClubMatchSnippet.opponentName && (
+                          <span className="hidden md:inline text-xs font-medium text-[#515154] dark:text-[#A1A1AA] truncate">
+                            vs {pinnedClubMatchSnippet.opponentName}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[11px] sm:text-xs font-semibold text-[#515154] dark:text-[#CBD5E1] group-hover/clubmatch:text-[#0A84FF] dark:group-hover/clubmatch:text-[#5AC8FA] truncate transition-colors">
+                        {pinnedClubMatchSnippet.label}
+                      </span>
+                    )}
+                    <ChevronRight
+                      className="hidden sm:block w-3.5 h-3.5 text-[#86868B] group-hover/clubmatch:text-[#0A84FF] group-hover/clubmatch:translate-x-0.5 transition-all shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ) : (
+                  <span
+                    data-testid="favorite-club-fallback-label"
+                    className="text-[11px] sm:text-xs font-medium text-[#6E6E73] dark:text-[#98989D] truncate"
+                  >
+                    {pinnedClubMatchSnippet.label}
+                  </span>
+                )}
+              </div>
+
+              {/* Right: Compact "Tylko mój klub" toggle chip + tiny gear/edit icon */}
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
-                  key={lf.id}
                   type="button"
-                  onClick={() => onSelectLeague(lf.id)}
-                  aria-pressed={active}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border ${
-                    active
-                      ? 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_8px_20px_-8px_rgba(10,132,255,0.75)]'
-                      : 'bg-white/80 dark:bg-[#12131A]/75 text-[#515154] dark:text-[#A1A1AA] border-black/[0.07] dark:border-white/[0.08] hover:border-black/[0.14] dark:hover:border-white/[0.16] hover:text-[#1D1D1F] dark:hover:text-white'
+                  data-testid="toggle-my-clubs-home"
+                  aria-pressed={effectiveMyClubsOnly}
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onToggleMyClubsOnly();
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap cursor-pointer border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
+                    effectiveMyClubsOnly
+                      ? 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_6px_16px_-6px_rgba(10,132,255,0.65)]'
+                      : 'bg-black/[0.045] hover:bg-black/[0.085] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] text-[#1D1D1F] dark:text-[#F5F5F7] border-black/[0.07] dark:border-white/[0.10]'
                   }`}
                 >
-                  {lf.id !== 'all' && (
-                    <LeagueLogo leagueId={lf.id} name={lf.label} size="xs" />
+                  {effectiveMyClubsOnly && (
+                    <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
                   )}
-                  <span>{lf.label}</span>
+                  <span>
+                    {lang === 'pl' ? 'Tylko mój klub' : 'My club only'}
+                  </span>
                 </button>
-              );
-            })}
 
-            {!pinnedClub && onManageClubs && (
-              <button
-                type="button"
-                data-testid="home-pick-favorite-club-pill"
-                onClick={onManageClubs}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border bg-[#FFB340]/[0.09] hover:bg-[#FFB340]/[0.16] border-[#FFB340]/30 text-[#8A5200] dark:text-[#FFB340]"
-              >
-                <Star className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Wybierz swój klub' : 'Pick your club'}</span>
-              </button>
-            )}
+                {onManageClubs && (
+                  <button
+                    type="button"
+                    data-testid="favorite-club-edit-btn"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      onManageClubs();
+                    }}
+                    aria-label={
+                      lang === 'pl'
+                        ? 'Zmień obserwowany klub'
+                        : 'Switch followed club'
+                    }
+                    title={lang === 'pl' ? 'Zmień klub' : 'Switch club'}
+                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full inline-flex items-center justify-center bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.10] text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white transition-colors active:scale-95 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
+                  >
+                    <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Scrollable League Filter Pills */}
+          <div className="relative -mx-4 px-4 sm:mx-0 sm:px-0">
+            <div
+              role="group"
+              aria-label="Competitions"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth scroll-fade-x py-1 pr-6"
+            >
+              {leagueFilters.map((lf) => {
+                const active = selectedLeague === lf.id;
+                return (
+                  <button
+                    key={lf.id}
+                    type="button"
+                    onClick={() => onSelectLeague(lf.id)}
+                    aria-pressed={active}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border ${
+                      active
+                        ? 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_8px_20px_-8px_rgba(10,132,255,0.75)]'
+                        : 'bg-white/80 dark:bg-[#12131A]/75 text-[#515154] dark:text-[#A1A1AA] border-black/[0.07] dark:border-white/[0.08] hover:border-black/[0.14] dark:hover:border-white/[0.16] hover:text-[#1D1D1F] dark:hover:text-white'
+                    }`}
+                  >
+                    {lf.id !== 'all' && (
+                      <LeagueLogo leagueId={lf.id} name={lf.label} size="xs" />
+                    )}
+                    <span>{lf.label}</span>
+                  </button>
+                );
+              })}
+
+              {!pinnedClub && onManageClubs && (
+                <button
+                  type="button"
+                  data-testid="home-pick-favorite-club-pill"
+                  onClick={onManageClubs}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer border bg-[#FFB340]/[0.09] hover:bg-[#FFB340]/[0.16] border-[#FFB340]/30 text-[#8A5200] dark:text-[#FFB340] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB340]"
+                >
+                  <span aria-hidden="true" className="text-[11px] leading-none">
+                    ⭐
+                  </span>
+                  <span>
+                    {lang === 'pl' ? 'Wybierz swój klub' : 'Pick your club'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -2263,8 +2218,10 @@ const HomeNewsCompactRow = memo(function HomeNewsCompactRow({
  */
 const HomeNewsLoadingSkeleton = memo(function HomeNewsLoadingSkeleton({
   layoutMode,
+  hasPinnedClub = false,
 }: {
   layoutMode: NewsLayoutMode;
+  hasPinnedClub?: boolean;
 }) {
   return (
     <div
@@ -2320,8 +2277,21 @@ const HomeNewsLoadingSkeleton = memo(function HomeNewsLoadingSkeleton({
         </div>
       </section>
 
-      {/* 2. Category Pill Bar + 6 Card Skeletons */}
+      {/* 2. Optional Slim My Club Strip Skeleton + Category Pill Bar + 6 Card Skeletons */}
       <section className="space-y-6">
+        {hasPinnedClub && (
+          <div className="h-[46px] sm:h-[48px] max-h-[52px] rounded-2xl glass-card border border-black/[0.07] dark:border-white/[0.08] px-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Shimmer className="w-5 h-5 rounded-full shrink-0" />
+              <Shimmer className="h-3.5 w-28 rounded-full" />
+              <Shimmer className="h-3.5 w-36 rounded-full hidden sm:block" />
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Shimmer className="h-7 w-28 rounded-full" />
+              <Shimmer className="w-7 h-7 rounded-full" />
+            </div>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 overflow-hidden py-1">
             {['w-24', 'w-24', 'w-32', 'w-20', 'w-24'].map((widthClass, idx) => (

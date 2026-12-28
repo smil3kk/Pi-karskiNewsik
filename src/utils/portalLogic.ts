@@ -69,10 +69,10 @@ function findMatchedFollowedClubForArticle(
 
   const followedSet = new Set(followedClubIds);
 
-  // 1. Primary club (clubIds[0]) is a followed club
-  const primaryClubId = article.clubIds[0];
-  if (primaryClubId && followedSet.has(primaryClubId)) {
-    return primaryClubId;
+  // 1. Any tagged club on the non-roundup article matches a followed club
+  const taggedClubId = article.clubIds.find((id) => followedSet.has(id));
+  if (taggedClubId) {
+    return taggedClubId;
   }
 
   // 2. Any followed club (or its star player/alias) explicitly mentioned in the TITLE (PL or EN)

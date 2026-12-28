@@ -45,9 +45,11 @@ import {
   isFollowedStandingsClub,
   readLeagueLeadersCache,
   readLiveStandingsCache,
+  resolveStandingsClubId,
   sortLeagueLeadersByCategory,
   TABLES_LEADERS_LEAGUES,
 } from '../../services/standingsEngine';
+import { getClubAccent } from '../utils/clubColors';
 import { isAbortError } from '../utils/safeStorage';
 import { LeagueLogo } from './LeagueLogo';
 import { TeamCrest } from './TeamCrest';
@@ -745,6 +747,12 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                       <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.06] text-xs sm:text-[13.5px]">
                         {group.entries.map((row) => {
                           const followed = isFollowedStandingsClub(row, followedClubIds);
+                          const matchedClubId = followed
+                            ? resolveStandingsClubId(row)
+                            : undefined;
+                          const followedAccentHex = followed
+                            ? getClubAccent(matchedClubId, row.teamName, '#10B981')
+                            : null;
                           const gdStr =
                             row.goalDiff > 0 ? `+${row.goalDiff}` : String(row.goalDiff);
                           const gdTone =
@@ -755,7 +763,7 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                                 : 'text-[#6E6E73] dark:text-[#8E8E93]';
 
                           const rowSurface = followed
-                            ? 'bg-[#0A84FF]/[0.075] dark:bg-[#0A84FF]/[0.12] hover:bg-[#0A84FF]/[0.12] dark:hover:bg-[#0A84FF]/[0.17]'
+                            ? 'bg-emerald-500/[0.065] dark:bg-emerald-500/[0.095] hover:bg-emerald-500/[0.11] dark:hover:bg-emerald-500/[0.14]'
                             : 'bg-white/95 dark:bg-[#10131C]/92 hover:bg-black/[0.025] dark:hover:bg-white/[0.04]';
 
                           return (
@@ -767,12 +775,21 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                               onClick={() => setSelectedClub(row)}
                               className={`${rowSurface} transition-colors cursor-pointer`}
                             >
-                              {/* Rank + 3px left-edge zone bar */}
+                              {/* Rank + 3px left-edge zone / followed-club accent bar */}
                               <td className="relative py-2.5 pl-3 pr-2 font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 <span
-                                  className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full ${getZoneBarColor(
-                                    row.zone
-                                  )}`}
+                                  className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full ${
+                                    followed ? '' : getZoneBarColor(row.zone)
+                                  }`}
+                                  style={
+                                    followed
+                                      ? {
+                                          backgroundColor:
+                                            followedAccentHex ?? '#10B981',
+                                          boxShadow: `0 0 8px ${followedAccentHex ?? '#10B981'}55`,
+                                        }
+                                      : undefined
+                                  }
                                   aria-hidden="true"
                                 />
                                 <div className="inline-flex items-center gap-1">
@@ -798,7 +815,7 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                                 </div>
                               </td>
 
-                              {/* Team Crest + Name + Live Dot & Score Pill */}
+                              {/* Team Crest + Name + Followed Star Dot + Live Score Pill */}
                               <td className="py-2.5 px-2">
                                 <button
                                   type="button"
@@ -806,7 +823,7 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                                     e.stopPropagation();
                                     setSelectedClub(row);
                                   }}
-                                  className="flex items-center gap-2.5 min-w-0 text-left w-full cursor-pointer"
+                                  className="flex items-center gap-2 min-w-0 text-left w-full cursor-pointer"
                                 >
                                   <TeamCrest
                                     name={row.teamName}
@@ -817,12 +834,27 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                                   <span
                                     className={`font-semibold truncate ${
                                       followed
-                                        ? 'text-[#0066CC] dark:text-[#5AC8FA]'
+                                        ? 'text-emerald-800 dark:text-emerald-300 font-bold'
                                         : 'text-[#1D1D1F] dark:text-[#F5F5F7]'
                                     }`}
                                   >
                                     {row.teamName}
                                   </span>
+
+                                  {followed && (
+                                    <span
+                                      data-testid="standings-followed-star"
+                                      title={
+                                        lang === 'pl'
+                                          ? 'Obserwowany klub'
+                                          : 'Followed club'
+                                      }
+                                      aria-hidden="true"
+                                      className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[9px] leading-none shrink-0"
+                                    >
+                                      ⭐
+                                    </span>
+                                  )}
 
                                   {row.isLive && (
                                     <span
@@ -866,7 +898,7 @@ export const TablesAndLeadersView = memo(function TablesAndLeadersView({
                                     row.isLive
                                       ? 'bg-[#FF375F]/14 text-[#D70039] dark:text-[#FF375F]'
                                       : followed
-                                        ? 'bg-[#0A84FF]/16 text-[#0066CC] dark:text-[#5AC8FA]'
+                                        ? 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300'
                                         : 'bg-black/[0.045] dark:bg-white/[0.07] text-[#1D1D1F] dark:text-white'
                                   }`}
                                 >

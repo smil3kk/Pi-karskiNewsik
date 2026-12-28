@@ -15,6 +15,11 @@ import {
   fetchLeagueStandings,
   readStandingsCache,
 } from '../../services/directFeeds';
+import {
+  isFollowedStandingsClub,
+  resolveStandingsClubId,
+} from '../../services/standingsEngine';
+import { getClubAccent } from '../utils/clubColors';
 import { isAbortError } from '../utils/safeStorage';
 import { LeagueLogo } from './LeagueLogo';
 import { TeamCrest } from './TeamCrest';
@@ -266,6 +271,13 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
               </thead>
               <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.06] text-xs sm:text-sm">
                 {activeData.entries.map((row) => {
+                  const followed = isFollowedStandingsClub(row, followedClubIds);
+                  const matchedClubId = followed
+                    ? resolveStandingsClubId(row)
+                    : undefined;
+                  const followedAccentHex = followed
+                    ? getClubAccent(matchedClubId, row.teamName, '#10B981')
+                    : null;
                   const gdFormatted =
                     row.goalDiff > 0 ? `+${row.goalDiff}` : String(row.goalDiff);
                   const gdTone =
@@ -277,9 +289,24 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
                   return (
                     <tr
                       key={`${activeData.slug}-${row.teamId}-${row.rank}`}
-                      className="hover:bg-black/[0.025] dark:hover:bg-white/[0.035] transition-colors"
+                      data-followed={followed ? 'true' : 'false'}
+                      className={`transition-colors ${
+                        followed
+                          ? 'bg-emerald-500/[0.065] dark:bg-emerald-500/[0.095] hover:bg-emerald-500/[0.11] dark:hover:bg-emerald-500/[0.14]'
+                          : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.035]'
+                      }`}
                     >
-                      <td className="py-2.5 pl-2 pr-2 font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <td className="relative py-2.5 pl-2.5 pr-2 font-mono-num tabular-nums font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {followed && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                            style={{
+                              backgroundColor: followedAccentHex ?? '#10B981',
+                              boxShadow: `0 0 8px ${followedAccentHex ?? '#10B981'}55`,
+                            }}
+                          />
+                        )}
                         <div className="flex items-center gap-2">
                           <span
                             className={`w-1 h-4 rounded-full shrink-0 ${getZoneBarClass(
@@ -303,9 +330,29 @@ export const InlineStandingsPanel = memo(function InlineStandingsPanel({
                             logoUrl={row.logoUrl}
                             size="sm"
                           />
-                          <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA] truncate transition-colors">
+                          <span
+                            className={`truncate transition-colors ${
+                              followed
+                                ? 'font-bold text-emerald-800 dark:text-emerald-300 group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA]'
+                                : 'font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0A84FF] dark:group-hover:text-[#5AC8FA]'
+                            }`}
+                          >
                             {row.teamName}
                           </span>
+                          {followed && (
+                            <span
+                              data-testid="inline-standings-followed-star"
+                              title={
+                                lang === 'pl'
+                                  ? 'Obserwowany klub'
+                                  : 'Followed club'
+                              }
+                              aria-hidden="true"
+                              className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[9px] leading-none shrink-0"
+                            >
+                              ⭐
+                            </span>
+                          )}
                         </button>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num tabular-nums text-[#515154] dark:text-[#A1A1AA]">

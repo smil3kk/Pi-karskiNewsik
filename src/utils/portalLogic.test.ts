@@ -35,9 +35,18 @@ import {
 import { evaluateBetOutcome } from './betSettlement.ts';
 import {
   addUniqueKeyword,
+  filterNewsArticles,
   getReliabilityTone,
   matchesKeywords,
 } from './portalLogic.ts';
+import {
+  findNextFollowedClubMatch,
+  formatClubMatchSnippet,
+  getFollowedClubMatchInfo,
+  prioritizeFollowedMatches,
+  resolvePrimaryFollowedClub,
+} from './myClubHelpers.ts';
+import { CLUBS_BY_ID, DEFAULT_FOLLOWED_CLUBS } from '../data/catalog.ts';
 import {
   calculateSlipTotals,
   computeJournalStats,
@@ -47,7 +56,7 @@ import {
 import { isMarqueeMatch } from './matchSchedule.ts';
 import { extractStrictTldrBullets } from './readerBookmarks.ts';
 import ogHandler from '../../api/og.ts';
-import type { NewsArticle } from '../types/portal.ts';
+import type { MatchPick, NewsArticle } from '../types/portal.ts';
 
 test('mensFootballFilter rejects women leagues, URLs, and players while keeping men football', () => {
   assert.equal(
@@ -1425,6 +1434,134 @@ test('normalizePolishFootballPhrases fixes literal football translations and bui
   assert.ok(urls[1].includes('i1='));
   assert.ok(urls[1].includes('u1='));
 });
+
+test('My Club 2.0 defaults empty for new visitors, formats live/today/fallback match snippets, filters club news, and pins followed fixtures', () => {
+  // 1. Zero clutter for visitors who have not selected a club
+  assert.deepEqual(DEFAULT_FOLLOWED_CLUBS, []);
+  assert.equal(resolvePrimaryFollowedClub([], CLUBS_BY_ID), null);
+
+  const bayern = resolvePrimaryFollowedClub(['bayern'], CLUBS_BY_ID);
+  assert.ok(bayern);
+  assert.equal(bayern.id, 'bayern');
+
+  const nowMs = Date.parse('2026-12-28T15:00:00Z');
+  const makePick = (overrides: Partial<MatchPick>): MatchPick => ({
+    id: 'm1',
+    leagueId: 'bundesliga',
+    homeClubId: 'bayern',
+    awayClubId: 'dortmund',
+    homeTeamName: 'Bayern Munich',
+    awayTeamName: 'Borussia Dortmund',
+    kickoff: { pl: 'Dziś · 20:45', en: 'Today · 20:45' },
+    kickoffIso: '2026-12-28T19:45:00Z', // 20:45 CET (Europe/Warsaw)
+    dateKey: '2026-12-28',
+    matchState: 'pre',
+    venue: 'Allianz Arena',
+    homeForm: ['W', 'W', 'D', 'W', 'W'],
+    awayForm: ['W', 'L', 'W', 'D', 'W'],
+    probabilities: { home: 58, draw: 22, away: 20 },
+    odds: { home: '1.65', draw: '4.10', away: '4.80', over25: '1.55' },
+    keyStats: { pl: [], en: [] },
+    recommendedPick: { pl: 'Wygrana Bayern', en: 'Bayern win' },
+    confidence: 4,
+    rationale: { pl: 'Analiza', en: 'Analysis' },
+    isTopPick: false,
+    ...overrides,
+  });
+
+  // 2. Fallback when no fixture is loaded
+  const fallbackSnippet = formatClubMatchSnippet(null, bayern, CLUBS_BY_ID, 'pl', nowMs);
+  assert.equal(fallbackSnippet.mode, 'none');
+  assert.equal(fallbackSnippet.label, 'Twój obserwowany klub');
+
+  // 3. Today upcoming match snippet ("Dziś 20:45 vs Borussia Dortmund")
+  const upcomingMatch = makePick({ id: 'm-today' });
+  const liveMatch = makePick({
+    id: 'm-live',
+    matchState: 'in',
+    homeScore: '2',
+    awayScore: '1',
+    liveClock: "67'",
+  });
+  const finishedMatch = makePick({
+    id: 'm-post',
+    matchState: 'post',
+    homeScore: '3',
+    awayScore: '0',
+  });
+
+  const nextUpcoming = findNextFollowedClubMatch(bayern, [finishedMatch, upcomingMatch], nowMs);
+  assert.equal(nextUpcoming?.id, 'm-today');
+  const todaySnippet = formatClubMatchSnippet(nextUpcoming, bayern, CLUBS_BY_ID, 'pl', nowMs);
+  assert.equal(todaySnippet.mode, 'upcoming');
+  assert.ok(todaySnippet.label.startsWith('Dziś 20:45 vs '));
+
+  // 4. Live match takes priority over upcoming and formats "NA ŻYWO 2:1"
+  const nextLive = findNextFollowedClubMatch(bayern, [upcomingMatch, liveMatch], nowMs);
+  assert.equal(nextLive?.id, 'm-live');
+  const liveSnippet = formatClubMatchSnippet(nextLive, bayern, CLUBS_BY_ID, 'pl', nowMs);
+  assert.equal(liveSnippet.mode, 'live');
+  assert.equal(liveSnippet.label, 'NA ŻYWO 2:1');
+
+  // 5. Match highlight detection & subtle pinning inside a league group
+  const unrelatedMatch = makePick({
+    id: 'm-other',
+    homeClubId: 'leipzig',
+    awayClubId: 'leverkusen',
+    homeTeamName: 'RB Leipzig',
+    awayTeamName: 'Bayer Leverkusen',
+    kickoffIso: '2026-12-28T17:30:00Z',
+  });
+  assert.equal(getFollowedClubMatchInfo(unrelatedMatch, ['bayern'], CLUBS_BY_ID).isFollowed, false);
+  const bayernInfo = getFollowedClubMatchInfo(upcomingMatch, ['bayern'], CLUBS_BY_ID);
+  assert.equal(bayernInfo.isFollowed, true);
+  assert.equal(bayernInfo.homeFollowed, true);
+  assert.equal(bayernInfo.awayFollowed, false);
+
+  const pinnedOrder = prioritizeFollowedMatches(
+    [unrelatedMatch, upcomingMatch],
+    ['bayern'],
+    CLUBS_BY_ID
+  );
+  assert.equal(pinnedOrder[0].id, 'm-today');
+  assert.equal(pinnedOrder[1].id, 'm-other');
+
+  // 6. 1-click "Tylko mój klub" news filter includes away-team clubIds and rejects unrelated stories
+  const makeArticle = (id: string, titlePl: string, clubIds: string[]): NewsArticle => ({
+    id,
+    leagueId: 'bundesliga',
+    clubIds,
+    title: { pl: titlePl, en: titlePl },
+    teaser: { pl: 'Zajawka', en: 'Teaser' },
+    summary: { pl: 'Podsumowanie', en: 'Summary' },
+    takeaways: { pl: [], en: [] },
+    highlightWord: { pl: '', en: '' },
+    sourceName: 'Kicker',
+    sourceUrl: `https://example.com/${id}`,
+    publishedAgo: { pl: '10 min temu', en: '10m ago' },
+    minutesAgo: 10,
+    readingMinutes: 2,
+    imageUrl: '',
+    imageAlt: { pl: titlePl, en: titlePl },
+    keywords: [],
+  });
+
+  const filtered = filterNewsArticles(
+    [
+      makeArticle('a1', 'Borussia Dortmund podejmuje Bayern Monachium w hicie', ['dortmund', 'bayern']),
+      makeArticle('a2', 'Arsenal szykuje wielki transfer napastnika', ['arsenal']),
+    ],
+    'all',
+    true,
+    ['bayern'],
+    []
+  );
+  assert.deepEqual(
+    filtered.map((a) => a.id),
+    ['a1']
+  );
+});
+
 
 
 

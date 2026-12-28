@@ -40,6 +40,11 @@ import { TRANSLATIONS } from '../data/translations';
 import { getClubAccent } from '../utils/clubColors';
 import { evaluateBetOutcome, parseNumericScore } from '../utils/betSettlement';
 import { resolveClubDisplay } from '../utils/clubResolver';
+import {
+  getFollowedClubMatchInfo,
+  prioritizeFollowedMatches,
+  type FollowedClubMatchInfo,
+} from '../utils/myClubHelpers';
 import { matchMatchesFavoriteClubs } from '../utils/spotlightSearch';
 import type { SlipLeg } from '../utils/analyticalTools';
 import {
@@ -1343,6 +1348,18 @@ export const StatsPicksView = memo(function StatsPicksView({
                   : isFriendlyGroup
                     ? '!bg-[#5AC8FA]/[0.07] dark:!bg-[#5AC8FA]/[0.08] !border-[#5AC8FA]/28'
                     : '';
+                const orderedGroupPicks = prioritizeFollowedMatches(
+                  group.picks,
+                  followedClubIds,
+                  CLUBS_BY_ID
+                );
+                const groupHasFollowed =
+                  followedClubIds.length > 0 &&
+                  orderedGroupPicks.some(
+                    (pick) =>
+                      getFollowedClubMatchInfo(pick, followedClubIds, CLUBS_BY_ID)
+                        .isFollowed
+                  );
 
                 return (
                   <div
@@ -1370,6 +1387,20 @@ export const StatsPicksView = memo(function StatsPicksView({
                         <span className="font-display font-bold text-sm sm:text-[15px] tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                           {league?.name[lang] ?? group.leagueId}
                         </span>
+                        {groupHasFollowed && (
+                          <span
+                            data-testid="league-header-followed-star"
+                            title={
+                              lang === 'pl'
+                                ? 'Zawiera mecz Twojego klubu'
+                                : 'Includes your followed club'
+                            }
+                            aria-hidden="true"
+                            className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[9px] leading-none shrink-0"
+                          >
+                            ⭐
+                          </span>
+                        )}
                         {isCupOrEurope && (
                           <span
                             data-testid="competition-cup-badge"
@@ -1426,12 +1457,17 @@ export const StatsPicksView = memo(function StatsPicksView({
                     {/* Pure Broadcast Match Cards (Zero betting clutter) */}
                     {!isCollapsed && (
                       <div className="space-y-3">
-                        {group.picks.map((pick) => {
+                        {orderedGroupPicks.map((pick) => {
                           const isLive = pick.matchState === 'in';
                           const isGoalFlash = isLive && Boolean(goalFlashIds[pick.id]);
                           const isReminderArmed =
                             Boolean(onToggleMatchReminder) &&
                             isMatchReminderActive(matchReminders, pick.id);
+                          const followedInfo = getFollowedClubMatchInfo(
+                            pick,
+                            followedClubIds,
+                            CLUBS_BY_ID
+                          );
 
                           return (
                             <MatchFixtureRow
@@ -1442,6 +1478,7 @@ export const StatsPicksView = memo(function StatsPicksView({
                               nowMs={pick.matchState === 'pre' ? nowMs : 0}
                               isGoalFlash={isGoalFlash}
                               isReminderArmed={isReminderArmed}
+                              followedInfo={followedInfo}
                               onOpenMatchSheet={handleOpenMatchSheet}
                               onOpenStudio={onOpenStudio}
                               onToggleMatchReminder={onToggleMatchReminder}
@@ -1561,6 +1598,7 @@ interface MatchFixtureRowProps {
   nowMs: number;
   isGoalFlash: boolean;
   isReminderArmed: boolean;
+  followedInfo: FollowedClubMatchInfo;
   onOpenMatchSheet: (pick: MatchPick, initialTab?: MatchSheetTab) => void;
   onOpenStudio: (item: StudioItem) => void;
   onToggleMatchReminder?: (pick: MatchPick) => void;
@@ -1573,6 +1611,7 @@ const MatchFixtureRow = memo(function MatchFixtureRow({
   nowMs,
   isGoalFlash,
   isReminderArmed,
+  followedInfo,
   onOpenMatchSheet,
   onOpenStudio,
   onToggleMatchReminder,
@@ -1604,6 +1643,10 @@ const MatchFixtureRow = memo(function MatchFixtureRow({
     awayScoreNum > homeScoreNum;
   const homeEdgeHex = getClubAccent(home.id, home.name, home.primaryColor);
   const awayEdgeHex = getClubAccent(away.id, away.name, away.primaryColor);
+  const isFollowedMatch = followedInfo.isFollowed;
+  const leftAccentHex = isFollowedMatch
+    ? followedInfo.accentHex ?? '#10B981'
+    : homeEdgeHex;
   const primaryPickLabel =
     math.bestValue?.label[lang] || pick.recommendedPick[lang];
   const primaryPickEvalLabel =
@@ -1632,22 +1675,29 @@ const MatchFixtureRow = memo(function MatchFixtureRow({
       data-match-id={pick.id}
       data-match-state={pick.matchState ?? 'pre'}
       data-goal-flash={isGoalFlash ? 'true' : undefined}
+      data-followed-club={isFollowedMatch ? 'true' : undefined}
       className={`cv-match-card group relative overflow-hidden rounded-[22px] sm:rounded-[24px] glass-card glass-spotlight px-4 py-3.5 sm:px-6 sm:py-4.5 transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.985] ${
         isGoalFlash
           ? 'ring-1 ring-emerald-400/60 !bg-emerald-500/[0.08] border-emerald-400/50'
-          : isLive
-            ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
-            : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
+          : isFollowedMatch
+            ? 'border-emerald-500/30 dark:border-emerald-400/25 !bg-emerald-500/[0.035] dark:!bg-emerald-500/[0.05] hover:border-emerald-500/45 dark:hover:border-emerald-400/40'
+            : isLive
+              ? 'border-[#FF375F]/25 dark:border-[#FF375F]/28 hover:border-[#FF375F]/45'
+              : 'hover:border-black/[0.14] dark:hover:border-white/[0.16]'
       }`}
     >
-      {/* Ultra-subtle 2px Vertical Team-Color Edge Accents (softly illuminated on hover) */}
+      {/* Ultra-subtle Vertical Team-Color / Followed-Club Left Accent Edge */}
       <span
         aria-hidden="true"
         data-testid="home-edge-accent"
-        className="pointer-events-none absolute left-0 inset-y-3.5 w-[2px] rounded-r-full opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+        className={`pointer-events-none absolute left-0 rounded-r-full transition-opacity duration-200 ${
+          isFollowedMatch
+            ? 'inset-y-2.5 w-[3px] opacity-95'
+            : 'inset-y-3.5 w-[2px] opacity-35 group-hover:opacity-100'
+        }`}
         style={{
-          backgroundColor: homeEdgeHex,
-          boxShadow: `0 0 10px ${homeEdgeHex}66`,
+          backgroundColor: leftAccentHex,
+          boxShadow: `0 0 10px ${leftAccentHex}66`,
         }}
       />
       <span
@@ -1805,6 +1855,16 @@ const MatchFixtureRow = memo(function MatchFixtureRow({
               awayWon ? 'opacity-65' : ''
             }`}
           >
+            {followedInfo.homeFollowed && (
+              <span
+                data-testid="followed-club-star"
+                title={lang === 'pl' ? 'Obserwowany klub' : 'Followed club'}
+                aria-hidden="true"
+                className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-[9px] leading-none shrink-0"
+              >
+                ⭐
+              </span>
+            )}
             <h3
               className={`font-display text-sm sm:text-[17px] leading-[1.16] tracking-[-0.025em] truncate text-right group-hover:text-[#0A84FF] transition-colors ${
                 homeWon
@@ -1841,6 +1901,16 @@ const MatchFixtureRow = memo(function MatchFixtureRow({
             >
               {away.name}
             </h3>
+            {followedInfo.awayFollowed && (
+              <span
+                data-testid="followed-club-star"
+                title={lang === 'pl' ? 'Obserwowany klub' : 'Followed club'}
+                aria-hidden="true"
+                className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-[9px] leading-none shrink-0"
+              >
+                ⭐
+              </span>
+            )}
           </div>
         </div>
       </button>
