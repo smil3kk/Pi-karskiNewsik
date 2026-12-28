@@ -1806,6 +1806,159 @@ test('V4 final audit: lazy-chunk isolation prevents games, datasets, and admin s
   assert.equal(cacheMgrSource.includes("from './appleGraphicGenerator'"), false);
 });
 
+test('Task 21: extractCleanArticleFromHtml cleans Transfery.info & BBC HTML with zero HTML tags or ad boilerplate', async () => {
+  const {
+    extractCleanArticleFromHtml,
+    isExtractedArticlePolish,
+    handleArticleExtract,
+  } = await import('../../api/_lib/articleExtractor.ts');
+
+  const transferyMockHtml = `
+    <!doctype html>
+    <html lang="pl">
+      <head>
+        <meta property="og:image" content="https://cdn.transfery.info/img/lewandowski-hd.jpg" />
+        <meta name="author" content="Kamil Rogólski" />
+        <style>.advert { display: block; }</style>
+        <script>window.ads = true; console.log("<p>fake</p>");</script>
+      </head>
+      <body class="page-with-sidebar">
+        <header><nav><a href="/">Strona główna</a><a href="/transfery">Transfery</a></nav></header>
+        <div class="cookie-consent"><p>Wykorzystujemy pliki cookie w celu personalizacji reklam i analizy ruchu.</p></div>
+        <main>
+          <article>
+            <h1>OFICJALNIE: Robert Lewandowski przedłużył kontrakt z FC Barceloną</h1>
+            <div class="advert-banner"><p>Reklama: Sprawdź najlepsze kursy bukmacherskie na dzisiejsze mecze!</p></div>
+            <p>FC Barcelona oficjalnie potwierdziła przedłużenie umowy z <strong>Robertem Lewandowskim</strong> do czerwca 2027 roku.<br>Polski napastnik pozostaje kluczowym filarem ofensywy zespołu Hansiego Flicka.</p>
+            <p>Czytaj także: Wojciech Szczęsny podjął decyzję w sprawie przyszłości w stolicy Katalonii.</p>
+            <p>Zobacz również: Real Madryt szykuje wielką ofensywę transferową na środek pola.</p>
+            <p>Reklama</p>
+            <p>Krótka etykieta</p>
+            <h2>Szczegóły nowego porozumienia</h2>
+            <p>Według katalońskich mediów 37-letni snajper zgodził się na elastyczną strukturę wynagrodzenia&nbsp;uzależnioną od liczby występów oraz zdobytych trofeów w Lidze Mistrzów.</p>
+            <blockquote>„Czuję się w Barcelonie znakomicie i wciąż mam ogromny głód bramek oraz tytułów” – powiedział kapitan reprezentacji Polski.</blockquote>
+            <div class="newsletter-box"><p>Zapisz się do newslettera i otrzymuj najgorętsze informacje transferowe codziennie rano!</p></div>
+            <div class="related-articles">
+              <h3>Czytaj także</h3>
+              <p>Inny linkowany artykuł o Premier League i Liverpoolu w tym oknie transferowym.</p>
+            </div>
+            <p>W bieżącym sezonie Lewandowski zdobył już ponad dwadzieścia bramek we wszystkich rozgrywkach i przewodzi klasyfikacji strzelców La Ligi.</p>
+          </article>
+        </main>
+        <aside class="sidebar"><p>Najpopularniejsze dzisiaj w serwisie Transfery.info oraz komentarze kibiców.</p></aside>
+        <footer><p>Copyright © 2026 Transfery.info. All rights reserved.</p></footer>
+      </body>
+    </html>
+  `;
+
+  const plResult = extractCleanArticleFromHtml(
+    transferyMockHtml,
+    'https://transfery.info/aktualnosci/lewandowski'
+  );
+
+  assert.ok(
+    plResult.paragraphs.length >= 3,
+    `Expected >= 3 clean Polish paragraphs, got ${plResult.paragraphs.length}`
+  );
+  assert.equal(plResult.hdImage, 'https://cdn.transfery.info/img/lewandowski-hd.jpg');
+  assert.equal(plResult.author, 'Kamil Rogólski');
+  assert.ok(plResult.subheadings.includes('Szczegóły nowego porozumienia'));
+  assert.equal(isExtractedArticlePolish(plResult.paragraphs), true);
+
+  const joinedPl = [...plResult.paragraphs, ...plResult.subheadings].join('\n');
+  assert.equal(joinedPl.includes('<'), false);
+  assert.equal(joinedPl.includes('>'), false);
+  assert.equal(joinedPl.includes('&nbsp;'), false);
+  assert.equal(/czytaj\s+tak[żz]e/i.test(joinedPl), false);
+  assert.equal(/zobacz\s+r[oó]wnie[żz]/i.test(joinedPl), false);
+  assert.equal(/reklama/i.test(joinedPl), false);
+  assert.equal(/newsletter/i.test(joinedPl), false);
+  assert.equal(/pliki\s+cookie/i.test(joinedPl), false);
+  assert.equal(/window\.ads/i.test(joinedPl), false);
+  assert.ok(joinedPl.includes('FC Barcelona oficjalnie potwierdziła przedłużenie umowy'));
+  assert.ok(joinedPl.includes('przewodzi klasyfikacji strzelców La Ligi'));
+
+  // Mock BBC Sport English HTML with JSON-LD + ads/newsletter clutter
+  const bbcMockHtml = `
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@type": "NewsArticle",
+            "headline": "Arsenal agree deal to sign Bundesliga midfielder",
+            "author": { "@type": "Person", "name": "David Ornstein" },
+            "image": { "@type": "ImageObject", "url": "https://ichef.bbci.co.uk/sport/1024/arsenal.jpg" },
+            "articleBody": "Arsenal have reached a full agreement to sign the German international midfielder ahead of the summer window.\\n\\nMikel Arteta identified the 23-year-old as his top midfield priority following detailed scouting across the Bundesliga campaign.\\n\\nThe Gunners will pay an initial fee of £55m with performance-related add-ons tied to Champions League qualification."
+          }
+        </script>
+      </head>
+      <body>
+        <article>
+          <div data-component="text-block">
+            <p>Arsenal have reached a full agreement to sign the German international midfielder ahead of the summer window.</p>
+          </div>
+          <div class="promo-newsletter">
+            <p>Sign up to our newsletter for daily Premier League transfer alerts and match analysis.</p>
+          </div>
+          <div data-component="text-block">
+            <p>Mikel Arteta identified the 23-year-old as his top midfield priority following detailed scouting across the Bundesliga campaign.</p>
+            <p>Follow us on Twitter and Instagram for live updates.</p>
+            <p>The Gunners will pay an initial fee of £55m with performance-related add-ons tied to Champions League qualification.</p>
+          </div>
+        </article>
+      </body>
+    </html>
+  `;
+
+  const enResult = extractCleanArticleFromHtml(
+    bbcMockHtml,
+    'https://www.bbc.com/sport/football/articles/c123456'
+  );
+  assert.ok(enResult.paragraphs.length >= 3);
+  assert.equal(enResult.author, 'David Ornstein');
+  assert.equal(enResult.hdImage, 'https://ichef.bbci.co.uk/sport/1024/arsenal.jpg');
+  assert.equal(isExtractedArticlePolish(enResult.paragraphs), false);
+
+  const joinedEn = enResult.paragraphs.join('\n');
+  assert.equal(joinedEn.includes('<'), false);
+  assert.equal(joinedEn.includes('>'), false);
+  assert.equal(/sign up to our newsletter/i.test(joinedEn), false);
+  assert.equal(/follow us on/i.test(joinedEn), false);
+  assert.ok(joinedEn.includes('Mikel Arteta identified the 23-year-old'));
+
+  // SSRF Guard check: private IPs, localhost, and cloud metadata endpoints must be rejected with 400
+  for (const blockedUrl of [
+    'http://127.0.0.1/admin',
+    'http://localhost:3000/secret',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.1/internal',
+    'file:///etc/passwd',
+  ]) {
+    const blocked = await handleArticleExtract(blockedUrl);
+    assert.equal(blocked.status, 400, `Expected SSRF block 400 for ${blockedUrl}`);
+    assert.equal(blocked.payload.ok, false);
+  }
+
+  // Verify Gemini Editorial Studio was completely removed from ArticleReaderModal and TikTok badge has no '@'
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const modalSource = fs.readFileSync(
+    path.join(repoRoot, 'src/components/modals/ArticleReaderModal.tsx'),
+    'utf8'
+  );
+  const socialBarSource = fs.readFileSync(
+    path.join(repoRoot, 'src/components/SocialLinksBar.tsx'),
+    'utf8'
+  );
+  assert.equal(modalSource.includes('Gemini Editorial Studio'), false);
+  assert.equal(modalSource.includes('deepArticleEngine'), false);
+  assert.equal(modalSource.includes('ai-editorial-rewrite-btn'), false);
+  assert.ok(modalSource.includes('/api/feeds/article?url='));
+  assert.ok(modalSource.includes('Co sądzisz o tym ruchu?'));
+  assert.equal(socialBarSource.includes("VELOGOAL_TIKTOK_HANDLE = 'velogoal6'"), true);
+});
+
 
 
 

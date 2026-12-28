@@ -8,6 +8,7 @@ import {
   handleEspnTeamSchedule,
   type ServerLeadersPayload,
 } from './_lib/espnFeed.js';
+import { handleArticleExtract } from './_lib/articleExtractor.js';
 import {
   handleBootstrapFeed,
   handleImageProxy,
@@ -146,6 +147,31 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         force || result.status !== 200 || !result.payload.ok
           ? 'no-store'
           : 'public, s-maxage=120, stale-while-revalidate=300'
+      );
+      res.status(result.status).json(result.payload);
+      return;
+    }
+
+    // 2b. SSRF-guarded full clean article extractor (auto-translates foreign articles to PL)
+    if (route === 'article') {
+      if (req.method && req.method !== 'GET') {
+        res.status(405).json({ ok: false, error: 'Method Not Allowed. Use GET.' });
+        return;
+      }
+      const rawUrl = getQueryParam(req, 'url');
+      const langParam = getQueryParam(req, 'lang').toLowerCase() === 'en' ? 'en' : 'pl';
+      const result = await handleArticleExtract(rawUrl, {
+        targetLang: langParam,
+        force,
+      });
+      const cacheable =
+        !force &&
+        result.status === 200 &&
+        result.payload.ok &&
+        result.payload.paragraphs.length >= 2;
+      res.setHeader(
+        'Cache-Control',
+        cacheable ? 'public, s-maxage=1800, stale-while-revalidate=3600' : 'no-store'
       );
       res.status(result.status).json(result.payload);
       return;

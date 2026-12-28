@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertTriangle,
   ArrowRight,
   Award,
   Bookmark,
@@ -11,9 +10,7 @@ import {
   ExternalLink,
   Eye,
   Link2,
-  Loader2,
   Moon,
-  RefreshCw,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -25,11 +22,6 @@ import type { GroundedSource } from '../../utils/liveDataParser';
 import { CLUBS_BY_ID, LEAGUES_BY_ID } from '../../data/catalog';
 import { TRANSLATIONS } from '../../data/translations';
 import { SocialLinksBar } from '../SocialLinksBar';
-import {
-  fetchDeepArticleExpansion,
-  readDeepArticleCache,
-  type DeepArticleExpansion,
-} from '../../../services/deepArticleEngine';
 import {
   extractQuickSummaryBullets,
   extractStrictTldrBullets,
@@ -47,9 +39,42 @@ import { isTransferStoryText } from '../../../services/transferParser';
 import { ClubCrest } from '../ClubCrest';
 import { MediaFrame } from '../MediaFrame';
 import { QuickFanPoll } from '../ui/QuickFanPoll';
-import { Shimmer } from '../ui/Skeletons';
 
 export type ReaderMode = 'summary' | 'deep';
+
+interface ExtractedBlock {
+  type: 'paragraph' | 'subheading' | 'quote';
+  text: string;
+}
+
+interface ExtractedArticlePayload {
+  ok: boolean;
+  lead?: string;
+  paragraphs: string[];
+  subheadings?: string[];
+  blocks?: ExtractedBlock[];
+  hdImage?: string;
+  author?: string;
+  readingMinutes?: number;
+  language?: 'pl' | 'foreign';
+  translated?: boolean;
+}
+
+// In-memory session cache so reopening the same article renders full text in 0ms
+const MAX_SESSION_ARTICLE_CACHE = 150;
+const extractedArticleSessionCache = new Map<string, ExtractedArticlePayload | null>();
+
+function setSessionArticleCache(key: string, value: ExtractedArticlePayload | null): void {
+  if (extractedArticleSessionCache.has(key)) {
+    extractedArticleSessionCache.delete(key);
+  } else if (extractedArticleSessionCache.size >= MAX_SESSION_ARTICLE_CACHE) {
+    const oldest = extractedArticleSessionCache.keys().next().value;
+    if (oldest !== undefined) {
+      extractedArticleSessionCache.delete(oldest);
+    }
+  }
+  extractedArticleSessionCache.set(key, value);
+}
 
 export interface ArticleReaderModalProps {
   article: NewsArticle | null;
@@ -88,11 +113,10 @@ export function ArticleReaderModal({
   const [readProgress, setReadProgress] = useState(0);
   const [nightMode, setNightMode] = useState<boolean>(() => readNightReadingPref());
 
-  // Optional on-demand AI journalistic rewrite (ONLY runs on explicit button click)
-  const [deepExpansion, setDeepExpansion] = useState<DeepArticleExpansion | null>(null);
-  const [isExpandingDeep, setIsExpandingDeep] = useState(false);
-  const [deepError, setDeepError] = useState<string | null>(null);
-  const [loadedFromCache, setLoadedFromCache] = useState(false);
+  // Instant background auto-fetch for full clean article text from source URL
+  const [extractedArticle, setExtractedArticle] = useState<ExtractedArticlePayload | null>(null);
+  const [isLoadingFullText, setIsLoadingFullText] = useState(false);
+  const [fullTextUnavailable, setFullTextUnavailable] = useState(false);
   const [justCopied, setJustCopied] = useState(false);
   const [justCopiedLink, setJustCopiedLink] = useState(false);
 
@@ -106,67 +130,78 @@ export function ArticleReaderModal({
     });
   }, []);
 
-  const triggerEditorialRewrite = useCallback(
-    async (targetArticle: NewsArticle, targetLang: Language, forceRefresh = false) => {
-      const cached = !forceRefresh
-        ? readDeepArticleCache(targetArticle.id, targetLang)
-        : null;
-      if (cached) {
-        setDeepExpansion(cached);
-        setLoadedFromCache(true);
-        setDeepError(null);
-        setIsExpandingDeep(false);
-        setMode('deep');
-        return;
-      }
-
-      setIsExpandingDeep(true);
-      setDeepError(null);
-      setLoadedFromCache(false);
-      setMode('deep');
-      try {
-        const leagueLabel = LEAGUES_BY_ID[targetArticle.leagueId]?.name[targetLang];
-        const expanded = await fetchDeepArticleExpansion(
-          targetArticle,
-          targetLang,
-          leagueLabel,
-          forceRefresh
-        );
-        setDeepExpansion(expanded);
-        setLoadedFromCache(false);
-      } catch (err) {
-        setDeepError(
-          err instanceof Error
-            ? err.message
-            : targetLang === 'pl'
-              ? 'Nie udało się przepisać artykułu w stylu dziennikarskim.'
-              : 'Unable to craft the editorial rewrite right now.'
-        );
-      } finally {
-        setIsExpandingDeep(false);
-      }
-    },
-    []
-  );
-
-  // Reset modal state on article or language change — ZERO automatic Gemini calls!
+  // Reset modal state & auto-fetch full clean article immediately on open (with AbortController + 0ms session cache)
   useEffect(() => {
     if (!article) return;
     setMode(initialMode);
     setReadProgress(0);
-    setDeepError(null);
     setJustCopied(false);
     setJustCopiedLink(false);
-
-    const cached = readDeepArticleCache(article.id, lang);
-    setDeepExpansion(cached);
-    setLoadedFromCache(Boolean(cached));
-    setIsExpandingDeep(false);
 
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [article?.id, lang, initialMode]);
+
+    const sourceUrl = (article.sourceUrl || '').trim();
+    if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) {
+      setExtractedArticle(null);
+      setIsLoadingFullText(false);
+      setFullTextUnavailable(true);
+      return;
+    }
+
+    const cacheKey = `${sourceUrl}::${lang}`;
+    if (extractedArticleSessionCache.has(cacheKey)) {
+      const hit = extractedArticleSessionCache.get(cacheKey) ?? null;
+      setExtractedArticle(hit);
+      setIsLoadingFullText(false);
+      setFullTextUnavailable(!hit);
+      return;
+    }
+
+    const controller = new AbortController();
+    setExtractedArticle(null);
+    setFullTextUnavailable(false);
+    setIsLoadingFullText(true);
+
+    const endpoint = `/api/feeds/article?url=${encodeURIComponent(sourceUrl)}&lang=${encodeURIComponent(lang)}`;
+
+    fetch(endpoint, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as ExtractedArticlePayload;
+        if (
+          data &&
+          data.ok &&
+          Array.isArray(data.paragraphs) &&
+          data.paragraphs.length >= 2
+        ) {
+          return data;
+        }
+        return null;
+      })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setSessionArticleCache(cacheKey, data);
+        setExtractedArticle(data);
+        setFullTextUnavailable(!data);
+        setIsLoadingFullText(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setExtractedArticle(null);
+        setFullTextUnavailable(true);
+        setIsLoadingFullText(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [article?.id, article?.sourceUrl, lang, initialMode]);
 
   // Escape key & body scroll lock
   useEffect(() => {
@@ -209,6 +244,17 @@ export function ArticleReaderModal({
           getArticleDisplaySummary(article, lang)
         ).trim();
         const editorialParagraphs = splitEditorialParagraphs(fullTranslatedProse);
+        const hasExtractedFullText = Boolean(
+          extractedArticle && extractedArticle.paragraphs.length >= 2
+        );
+        const extractedBlocks: ExtractedBlock[] = hasExtractedFullText
+          ? extractedArticle?.blocks && extractedArticle.blocks.length >= 2
+            ? extractedArticle.blocks
+            : (extractedArticle?.paragraphs ?? []).map((text) => ({
+                type: 'paragraph' as const,
+                text,
+              }))
+          : [];
         const isArticlePendingPl =
           lang === 'pl' &&
           isTranslating &&
@@ -217,26 +263,24 @@ export function ArticleReaderModal({
           article.sourceUrl && /^https?:\/\//i.test(article.sourceUrl)
         );
 
-        const sourcePillMap = new Map<string, GroundedSource>();
-        if (hasValidSourceUrl) {
-          sourcePillMap.set(article.sourceUrl, {
-            title: article.sourceHandle
-              ? `${article.sourceName} (${article.sourceHandle})`
-              : article.sourceName,
-            url: article.sourceUrl,
-          });
-        }
-        for (const src of deepExpansion?.verifiedSources ?? []) {
-          if (src?.url && !sourcePillMap.has(src.url)) {
-            sourcePillMap.set(src.url, src);
-          }
-        }
-        const verifiedSources = Array.from(sourcePillMap.values());
+        const verifiedSources: GroundedSource[] = hasValidSourceUrl
+          ? [
+              {
+                title: article.sourceHandle
+                  ? `${article.sourceName} (${article.sourceHandle})`
+                  : article.sourceName,
+                url: article.sourceUrl,
+              },
+            ]
+          : [];
 
-        const displayHeadline =
-          mode === 'deep' && deepExpansion?.headline
-            ? deepExpansion.headline
-            : getArticleDisplayTitle(article, lang);
+        const displayHeadline = getArticleDisplayTitle(article, lang);
+        const heroImageUrl =
+          article.useTacticalVisual && extractedArticle?.hdImage
+            ? extractedArticle.hdImage
+            : article.imageUrl;
+        const heroUseTactical =
+          article.useTacticalVisual && !extractedArticle?.hdImage;
 
         // Palette tokens — Warm Sepia-Obsidian (#12110E / #E6DFD3 / 18px) when Night Mode is ON
         const sheetClasses = nightMode
@@ -253,7 +297,7 @@ export function ArticleReaderModal({
 
         const bodyProseClasses = nightMode
           ? 'text-[18px] leading-[1.82] text-[#E6DFD3]'
-          : 'text-[16px] sm:text-[16.5px] leading-[1.78] text-[#2C2C2E] dark:text-[#D8D8DE]';
+          : 'text-[15.5px] sm:text-[16px] leading-relaxed text-[#2C2C2E] dark:text-[#D8D8DE]';
 
         const mutedTextClasses = nightMode
           ? 'text-[#B5AC9D]'
@@ -545,9 +589,9 @@ export function ArticleReaderModal({
                 {/* Hero Media */}
                 <div className="aspect-video w-full relative overflow-hidden bg-[#050507]">
                   <MediaFrame
-                    src={article.imageUrl}
+                    src={heroImageUrl}
                     alt={article.imageAlt[lang]}
-                    useTacticalVisual={article.useTacticalVisual}
+                    useTacticalVisual={heroUseTactical}
                     leagueId={article.leagueId}
                     leagueLabel={league?.name[lang]}
                     club={primaryClub}
@@ -595,8 +639,18 @@ export function ArticleReaderModal({
                       className={`inline-flex items-center gap-1 font-mono-num ${mutedTextClasses}`}
                     >
                       <Clock className="w-3 h-3" aria-hidden="true" />
-                      {deepExpansion?.readingMinutes ?? article.readingMinutes ?? 2} min
+                      {extractedArticle?.readingMinutes ?? article.readingMinutes ?? 2} min
                     </span>
+                    {extractedArticle?.author && (
+                      <>
+                        <span className="opacity-35" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className={`truncate max-w-[200px] ${mutedTextClasses}`}>
+                          {extractedArticle.author}
+                        </span>
+                      </>
+                    )}
                     {clubs.map((club) => (
                       <span
                         key={club.id}
@@ -669,16 +723,6 @@ export function ArticleReaderModal({
                         <span>{t.articleModal.tabFullDeepDive}</span>
                       </button>
                     </div>
-
-                    {loadedFromCache && deepExpansion && (
-                      <span
-                        className={`font-mono-num text-[11px] font-semibold ${
-                          nightMode ? 'text-[#D9A760]' : 'text-[#30D158]'
-                        }`}
-                      >
-                        {t.articleModal.aiEditorialBadge} · {t.articleModal.cachedLocallyBadge}
-                      </span>
-                    )}
                   </div>
 
                   {/* MODE 1: SZYBKI SKRÓT (10s) / QUICK SUMMARY — 100% ZERO-TOKEN PURE TEXT SPLITTING */}
@@ -757,198 +801,205 @@ export function ArticleReaderModal({
                     </div>
                   )}
 
-                  {/* MODE 2: PEŁNY ARTYKUŁ / FULL STORY — COMPLETE TRANSLATED RSS TEXT (ZERO TOKENS BY DEFAULT) */}
+                  {/* MODE 2: PEŁNY ARTYKUŁ / FULL STORY — INSTANT RSS LEAD + AUTO-FETCHED FULL CLEAN SOURCE TEXT */}
                   {mode === 'deep' && (
-                    <div data-testid="reader-deep-panel" className="space-y-6">
-                      {isExpandingDeep && (
-                        <div
-                          data-testid="deep-article-loading"
-                          aria-busy="true"
-                          aria-label={t.articleModal.deepLoadingTitle}
-                          className={`rounded-[22px] border p-6 space-y-5 ${cardSurfaceClasses}`}
-                        >
-                          <span className="sr-only">{t.articleModal.deepLoadingTitle}</span>
-                          <div className="flex items-center justify-between gap-3">
-                            <Shimmer className="h-3.5 w-48 rounded-full" />
-                            <Shimmer className="h-5 w-20 rounded-full" />
-                          </div>
-                          {[0, 1, 2].map((idx) => (
-                            <div key={idx} className="space-y-2.5">
-                              <Shimmer className="h-4 w-44 rounded-lg" />
-                              <Shimmer className="h-3.5 w-full rounded-lg" />
-                              <Shimmer className="h-3.5 w-11/12 rounded-lg" />
-                              <Shimmer className="h-3.5 w-3/4 rounded-lg" />
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {deepError && !isExpandingDeep && (
-                        <div
-                          role="alert"
-                          className="rounded-[20px] bg-[#FF375F]/[0.10] border border-[#FF375F]/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        >
-                          <div className="flex items-start gap-2.5 text-xs text-[#D70039] dark:text-[#FF6482] min-w-0">
-                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                            <span className="leading-relaxed break-words">{deepError}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void triggerEditorialRewrite(article, lang, true)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
-                          >
-                            <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                            <span>{t.articleModal.retryDeepBtn}</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* If user explicitly generated & cached an AI Editorial Rewrite, render its 4 magazine sections */}
-                      {deepExpansion && !isExpandingDeep ? (
-                        <div className="space-y-6">
+                    <div data-testid="reader-deep-panel" className="space-y-5">
+                      <article
+                        data-testid="reader-full-translated-body"
+                        className="space-y-4 max-w-[68ch]"
+                      >
+                        {strictTldrBullets.length >= 2 && (
                           <div
-                            className={`rounded-[20px] border px-5 py-4 ${
-                              nightMode
-                                ? 'bg-[#D9A760]/[0.10] border-[#D9A760]/30'
-                                : 'bg-[#FFB340]/[0.10] dark:bg-[#FFB340]/[0.08] border-[#FFB340]/30'
-                            }`}
+                            data-testid="reader-tldr-15s-box"
+                            className={`rounded-[20px] border p-4 sm:p-5 space-y-3 backdrop-blur-xl ${cardSurfaceClasses}`}
                           >
-                            <div
-                              className={`text-[11px] font-bold uppercase tracking-[0.08em] ${
-                                nightMode ? 'text-[#E6C792]' : 'text-[#7A4B00] dark:text-[#FFB340]'
-                              }`}
-                            >
-                              {t.articleModal.verdictLabel}
-                            </div>
-                            <p className={`font-semibold mt-1 ${bodyProseClasses}`}>
-                              {deepExpansion.bottomLineVerdict}
-                            </p>
-                          </div>
-
-                          <div className="space-y-6">
-                            {deepExpansion.sections.map((section, idx) => (
-                              <section
-                                key={section.id}
-                                data-testid={`deep-section-${section.id}`}
-                                className={`space-y-2.5 pb-5 border-b last:border-b-0 last:pb-0 ${dividerClasses}`}
-                              >
-                                <div className="flex items-center gap-2.5">
-                                  <span
-                                    className={`font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                                      nightMode
-                                        ? 'bg-[#D9A760]/18 text-[#E6C792]'
-                                        : 'bg-[#0A84FF]/14 text-[#0A84FF]'
-                                    }`}
-                                  >
-                                    0{idx + 1}
-                                  </span>
-                                  <h3
-                                    className={`font-display font-bold text-lg sm:text-xl tracking-[-0.02em] ${headlineClasses}`}
-                                  >
-                                    {section.heading}
-                                  </h3>
-                                </div>
-                                <p className={`break-words ${bodyProseClasses}`}>
-                                  {section.body}
-                                </p>
-                              </section>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        !isExpandingDeep && (
-                          /* Default Zero-Token Full Story: Complete Translated RSS Article Typography */
-                          <article
-                            data-testid="reader-full-translated-body"
-                            className="space-y-5 max-w-[68ch]"
-                          >
-                            {strictTldrBullets.length >= 2 && (
-                              <div
-                                data-testid="reader-tldr-15s-box"
-                                className={`rounded-[20px] border p-4 sm:p-5 space-y-3 backdrop-blur-xl ${cardSurfaceClasses}`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span
-                                    className={`inline-flex items-center gap-1.5 font-display font-bold text-[11px] uppercase tracking-[0.08em] ${
-                                      nightMode
-                                        ? 'text-[#E6C792]'
-                                        : 'text-[#0066CC] dark:text-[#5AC8FA]'
-                                    }`}
-                                  >
-                                    <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <span>
-                                      {lang === 'pl' ? 'W skrócie (15 sek.)' : 'In brief (15 sec)'}
-                                    </span>
-                                  </span>
-                                  <span
-                                    className={`font-mono-num text-[10px] font-semibold ${mutedTextClasses}`}
-                                  >
-                                    {strictTldrBullets.length}{' '}
-                                    {lang === 'pl' ? 'punkty' : 'points'}
-                                  </span>
-                                </div>
-                                <ul className="space-y-2.5">
-                                  {strictTldrBullets.map((bullet, bIdx) => (
-                                    <li
-                                      key={`tldr-${bIdx}-${bullet.slice(0, 20)}`}
-                                      className={`flex items-start gap-2.5 text-[13.5px] sm:text-[14px] leading-[1.55] ${
-                                        nightMode
-                                          ? 'text-[#E6DFD3]'
-                                          : 'text-[#1D1D1F] dark:text-[#E4E4E7]'
-                                      }`}
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${
-                                          nightMode ? 'bg-[#D9A760]' : 'bg-[#0A84FF]'
-                                        }`}
-                                      />
-                                      <span className="min-w-0 break-words">{bullet}</span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {editorialParagraphs.map((paragraph, idx) => (
-                              <p
-                                key={`${article.id}-p-${idx}`}
-                                className={`break-words ${bodyProseClasses} ${
-                                  idx === 0 ? 'font-medium' : ''
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-display font-bold text-[11px] uppercase tracking-[0.08em] ${
+                                  nightMode
+                                    ? 'text-[#E6C792]'
+                                    : 'text-[#0066CC] dark:text-[#5AC8FA]'
                                 }`}
                               >
-                                {paragraph}
-                              </p>
-                            ))}
-
-                            {/* Prominent Button to Read Original Source */}
-                            {hasValidSourceUrl && (
-                              <div className="pt-2">
-                                <a
-                                  href={article.sourceUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  data-testid="full-story-original-source-btn"
-                                  className={`inline-flex items-center gap-2 px-5 py-3 rounded-full text-sm font-semibold transition-all ${
+                                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {lang === 'pl' ? 'W skrócie (15 sek.)' : 'In brief (15 sec)'}
+                                </span>
+                              </span>
+                              <span
+                                className={`font-mono-num text-[10px] font-semibold ${mutedTextClasses}`}
+                              >
+                                {strictTldrBullets.length}{' '}
+                                {lang === 'pl' ? 'punkty' : 'points'}
+                              </span>
+                            </div>
+                            <ul className="space-y-2.5">
+                              {strictTldrBullets.map((bullet, bIdx) => (
+                                <li
+                                  key={`tldr-${bIdx}-${bullet.slice(0, 20)}`}
+                                  className={`flex items-start gap-2.5 text-[13.5px] sm:text-[14px] leading-[1.55] ${
                                     nightMode
-                                      ? 'bg-[#D9A760] hover:bg-[#E6C792] text-[#12110E]'
-                                      : 'bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)]'
+                                      ? 'text-[#E6DFD3]'
+                                      : 'text-[#1D1D1F] dark:text-[#E4E4E7]'
                                   }`}
                                 >
-                                  <span>
-                                    {t.articleModal.readOriginalBtn} · {article.sourceName}
-                                  </span>
-                                  <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                </a>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${
+                                      nightMode ? 'bg-[#D9A760]' : 'bg-[#0A84FF]'
+                                    }`}
+                                  />
+                                  <span className="min-w-0 break-words">{bullet}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {hasExtractedFullText ? (
+                          <div
+                            data-testid="extracted-full-article-body"
+                            className="space-y-4 leading-relaxed text-[15.5px] sm:text-[16px]"
+                          >
+                            {extractedArticle?.lead && (
+                              <p className={`break-words font-medium ${bodyProseClasses}`}>
+                                {extractedArticle.lead}
+                              </p>
+                            )}
+
+                            {extractedBlocks.map((block, idx) => {
+                              if (block.type === 'subheading') {
+                                return (
+                                  <h3
+                                    key={`${article.id}-h-${idx}`}
+                                    className={`font-display font-bold text-lg sm:text-xl leading-snug tracking-[-0.02em] pt-2 break-words ${headlineClasses}`}
+                                  >
+                                    {block.text}
+                                  </h3>
+                                );
+                              }
+
+                              if (block.type === 'quote') {
+                                return (
+                                  <blockquote
+                                    key={`${article.id}-q-${idx}`}
+                                    className={`border-l-2 pl-4 py-1 italic break-words ${
+                                      nightMode
+                                        ? 'border-[#D9A760]/60 text-[#E6DFD3]/95'
+                                        : 'border-[#0A84FF]/70 text-[#2C2C2E] dark:text-[#E4E4E7]'
+                                    } ${bodyProseClasses}`}
+                                  >
+                                    {block.text}
+                                  </blockquote>
+                                );
+                              }
+
+                              return (
+                                <p
+                                  key={`${article.id}-ep-${idx}`}
+                                  className={`break-words ${bodyProseClasses} ${
+                                    idx === 0 && !extractedArticle?.lead ? 'font-medium' : ''
+                                  }`}
+                                >
+                                  {block.text}
+                                </p>
+                              );
+                            })}
+
+                            {/* Crisp Automatic Source Attribution Note */}
+                            <p
+                              data-testid="full-article-attribution"
+                              className={`text-xs pt-2 border-t ${dividerClasses} ${mutedTextClasses}`}
+                            >
+                              {lang === 'pl'
+                                ? `Pełna treść pobrana automatycznie ze źródła: ${article.sourceName}`
+                                : `Full text fetched automatically from source: ${article.sourceName}`}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {/* Immediate RSS lead & summary (zero blank screen while full article loads or on paywall fallback) */}
+                            <div className="space-y-4 leading-relaxed text-[15.5px] sm:text-[16px]">
+                              {editorialParagraphs.map((paragraph, idx) => (
+                                <p
+                                  key={`${article.id}-p-${idx}`}
+                                  className={`break-words ${bodyProseClasses} ${
+                                    idx === 0 ? 'font-medium' : ''
+                                  }`}
+                                >
+                                  {paragraph}
+                                </p>
+                              ))}
+                            </div>
+
+                            {/* 3 subtle pulsing dark-glass text-line skeletons while full text loads */}
+                            {isLoadingFullText && (
+                              <div
+                                data-testid="full-article-skeleton"
+                                aria-busy="true"
+                                className="space-y-3 pt-1"
+                              >
+                                <span className="sr-only">
+                                  {lang === 'pl'
+                                    ? 'Pobieranie pełnej treści artykułu…'
+                                    : 'Loading full article text…'}
+                                </span>
+                                <div
+                                  className={`h-4 w-full rounded-full animate-pulse ${
+                                    nightMode
+                                      ? 'bg-[#E6DFD3]/[0.10]'
+                                      : 'bg-black/[0.07] dark:bg-white/[0.08]'
+                                  }`}
+                                />
+                                <div
+                                  className={`h-4 w-[91%] rounded-full animate-pulse ${
+                                    nightMode
+                                      ? 'bg-[#E6DFD3]/[0.08]'
+                                      : 'bg-black/[0.06] dark:bg-white/[0.07]'
+                                  }`}
+                                />
+                                <div
+                                  className={`h-4 w-[74%] rounded-full animate-pulse ${
+                                    nightMode
+                                      ? 'bg-[#E6DFD3]/[0.06]'
+                                      : 'bg-black/[0.05] dark:bg-white/[0.06]'
+                                  }`}
+                                />
                               </div>
                             )}
-                          </article>
-                        )
-                      )}
+                          </>
+                        )}
+
+                        {/* Prominent Button to Read Original Source (adapts cleanly on fallback) */}
+                        {hasValidSourceUrl && (
+                          <div className="pt-2">
+                            <a
+                              href={article.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="full-story-original-source-btn"
+                              className={`inline-flex items-center gap-2 px-5 py-3 rounded-full text-sm font-semibold transition-all ${
+                                nightMode
+                                  ? 'bg-[#D9A760] hover:bg-[#E6C792] text-[#12110E]'
+                                  : 'bg-[#0A84FF] hover:bg-[#0071E3] text-white shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)]'
+                              }`}
+                            >
+                              <span>
+                                {!hasExtractedFullText && fullTextUnavailable
+                                  ? lang === 'pl'
+                                    ? `Przeczytaj całość bezpośrednio na ${article.sourceName} ↗`
+                                    : `Read full story directly on ${article.sourceName} ↗`
+                                  : `${t.articleModal.readOriginalBtn} · ${article.sourceName}`}
+                              </span>
+                              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            </a>
+                          </div>
+                        )}
+                      </article>
                     </div>
                   )}
 
-                  {/* Bottom Editorial Action Zone: Transfer Fan Poll + Verified Sources + ONE Optional On-Demand AI Journalistic Rewrite + Studio */}
+                  {/* Bottom Editorial Action Zone: Transfer Fan Poll + Verified Sources + Studio IG/TT */}
                   <div className={`pt-6 border-t space-y-5 ${dividerClasses}`}>
                     {/* 1-Click Fan Sentiment Poll — strictly for transfer articles */}
                     {(article.category === 'transfer' ||
@@ -988,59 +1039,6 @@ export function ArticleReaderModal({
                         ]}
                       />
                     )}
-
-                    {/* ONE Optional On-Demand AI Rewrite Button (strictly user-triggered, cached in localStorage) */}
-                    <div
-                      className={`rounded-[20px] border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardSurfaceClasses}`}
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <div
-                          className={`text-xs font-bold ${
-                            nightMode ? 'text-[#E6C792]' : 'text-[#9A5B00] dark:text-[#FFB340]'
-                          }`}
-                        >
-                          {deepExpansion
-                            ? t.articleModal.aiEditorialBadge
-                            : 'Gemini Editorial Studio'}
-                        </div>
-                        <p className={`text-xs ${mutedTextClasses}`}>
-                          {lang === 'pl'
-                            ? 'Opcjonalne rozwinięcie w 4 sekcjach dziennikarskich — uruchamiane wyłącznie na kliknięcie i zapisywane lokalnie.'
-                            : 'Optional 4-section long-form editorial rewrite — runs only when clicked and caches locally.'}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        data-testid="ai-editorial-rewrite-btn"
-                        disabled={isExpandingDeep}
-                        onClick={() =>
-                          void triggerEditorialRewrite(
-                            article,
-                            lang,
-                            Boolean(deepExpansion)
-                          )
-                        }
-                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shrink-0 whitespace-nowrap ${
-                          nightMode
-                            ? 'bg-[#D9A760]/20 hover:bg-[#D9A760] border border-[#D9A760]/45 text-[#F2D39F] hover:text-[#12110E]'
-                            : 'bg-[#FFB340]/16 hover:bg-[#FFB340] border border-[#FFB340]/45 text-[#7A4B00] dark:text-[#FFB340] hover:text-[#050507]'
-                        }`}
-                      >
-                        {isExpandingDeep ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                        )}
-                        <span>
-                          {isExpandingDeep
-                            ? t.articleModal.aiEditorialRewritingBtn
-                            : deepExpansion
-                              ? t.articleModal.regenerateDeepBtn
-                              : t.articleModal.aiEditorialRewriteBtn}
-                        </span>
-                      </button>
-                    </div>
 
                     {/* Footer Row: Verified Source Links + Studio IG/TT */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

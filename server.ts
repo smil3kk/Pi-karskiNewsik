@@ -19,6 +19,7 @@ import {
   DEEP_ARTICLE_JSON_SCHEMA,
   normalizeDeepArticleResponse,
 } from './services/deepArticleEngine';
+import { handleArticleExtract } from './api/_lib/articleExtractor';
 import { handleEspnLeaders } from './api/_lib/espnFeed';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -810,6 +811,30 @@ async function startServer() {
     { fetchedAt: number; payload: { ok: boolean; xml?: string; rss2jsonItems?: unknown[] } }
   >();
   const RSS_RELAY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  app.get('/api/feeds/article', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const langParam =
+      typeof req.query.lang === 'string' && req.query.lang.trim().toLowerCase() === 'en'
+        ? 'en'
+        : 'pl';
+    const force = req.query.force === '1';
+
+    const result = await handleArticleExtract(rawUrl, {
+      targetLang: langParam,
+      force,
+    });
+    const cacheable =
+      !force &&
+      result.status === 200 &&
+      result.payload.ok &&
+      result.payload.paragraphs.length >= 2;
+    res.setHeader(
+      'Cache-Control',
+      cacheable ? 'public, s-maxage=1800, stale-while-revalidate=3600' : 'no-store'
+    );
+    res.status(result.status).json(result.payload);
+  });
 
   app.get('/api/feeds/rss', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
