@@ -2615,6 +2615,254 @@ test('Games Engine Overhaul: historical club-to-league matching, 3 difficulty Gr
   }
 });
 
+test('Deep Games Fix: ban Tier-3 niche clubs from Daily/Easy/Medium Grid & Bingo (30 seeds), enforce solvability floors, real ESPN league logos, zero orphan clubs, WC x La Liga & api <= 9', async () => {
+  const [playersMod, gridMod, bingoMod, leagueBadgeMod] = await Promise.all([
+    import('../data/gamesPlayers.ts'),
+    import('../components/games/futbolGridEngine.ts'),
+    import('../components/games/futbolBingoEngine.ts'),
+    import('../components/games/ui/LeagueBadge.tsx'),
+  ]);
+
+  // 1. Club tiers in CLUB_METADATA & ZERO orphan clubIds anywhere in GAMES_PLAYERS
+  const tier1Expected = [
+    'real_madrid', 'barcelona', 'atletico', 'bayern', 'dortmund',
+    'man_city', 'arsenal', 'liverpool', 'chelsea', 'man_utd', 'tottenham',
+    'inter', 'ac_milan', 'juventus', 'napoli', 'roma', 'psg',
+  ];
+  for (const id of tier1Expected) {
+    assert.equal(playersMod.CLUB_METADATA[id]?.tier, 1, `Expected ${id} to be Tier 1`);
+  }
+
+  const tier2Expected = [
+    'leverkusen', 'rb_leipzig', 'sevilla', 'valencia', 'villarreal',
+    'newcastle', 'aston_villa', 'ajax', 'benfica', 'porto',
+    'monaco', 'lyon', 'marseille', 'lech', 'legia',
+  ];
+  for (const id of tier2Expected) {
+    assert.equal(playersMod.CLUB_METADATA[id]?.tier, 2, `Expected ${id} to be Tier 2`);
+  }
+
+  const bannedTier3Clubs = new Set([
+    'besiktas', 'celtic', 'rangers', 'galatasaray', 'fenerbahce',
+    'sporting', 'psv', 'al_nassr', 'inter_miami',
+  ]);
+  for (const id of bannedTier3Clubs) {
+    assert.equal(playersMod.CLUB_METADATA[id]?.tier, 3, `Expected ${id} to be Tier 3`);
+  }
+
+  for (const player of playersMod.GAMES_PLAYERS) {
+    for (const clubId of player.clubs) {
+      const meta = playersMod.CLUB_METADATA[clubId];
+      assert.ok(meta, `Orphan clubId "${clubId}" on player ${player.id} missing from CLUB_METADATA`);
+      assert.ok(
+        typeof meta.league === 'string' && meta.league.trim().length > 1,
+        `CLUB_METADATA["${clubId}"] must have a valid league`
+      );
+      assert.ok(
+        meta.tier === 1 || meta.tier === 2 || meta.tier === 3,
+        `CLUB_METADATA["${clubId}"] must have tier 1 | 2 | 3`
+      );
+    }
+  }
+
+  // 2. Across 30 different date seeds: NO Tier-3/niche club on Daily/Easy/Medium Grid or Bingo, strict solvability floors, zero redundant pairs
+  for (let day = 1; day <= 30; day += 1) {
+    const dateKey = `2026-10-${String(day).padStart(2, '0')}`;
+
+    // Daily (default medium on date seed)
+    const dailyGrid = gridMod.generateFutbolGridBoard(`${dateKey}:grid`, 'medium');
+    for (const crit of [...dailyGrid.rows, ...dailyGrid.cols]) {
+      assert.ok(crit.subLabelPl.length > 0 && crit.subLabelEn.length > 0);
+      if (crit.type === 'trophy' && crit.value === 'ucl') {
+        assert.equal(crit.labelPl, 'Wygrał LM');
+        assert.equal(crit.subLabelPl, 'Trofeum');
+      }
+      if (crit.type === 'club') {
+        assert.equal(
+          playersMod.getClubTier(crit.value),
+          1,
+          `Daily Grid ${dateKey} must only use Tier-1 clubs, got ${crit.value}`
+        );
+        assert.equal(bannedTier3Clubs.has(crit.value), false);
+      }
+    }
+    for (let r = 0; r < 3; r += 1) {
+      for (let c = 0; c < 3; c += 1) {
+        assert.equal(gridMod.isRedundantPair(dailyGrid.rows[r], dailyGrid.cols[c]), false);
+        const matches = gridMod.getMatchingPlayersForCell(dailyGrid.rows[r], dailyGrid.cols[c]);
+        const recognizable = matches.filter((p) => p.popularityTier <= 2);
+        assert.ok(
+          recognizable.length >= 5,
+          `Daily Grid ${dateKey} cell (${r},${c}) must have >= 5 recognizable players, got ${recognizable.length}`
+        );
+      }
+    }
+
+    // Easy
+    const easyGrid = gridMod.generateFutbolGridBoard(`${dateKey}:grid`, 'easy');
+    for (const crit of [...easyGrid.rows, ...easyGrid.cols]) {
+      if (crit.type === 'club') {
+        assert.equal(playersMod.getClubTier(crit.value), 1);
+      }
+    }
+    for (const list of easyGrid.cellCandidates) {
+      assert.ok(list.filter((p) => p.popularityTier <= 2).length >= 5);
+    }
+
+    // Medium (unlimited)
+    const medGrid = gridMod.generateFutbolGridBoard(`unlimited:reg-${day}:grid`, 'medium');
+    for (const crit of [...medGrid.rows, ...medGrid.cols]) {
+      if (crit.type === 'club') {
+        assert.ok(
+          playersMod.getClubTier(crit.value) <= 2,
+          `Medium Grid must never include Tier-3 club ${crit.value}`
+        );
+        assert.equal(bannedTier3Clubs.has(crit.value), false);
+      }
+    }
+    for (const list of medGrid.cellCandidates) {
+      assert.ok(list.length >= 4, `Medium Grid cell must have >= 4 players, got ${list.length}`);
+    }
+
+    // Hard
+    const hardGrid = gridMod.generateFutbolGridBoard(`${dateKey}:grid`, 'hard');
+    for (const list of hardGrid.cellCandidates) {
+      assert.ok(list.length >= 3, `Hard Grid cell must have >= 3 players, got ${list.length}`);
+    }
+
+    // Bingo Daily, Easy & Medium: zero Tier-3 clubs
+    for (const [bSeed, bDiff] of [
+      [`${dateKey}:bingo`, 'medium'],
+      [`${dateKey}:bingo`, 'easy'],
+      [`unlimited:reg-${day}:bingo`, 'medium'],
+    ] as const) {
+      const session = bingoMod.generateBingoSession(bSeed, bDiff);
+      for (const sq of session.squares) {
+        assert.ok(sq.subLabelPl.length > 0 && sq.subLabelEn.length > 0);
+        if (sq.kind === 'club') {
+          assert.ok(
+            playersMod.getClubTier(sq.value) <= 2,
+            `Bingo (${bSeed}/${bDiff}) must never include Tier-3 club ${sq.value}`
+          );
+          assert.equal(bannedTier3Clubs.has(sq.value), false);
+        }
+      }
+    }
+  }
+
+  // 3. Factual DB accuracy: Mistrz Świata x La Liga (>= 10 real players) & PSG 2025 UCL & Musiala fix
+  const wcLaLigaMatches = playersMod.GAMES_PLAYERS.filter(
+    (p) =>
+      playersMod.playerMatchesCriterion(p, { type: 'trophy', value: 'world_cup' }) &&
+      playersMod.playerMatchesCriterion(p, { type: 'league', value: 'La Liga' })
+  );
+  assert.ok(
+    wcLaLigaMatches.length >= 10,
+    `Expected >= 10 real players for Mistrz Świata x La Liga, got ${wcLaLigaMatches.length}`
+  );
+  const wcLaLigaIds = new Set(wcLaLigaMatches.map((p) => p.id));
+  for (const id of [
+    'lionel_messi',
+    'antoine_griezmann',
+    'sergio_ramos',
+    'andres_iniesta',
+    'xavi_hernandez',
+    'toni_kroos',
+    'kylian_mbappe',
+    'julian_alvarez',
+  ]) {
+    assert.ok(wcLaLigaIds.has(id), `Expected ${id} in Mistrz Świata x La Liga`);
+  }
+  assert.equal(wcLaLigaIds.has('luka_modric'), false, 'Modrić did not win World Cup');
+  assert.equal(wcLaLigaIds.has('pau_cubarsi'), false, 'Pau Cubarsí did not win World Cup');
+  assert.equal(playersMod.GAMES_PLAYERS_BY_ID['jordi_alba']?.trophies.includes('world_cup'), false);
+  assert.equal(playersMod.GAMES_PLAYERS_BY_ID['ousmane_dembele']?.trophies.includes('ucl'), true);
+  assert.equal(playersMod.GAMES_PLAYERS_BY_ID['ousmane_dembele']?.trophies.includes('ballon_dor'), true);
+  assert.equal(playersMod.GAMES_PLAYERS_BY_ID['gianluigi_donnarumma']?.trophies.includes('ucl'), true);
+  assert.equal(playersMod.GAMES_PLAYERS_BY_ID['jamal_musiala']?.trophies.includes('ucl'), false);
+
+  // 4. Crystal-clear Polish mismatch explanation showing BOTH criteria with ✓ and ✗
+  const cubarsi = playersMod.GAMES_PLAYERS_BY_ID['pau_cubarsi'];
+  assert.ok(cubarsi);
+  const mismatch = gridMod.explainGridMismatch(
+    cubarsi,
+    {
+      id: 'league:La Liga',
+      type: 'league',
+      value: 'La Liga',
+      labelPl: 'La Liga',
+      labelEn: 'La Liga',
+      subLabelPl: 'Grał w lidze',
+      subLabelEn: 'Played in league',
+      shortLabel: 'LL',
+      badge: 'LL',
+    },
+    {
+      id: 'trophy:world_cup',
+      type: 'trophy',
+      value: 'world_cup',
+      labelPl: 'Mistrz Świata',
+      labelEn: 'World Cup',
+      subLabelPl: 'Trofeum',
+      subLabelEn: 'Trophy',
+      shortLabel: 'Mistrz Świata',
+      badge: '🏆',
+    },
+    'pl'
+  );
+  assert.equal(
+    mismatch,
+    'Pau Cubarsí grał w La Liga (✓), ale nie zdobył trofeum: Mistrz Świata (✗).'
+  );
+
+  // 5. Real official ESPN League Logo URLs in LeagueBadge
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('Premier League'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/23.png'
+  );
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('La Liga'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/15.png'
+  );
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('Bundesliga'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/10.png'
+  );
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('Serie A'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/12.png'
+  );
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('Ligue 1'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/9.png'
+  );
+  assert.equal(
+    leagueBadgeMod.getLeagueLogoUrl('Ekstraklasa'),
+    'https://a.espncdn.com/i/leaguelogos/soccer/500/2197.png'
+  );
+
+  // 6. Non-_lib serverless function files in api/ remain strictly <= 9
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const collectApiFunctions = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '_lib') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...collectApiFunctions(full));
+      } else if (entry.name.endsWith('.ts') && entry.name !== 'tsconfig.json') {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  const apiFunctions = collectApiFunctions(path.join(repoRoot, 'api'));
+  assert.ok(
+    apiFunctions.length <= 9,
+    `Expected non-_lib serverless functions in api/ <= 9, found ${apiFunctions.length}`
+  );
+});
+
 
 
 

@@ -25,6 +25,8 @@ export type GameTrophyId =
 
 export type PopularityTier = 1 | 2 | 3;
 
+export type ClubTier = 1 | 2 | 3;
+
 export interface GamePlayerNationality {
   code: string;
   namePl: string;
@@ -70,6 +72,8 @@ export interface ClubMetadata extends GameClubMeta {
   primaryColor: string;
   secondaryColor: string;
   league: string;
+  /** 1 = Mega Club (Daily/Easy/Medium/Hard), 2 = Recognizable European Club (Medium/Hard), 3 = Niche/Regional (History/Hard-only) */
+  tier: ClubTier;
 }
 
 export const GAME_TROPHY_LABELS: Record<
@@ -177,10 +181,54 @@ export const NATION_METADATA = {
 
 export type NationCode = keyof typeof NATION_METADATA;
 
+export const TIER_1_CLUB_IDS: ReadonlySet<string> = new Set([
+  'real_madrid',
+  'barcelona',
+  'atletico',
+  'bayern',
+  'dortmund',
+  'man_city',
+  'arsenal',
+  'liverpool',
+  'chelsea',
+  'man_utd',
+  'tottenham',
+  'inter',
+  'ac_milan',
+  'juventus',
+  'napoli',
+  'roma',
+  'psg',
+]);
+
+export const TIER_2_CLUB_IDS: ReadonlySet<string> = new Set([
+  'leverkusen',
+  'rb_leipzig',
+  'sevilla',
+  'valencia',
+  'villarreal',
+  'newcastle',
+  'aston_villa',
+  'ajax',
+  'benfica',
+  'porto',
+  'monaco',
+  'lyon',
+  'marseille',
+  'lech',
+  'legia',
+]);
+
+function classifyClubTier(clubId: string): ClubTier {
+  if (TIER_1_CLUB_IDS.has(clubId)) return 1;
+  if (TIER_2_CLUB_IDS.has(clubId)) return 2;
+  return 3;
+}
+
 /**
- * 100+ rich canonical club metadata entries (verified ESPN team IDs, hex brand colors, leagues).
+ * 100+ rich canonical core club metadata entries (verified ESPN team IDs, hex brand colors, leagues).
  */
-export const CLUB_METADATA: Record<string, ClubMetadata> = {
+const CORE_CLUB_METADATA: Record<string, Omit<ClubMetadata, 'tier'>> = {
   // === PREMIER LEAGUE (22) ===
   arsenal: { id: 'arsenal', name: 'Arsenal FC', shortName: 'ARS', espnTeamId: 359, primaryColor: '#EF0107', secondaryColor: '#FFFFFF', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
   man_city: { id: 'man_city', name: 'Manchester City', shortName: 'MCI', espnTeamId: 382, primaryColor: '#6CABDD', secondaryColor: '#1C2C5B', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
@@ -592,7 +640,7 @@ const EXTRA_GAME_CLUBS: Record<string, GameClubMeta> = {
 };
 
 /**
- * Canonical club-to-league resolver covering all clubs in CLUB_METADATA and EXTRA_GAME_CLUBS.
+ * Canonical club-to-league resolver covering all clubs in CORE_CLUB_METADATA and EXTRA_GAME_CLUBS.
  */
 const FLAG_TO_DEFAULT_LEAGUE: Readonly<Record<string, string>> = {
   '🏴󠁧󠁢󠁥󠁮󠁧󠁿': 'Premier League',
@@ -627,6 +675,23 @@ const FLAG_TO_DEFAULT_LEAGUE: Readonly<Record<string, string>> = {
   '🇯🇵': 'J1 League',
   '🇰🇷': 'K League 1',
   '🇶🇦': 'Qatar Stars League',
+  '🇨🇾': 'Cyprus First Division',
+  '🇺🇾': 'Primera División (UY)',
+  '🇨🇳': 'Chinese Super League',
+  '🇨🇱': 'Primera División (CL)',
+  '🇨🇴': 'Categoría Primera A',
+  '🇵🇪': 'Primera División (PE)',
+  '🇵🇾': 'Primera División (PY)',
+  '🇦🇪': 'UAE Pro League',
+  '🇪🇨': 'LigaPro (EC)',
+  '🇧🇬': 'First League (BG)',
+  '🇦🇺': 'A-League',
+  '🇨🇷': 'Liga FPD',
+  '🇭🇺': 'NB I',
+  '🇬🇪': 'Erovnuli Liga',
+  '🇸🇰': 'Niké Liga',
+  '🇷🇴': 'SuperLiga (RO)',
+  '🇪🇬': 'Egyptian Premier League',
 };
 
 const LOWER_DIVISION_CLUB_OVERRIDES: Readonly<Record<string, string>> = {
@@ -642,31 +707,85 @@ const LOWER_DIVISION_CLUB_OVERRIDES: Readonly<Record<string, string>> = {
   ny_cosmos: 'NASL',
 };
 
+const EXTRA_CLUB_COLOR_PALETTE: readonly [string, string][] = [
+  ['#1D4ED8', '#FFFFFF'],
+  ['#DC2626', '#FFFFFF'],
+  ['#047857', '#FFFFFF'],
+  ['#B45309', '#FFFFFF'],
+  ['#6D28D9', '#FFFFFF'],
+  ['#0F766E', '#FFFFFF'],
+  ['#BE123C', '#FFFFFF'],
+  ['#1E3A8A', '#FACC15'],
+  ['#111827', '#F9FAFB'],
+  ['#0369A1', '#FFFFFF'],
+];
+
+function deriveExtraClubColors(clubId: string): [string, string] {
+  let hash = 0;
+  for (let i = 0; i < clubId.length; i += 1) {
+    hash = (hash * 31 + clubId.charCodeAt(i)) >>> 0;
+  }
+  return EXTRA_CLUB_COLOR_PALETTE[hash % EXTRA_CLUB_COLOR_PALETTE.length];
+}
+
+function resolveExtraClubLeague(club: GameClubMeta): string {
+  if (LOWER_DIVISION_CLUB_OVERRIDES[club.id]) {
+    return LOWER_DIVISION_CLUB_OVERRIDES[club.id];
+  }
+  return FLAG_TO_DEFAULT_LEAGUE[club.flag] ?? 'Inna liga';
+}
+
+/**
+ * Complete canonical Club Metadata covering EVERY club ID referenced anywhere in `GAMES_PLAYERS`.
+ * Every club has an exact `league`, brand colors, and `tier: 1 | 2 | 3` (zero orphan club IDs).
+ */
+export const CLUB_METADATA: Record<string, ClubMetadata> = {
+  ...Object.fromEntries(
+    Object.entries(EXTRA_GAME_CLUBS).map(([id, extra]) => {
+      const [primaryColor, secondaryColor] = deriveExtraClubColors(id);
+      return [
+        id,
+        {
+          id: extra.id,
+          name: extra.name,
+          shortName: extra.shortName,
+          flag: extra.flag,
+          primaryColor,
+          secondaryColor,
+          league: resolveExtraClubLeague(extra),
+          tier: classifyClubTier(id),
+        } satisfies ClubMetadata,
+      ];
+    })
+  ),
+  ...Object.fromEntries(
+    Object.entries(CORE_CLUB_METADATA).map(([id, core]) => [
+      id,
+      {
+        ...core,
+        tier: classifyClubTier(id),
+      } satisfies ClubMetadata,
+    ])
+  ),
+};
+
 export function getClubLeague(clubId: string): string | null {
-  const direct = CLUB_METADATA[clubId]?.league;
-  if (direct) return direct;
-  if (LOWER_DIVISION_CLUB_OVERRIDES[clubId]) {
-    return LOWER_DIVISION_CLUB_OVERRIDES[clubId];
-  }
-  const extra = EXTRA_GAME_CLUBS[clubId];
-  if (extra && FLAG_TO_DEFAULT_LEAGUE[extra.flag]) {
-    return FLAG_TO_DEFAULT_LEAGUE[extra.flag];
-  }
-  return null;
+  return CLUB_METADATA[clubId]?.league ?? null;
+}
+
+export function getClubTier(clubId: string): ClubTier {
+  return CLUB_METADATA[clubId]?.tier ?? 3;
 }
 
 /**
  * Unified canonical club lookup used by all 13 games.
  */
-export const GAME_CLUBS: Record<string, GameClubMeta> = {
-  ...EXTRA_GAME_CLUBS,
-  ...Object.fromEntries(
-    Object.entries(CLUB_METADATA).map(([id, m]) => [
-      id,
-      { id: m.id, name: m.name, shortName: m.shortName, flag: m.flag },
-    ])
-  ),
-};
+export const GAME_CLUBS: Record<string, GameClubMeta> = Object.fromEntries(
+  Object.entries(CLUB_METADATA).map(([id, m]) => [
+    id,
+    { id: m.id, name: m.name, shortName: m.shortName, flag: m.flag },
+  ])
+);
 
 export type CompactPlayerTuple = [
   id: string,
@@ -696,11 +815,11 @@ function inferPrimaryClub(clubs: string[], currentLeague: string): string {
   if (clubs.length === 0) return 'real_madrid';
   if (currentLeague !== 'Emerytura') {
     const last = clubs[clubs.length - 1];
-    if (CLUB_METADATA[last]) return last;
+    if (CORE_CLUB_METADATA[last]) return last;
   }
-  // Prefer the most iconic club in CLUB_METADATA from the player's career
+  // Prefer the most iconic core club from the player's career
   for (let i = clubs.length - 1; i >= 0; i -= 1) {
-    if (CLUB_METADATA[clubs[i]]) return clubs[i];
+    if (CORE_CLUB_METADATA[clubs[i]]) return clubs[i];
   }
   return clubs[clubs.length - 1];
 }
@@ -723,7 +842,7 @@ function inferPopularityTier(
   ) {
     return 1;
   }
-  const playedForEliteClub = clubs.some((c) => Boolean(CLUB_METADATA[c]));
+  const playedForEliteClub = clubs.some((c) => Boolean(CORE_CLUB_METADATA[c]));
   if (
     trophies.length >= 1 ||
     careerGoalsApprox >= 90 ||

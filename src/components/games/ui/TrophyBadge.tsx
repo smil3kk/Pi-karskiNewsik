@@ -12,17 +12,17 @@ export interface TrophyBadgeProps {
 }
 
 const SIZE_CLASSES: Record<TrophyBadgeSize, string> = {
-  xs: 'w-4 h-4',
-  sm: 'w-5 h-5',
-  md: 'w-7 h-7',
-  lg: 'w-9 h-9',
+  xs: 'w-4 h-4 p-[1px]',
+  sm: 'w-6 h-6 p-[2.5px]',
+  md: 'w-8 h-8 p-[3.5px]',
+  lg: 'w-11 h-11 p-1.5',
 };
 
 const PIXEL_DIMS: Record<TrophyBadgeSize, number> = {
   xs: 16,
-  sm: 20,
-  md: 28,
-  lg: 36,
+  sm: 24,
+  md: 32,
+  lg: 44,
 };
 
 const LABEL_CLASSES: Record<TrophyBadgeSize, string> = {
@@ -31,6 +31,14 @@ const LABEL_CLASSES: Record<TrophyBadgeSize, string> = {
   md: 'text-sm font-bold',
   lg: 'text-base font-bold',
 };
+
+const SILVER_TROPHIES = new Set<GameTrophyId>([
+  'ucl',
+  'euro',
+  'copa_america',
+  'premier_league',
+  'bundesliga',
+]);
 
 /**
  * Crisp inline metallic SVG icons (gold / silver / sky) for all 9 VeloGoal game trophies.
@@ -316,10 +324,15 @@ export const TrophyBadge: React.FC<TrophyBadgeProps> = ({
     }
   };
 
+  const isSilver = SILVER_TROPHIES.has(trophyId);
+  const medallionClass = isSilver
+    ? 'rounded-full bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 ring-1 ring-sky-300/45 shadow-[0_2px_8px_rgba(0,0,0,0.3)]'
+    : 'rounded-full bg-gradient-to-b from-amber-950/90 via-slate-900 to-slate-950 ring-1 ring-amber-400/50 shadow-[0_2px_8px_rgba(0,0,0,0.3)]';
+
   const iconNode = (
     <span
       data-testid={`trophy-badge-${trophyId}`}
-      className={`inline-flex items-center justify-center shrink-0 select-none ${SIZE_CLASSES[size]}`}
+      className={`inline-flex items-center justify-center shrink-0 select-none ${medallionClass} ${SIZE_CLASSES[size]}`}
       title={label}
       aria-label={showLabel ? undefined : label}
     >
@@ -327,19 +340,19 @@ export const TrophyBadge: React.FC<TrophyBadgeProps> = ({
         viewBox="0 0 32 32"
         width={dim}
         height={dim}
-        className="w-full h-full block drop-shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
+        className="w-full h-full block drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
         aria-hidden="true"
       >
         <defs>
           <linearGradient id={goldId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#FEF08A" />
-            <stop offset="48%" stopColor="#F59E0B" />
+            <stop offset="0%" stopColor="#FEF9C3" />
+            <stop offset="45%" stopColor="#FBBF24" />
             <stop offset="100%" stopColor="#B45309" />
           </linearGradient>
           <linearGradient id={silverId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#F8FAFC" />
-            <stop offset="50%" stopColor="#CBD5E1" />
-            <stop offset="100%" stopColor="#64748B" />
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="50%" stopColor="#E2E8F0" />
+            <stop offset="100%" stopColor="#94A3B8" />
           </linearGradient>
           <linearGradient id={skyId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#7DD3FC" />
@@ -347,7 +360,7 @@ export const TrophyBadge: React.FC<TrophyBadgeProps> = ({
             <stop offset="100%" stopColor="#0369A1" />
           </linearGradient>
           <linearGradient id={darkBaseId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#334155" />
+            <stop offset="0%" stopColor="#475569" />
             <stop offset="100%" stopColor="#0F172A" />
           </linearGradient>
         </defs>

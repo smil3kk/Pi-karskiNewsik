@@ -33,11 +33,11 @@ const PIXEL_DIMS: Record<ClubBadgeSize, number> = {
   lg: 44,
 };
 
-const DARK_BACKING_PADDING: Record<ClubBadgeSize, string> = {
-  xs: 'p-[1.5px] rounded-full',
-  sm: 'p-[2.5px] rounded-full',
-  md: 'p-[3px] rounded-full',
-  lg: 'p-[4px] rounded-full',
+const BADGE_PILL_PADDING: Record<ClubBadgeSize, string> = {
+  xs: 'p-[1.5px]',
+  sm: 'p-[2.5px]',
+  md: 'p-1',
+  lg: 'p-1.5',
 };
 
 const NAME_TEXT_CLASSES: Record<ClubBadgeSize, string> = {
@@ -49,7 +49,8 @@ const NAME_TEXT_CLASSES: Record<ClubBadgeSize, string> = {
 
 /**
  * Unified lazy-loaded Club Crest badge for VeloGoal Games Hub.
- * - Renders official transparent ESPN 500px club PNG via `espnTeamId`.
+ * - Renders official transparent ESPN 500px club PNG via `espnTeamId` inside a uniform
+ *   circular frosted pill (`bg-white/95 rounded-full`) for razor-sharp dark & light mode visibility.
  * - Tracks failed URLs in memory and renders a crisp custom-colored SVG Heraldic Shield
  *   (`primaryColor` + `secondaryColor` + 3-letter `shortName`) with zero broken image icons ever.
  */
@@ -79,11 +80,7 @@ export const ClubBadge: React.FC<ClubBadgeProps> = ({
     <span
       data-testid="club-badge-img"
       data-club-id={visual.id}
-      className={`relative inline-flex items-center justify-center shrink-0 select-none ${sizeClass} ${
-        visual.needsDarkBacking
-          ? `${DARK_BACKING_PADDING[size]} dark:bg-white/[0.92] dark:ring-1 dark:ring-white/25 dark:shadow-[0_2px_6px_rgba(0,0,0,0.35)]`
-          : ''
-      }`}
+      className={`relative inline-flex items-center justify-center shrink-0 select-none rounded-full bg-white/95 ring-1 ring-black/10 dark:ring-white/25 shadow-[0_2px_8px_rgba(0,0,0,0.22)] ${sizeClass} ${BADGE_PILL_PADDING[size]}`}
       title={visual.name}
     >
       <img
@@ -98,7 +95,7 @@ export const ClubBadge: React.FC<ClubBadgeProps> = ({
           markAssetUrlFailed(visual.logoUrl);
           setImgFailed(true);
         }}
-        className="w-full h-full object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]"
+        className="w-full h-full object-contain"
       />
     </span>
   ) : (

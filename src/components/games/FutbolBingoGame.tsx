@@ -68,8 +68,8 @@ interface PersistedDailyBingoState {
 
 function getDailyBingoKey(difficulty: GameDifficulty): string {
   return difficulty === 'medium'
-    ? 'vg_games_bingo_daily_v2'
-    : `vg_games_bingo_daily_v2_${difficulty}`;
+    ? 'vg_games_bingo_daily_v3'
+    : `vg_games_bingo_daily_v3_${difficulty}`;
 }
 
 function createEmptyBoard(): (FilledBingoSquare | null)[] {
@@ -201,6 +201,8 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     [todayKey, difficulty]
   );
 
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   const [deckIndex, setDeckIndex] = useState<number>(
     () => initialDaily?.deckIndex ?? 0
   );
@@ -220,11 +222,8 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
   const [mismatchText, setMismatchText] = useState<string | null>(null);
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       setWrongFlash(null);
       setMismatchText(null);
       if (mode === 'daily') {
@@ -240,8 +239,9 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         setFinishedEarly(false);
         setRecordedCompletion(false);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const evaluation = useMemo(() => evaluateBingoBoard(filled), [filled]);
   const isFullCard = evaluation.filledCount === 16;
@@ -269,9 +269,9 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     }
   }, [evaluation.completedLines.length, isFullCard, lang, onNotify]);
 
-  // Persist Daily progress & record completion in gamesEngine once game finishes
+  // Persist Daily progress & record completion in gamesEngine once game finishes (only when state matches activeStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -295,6 +295,8 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     } satisfies PersistedDailyBingoState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     deckIndex,
@@ -407,6 +409,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
       tier: evaluation.tier,
       linesCount: evaluation.completedLines.length,
       cardsUsed: deckIndex,
+      deckSize,
       lang,
     });
     await shareGameResult(shareText, onNotify, lang);
@@ -417,6 +420,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     evaluation.tier,
     evaluation.completedLines.length,
     deckIndex,
+    deckSize,
     lang,
     onNotify,
   ]);
@@ -697,8 +701,13 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                 ) : (
                   <>
                     {renderBingoCriterionBadge(criterion, lang)}
-                    <span className="font-display font-bold text-[10px] sm:text-xs leading-[1.15] text-[#1D1D1F] dark:text-[#F5F5F7] break-words w-full">
-                      {label}
+                    <span className="flex flex-col items-center w-full leading-tight">
+                      <span className="font-display font-extrabold text-[10px] sm:text-xs leading-[1.15] text-[#1D1D1F] dark:text-[#F5F5F7] break-words w-full">
+                        {label}
+                      </span>
+                      <span className="text-[8px] sm:text-[9px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D] mt-0.5 leading-none truncate max-w-full">
+                        {lang === 'pl' ? criterion.subLabelPl : criterion.subLabelEn}
+                      </span>
                     </span>
                   </>
                 )}

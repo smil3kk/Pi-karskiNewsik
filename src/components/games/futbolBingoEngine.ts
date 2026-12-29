@@ -7,6 +7,7 @@ import {
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
   GAMES_PLAYERS,
+  getClubTier,
   playerMatchesCriterion as canonicalPlayerMatchesCriterion,
   type GamePlayer,
   type GameTrophyId,
@@ -25,6 +26,8 @@ export interface BingoCriterion {
   value: string;
   labelPl: string;
   labelEn: string;
+  subLabelPl: string;
+  subLabelEn: string;
   badge: string;
 }
 
@@ -82,6 +85,8 @@ const SHORT_CLUB_LABELS: Record<string, string> = {
   tottenham: 'Tottenham',
   bayern: 'Bayern',
   dortmund: 'Dortmund',
+  leverkusen: 'Leverkusen',
+  rb_leipzig: 'RB Lipsk',
   juventus: 'Juventus',
   ac_milan: 'AC Milan',
   inter: 'Inter',
@@ -89,29 +94,61 @@ const SHORT_CLUB_LABELS: Record<string, string> = {
   roma: 'AS Roma',
   psg: 'PSG',
   monaco: 'Monaco',
+  lyon: 'Lyon',
+  marseille: 'Marsylia',
   ajax: 'Ajax',
   benfica: 'Benfica',
+  porto: 'FC Porto',
   sporting: 'Sporting CP',
   sevilla: 'Sevilla',
+  valencia: 'Valencia',
+  villarreal: 'Villarreal',
+  newcastle: 'Newcastle',
+  aston_villa: 'Aston Villa',
+  lech: 'Lech Poznań',
+  legia: 'Legia',
 };
 
+const BINGO_MAJOR_NATION_CODES = new Set([
+  'PL',
+  'FR',
+  'BR',
+  'AR',
+  'ES',
+  'EN',
+  'DE',
+  'IT',
+  'PT',
+  'NL',
+  'BE',
+  'HR',
+]);
+
+const BINGO_TOP_5_LEAGUES = new Set([
+  'Premier League',
+  'La Liga',
+  'Bundesliga',
+  'Serie A',
+  'Ligue 1',
+]);
+
 const POSITION_CRITERIA: readonly BingoCriterion[] = [
-  { id: 'pos:GK', kind: 'position', value: 'GK', labelPl: 'Bramkarz', labelEn: 'Goalkeeper', badge: '🧤' },
-  { id: 'pos:DEF', kind: 'position', value: 'DEF', labelPl: 'Obrońca', labelEn: 'Defender', badge: '🛡️' },
-  { id: 'pos:MID', kind: 'position', value: 'MID', labelPl: 'Pomocnik', labelEn: 'Midfielder', badge: '⚙️' },
-  { id: 'pos:FWD', kind: 'position', value: 'FWD', labelPl: 'Napastnik', labelEn: 'Forward', badge: '🎯' },
+  { id: 'pos:GK', kind: 'position', value: 'GK', labelPl: 'Bramkarz', labelEn: 'Goalkeeper', subLabelPl: 'Pozycja', subLabelEn: 'Position', badge: '🧤' },
+  { id: 'pos:DEF', kind: 'position', value: 'DEF', labelPl: 'Obrońca', labelEn: 'Defender', subLabelPl: 'Pozycja', subLabelEn: 'Position', badge: '🛡️' },
+  { id: 'pos:MID', kind: 'position', value: 'MID', labelPl: 'Pomocnik', labelEn: 'Midfielder', subLabelPl: 'Pozycja', subLabelEn: 'Position', badge: '⚙️' },
+  { id: 'pos:FWD', kind: 'position', value: 'FWD', labelPl: 'Napastnik', labelEn: 'Forward', subLabelPl: 'Pozycja', subLabelEn: 'Position', badge: '🎯' },
 ];
 
 const LEAGUE_STATUS_CRITERIA: readonly BingoCriterion[] = [
-  { id: 'league:Premier League', kind: 'league', value: 'Premier League', labelPl: 'Premier League', labelEn: 'Premier League', badge: 'PL' },
-  { id: 'league:La Liga', kind: 'league', value: 'La Liga', labelPl: 'La Liga', labelEn: 'La Liga', badge: 'LL' },
-  { id: 'league:Serie A', kind: 'league', value: 'Serie A', labelPl: 'Serie A', labelEn: 'Serie A', badge: 'SA' },
-  { id: 'league:Bundesliga', kind: 'league', value: 'Bundesliga', labelPl: 'Bundesliga', labelEn: 'Bundesliga', badge: 'BL' },
-  { id: 'league:Ligue 1', kind: 'league', value: 'Ligue 1', labelPl: 'Ligue 1', labelEn: 'Ligue 1', badge: 'L1' },
-  { id: 'league:Ekstraklasa', kind: 'league', value: 'Ekstraklasa', labelPl: 'Ekstraklasa', labelEn: 'Ekstraklasa', badge: 'EK' },
-  { id: 'league:Saudi Pro League', kind: 'league', value: 'Saudi Pro League', labelPl: 'Saudi Pro', labelEn: 'Saudi Pro', badge: 'SPL' },
-  { id: 'league:MLS', kind: 'league', value: 'MLS', labelPl: 'MLS', labelEn: 'MLS', badge: 'MLS' },
-  { id: 'league:Emerytura', kind: 'league', value: 'Emerytura', labelPl: 'Emerytura', labelEn: 'Retired', badge: 'LEG' },
+  { id: 'league:Premier League', kind: 'league', value: 'Premier League', labelPl: 'Premier League', labelEn: 'Premier League', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'PL' },
+  { id: 'league:La Liga', kind: 'league', value: 'La Liga', labelPl: 'La Liga', labelEn: 'La Liga', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'LL' },
+  { id: 'league:Serie A', kind: 'league', value: 'Serie A', labelPl: 'Serie A', labelEn: 'Serie A', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'SA' },
+  { id: 'league:Bundesliga', kind: 'league', value: 'Bundesliga', labelPl: 'Bundesliga', labelEn: 'Bundesliga', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'BL' },
+  { id: 'league:Ligue 1', kind: 'league', value: 'Ligue 1', labelPl: 'Ligue 1', labelEn: 'Ligue 1', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'L1' },
+  { id: 'league:Ekstraklasa', kind: 'league', value: 'Ekstraklasa', labelPl: 'Ekstraklasa', labelEn: 'Ekstraklasa', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'EK' },
+  { id: 'league:Saudi Pro League', kind: 'league', value: 'Saudi Pro League', labelPl: 'Saudi Pro', labelEn: 'Saudi Pro', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'SPL' },
+  { id: 'league:MLS', kind: 'league', value: 'MLS', labelPl: 'MLS', labelEn: 'MLS', subLabelPl: 'Grał w lidze', subLabelEn: 'Played in league', badge: 'MLS' },
+  { id: 'league:Emerytura', kind: 'league', value: 'Emerytura', labelPl: 'Emerytura', labelEn: 'Retired', subLabelPl: 'Status', subLabelEn: 'Status', badge: 'LEG' },
 ];
 
 export function playerMatchesBingoCriterion(
@@ -124,6 +161,8 @@ export function playerMatchesBingoCriterion(
   });
 }
 
+const BINGO_RECOGNIZABLE_CLUB_COUNTS = new Map<string, number>();
+
 function buildBingoCriteriaPool(
   players: readonly GamePlayer[] = GAMES_PLAYERS
 ): BingoCriterion[] {
@@ -134,6 +173,12 @@ function buildBingoCriteriaPool(
   for (const p of players) {
     for (const c of new Set(p.clubs)) {
       clubCounts.set(c, (clubCounts.get(c) ?? 0) + 1);
+      if (p.popularityTier <= 2) {
+        BINGO_RECOGNIZABLE_CLUB_COUNTS.set(
+          c,
+          (BINGO_RECOGNIZABLE_CLUB_COUNTS.get(c) ?? 0) + 1
+        );
+      }
     }
     const prevNat = natCounts.get(p.nationality.code);
     natCounts.set(p.nationality.code, {
@@ -151,6 +196,8 @@ function buildBingoCriteriaPool(
     if (count < 7) continue;
     const meta = GAME_CLUBS[clubId];
     if (!meta) continue;
+    const tier = getClubTier(clubId);
+    if (tier === 3 && (BINGO_RECOGNIZABLE_CLUB_COUNTS.get(clubId) ?? 0) < 4) continue;
     const label = SHORT_CLUB_LABELS[clubId] ?? meta.name;
     pool.push({
       id: `club:${clubId}`,
@@ -158,6 +205,8 @@ function buildBingoCriteriaPool(
       value: clubId,
       labelPl: label,
       labelEn: label,
+      subLabelPl: 'Grał w klubie',
+      subLabelEn: 'Played for club',
       badge: meta.flag,
     });
   }
@@ -170,32 +219,34 @@ function buildBingoCriteriaPool(
       value: code,
       labelPl: entry.meta.namePl,
       labelEn: entry.meta.nameEn,
+      subLabelPl: 'Reprezentacja',
+      subLabelEn: 'National team',
       badge: entry.meta.flag,
     });
   }
 
-  const cupTrophies = new Set<GameTrophyId>([
-    'ucl',
-    'world_cup',
-    'euro',
-    'copa_america',
-    'ballon_dor',
-  ]);
+  const trophySpecs: Partial<
+    Record<GameTrophyId, { pl: string; en: string; subPl: string; subEn: string }>
+  > = {
+    ucl: { pl: 'Wygrał LM', en: 'Won UCL', subPl: 'Trofeum', subEn: 'Trophy' },
+    world_cup: { pl: 'Mistrz Świata', en: 'World Cup', subPl: 'Trofeum', subEn: 'Trophy' },
+    euro: { pl: 'Mistrz Europy', en: 'Euro Winner', subPl: 'Trofeum', subEn: 'Trophy' },
+    copa_america: { pl: 'Copa América', en: 'Copa América', subPl: 'Trofeum', subEn: 'Trophy' },
+    ballon_dor: { pl: 'Złota Piłka', en: "Ballon d'Or", subPl: 'Nagroda', subEn: 'Award' },
+  };
 
   for (const [trophyId, count] of trophyCounts.entries()) {
-    if (!cupTrophies.has(trophyId) || count < 10) continue;
+    const spec = trophySpecs[trophyId];
+    if (!spec || count < 10) continue;
     const meta = GAME_TROPHY_LABELS[trophyId];
     pool.push({
       id: `trophy:${trophyId}`,
       kind: 'trophy',
       value: trophyId,
-      labelPl:
-        trophyId === 'world_cup'
-          ? 'Mistrz Świata'
-          : trophyId === 'euro'
-          ? 'Mistrz Europy'
-          : meta.pl,
-      labelEn: meta.en,
+      labelPl: spec.pl,
+      labelEn: spec.en,
+      subLabelPl: spec.subPl,
+      subLabelEn: spec.subEn,
       badge: meta.emoji,
     });
   }
@@ -212,6 +263,43 @@ function buildBingoCriteriaPool(
 }
 
 const BINGO_CRITERIA_POOL = buildBingoCriteriaPool(GAMES_PLAYERS);
+
+function isDailyBingoSeed(seed: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}(?::|$)/.test(seed);
+}
+
+function getBingoPoolForDifficulty(
+  seed: string,
+  difficulty: GameDifficulty
+): BingoCriterion[] {
+  const isEasyOrDaily =
+    difficulty === 'easy' || (difficulty === 'medium' && isDailyBingoSeed(seed));
+  if (isEasyOrDaily) {
+    return BINGO_CRITERIA_POOL.filter((c) => {
+      if (c.kind === 'club') return getClubTier(c.value) === 1;
+      if (c.kind === 'nationality') return BINGO_MAJOR_NATION_CODES.has(c.value);
+      if (c.kind === 'league') return BINGO_TOP_5_LEAGUES.has(c.value);
+      if (c.kind === 'trophy') {
+        return c.value === 'ucl' || c.value === 'world_cup' || c.value === 'euro' || c.value === 'ballon_dor';
+      }
+      return true;
+    });
+  }
+  if (difficulty === 'medium') {
+    return BINGO_CRITERIA_POOL.filter((c) => {
+      if (c.kind === 'club') return getClubTier(c.value) <= 2;
+      if (c.kind === 'league') {
+        return (
+          BINGO_TOP_5_LEAGUES.has(c.value) ||
+          c.value === 'Ekstraklasa' ||
+          c.value === 'Emerytura'
+        );
+      }
+      return true;
+    });
+  }
+  return BINGO_CRITERIA_POOL;
+}
 
 function pickSixteenWitnessPlayers(
   squares: readonly BingoCriterion[],
@@ -245,6 +333,7 @@ function pickSixteenWitnessPlayers(
 /**
  * Generates a deterministic 4×4 Bingo board + difficulty-scaled shuffled deck (42 / 34 / 26)
  * where all 16 squares (including Full Card 16/16 Złote Bingo) are guaranteed reachable.
+ * Never puts Tier-3/obscure clubs on Daily, Easy, or Medium boards!
  */
 export function generateBingoSession(
   seed: string,
@@ -257,11 +346,12 @@ export function generateBingoSession(
       ? GAMES_PLAYERS.filter((p) => p.popularityTier <= 2)
       : GAMES_PLAYERS;
 
-  const clubs = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'club');
-  const nations = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'nationality');
-  const trophies = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'trophy');
-  const positions = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'position');
-  const leagues = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'league');
+  const activeCriteria = getBingoPoolForDifficulty(seed, difficulty);
+  const clubs = activeCriteria.filter((c) => c.kind === 'club');
+  const nations = activeCriteria.filter((c) => c.kind === 'nationality');
+  const trophies = activeCriteria.filter((c) => c.kind === 'trophy');
+  const positions = activeCriteria.filter((c) => c.kind === 'position');
+  const leagues = activeCriteria.filter((c) => c.kind === 'league');
 
   let chosenSquares: BingoCriterion[] = [];
   let witnesses: GamePlayer[] | null = null;
@@ -278,7 +368,7 @@ export function generateBingoSession(
 
     if (picked.length < 16) {
       const used = new Set(picked.map((c) => c.id));
-      for (const extra of seededShuffle(BINGO_CRITERIA_POOL, rng)) {
+      for (const extra of seededShuffle(activeCriteria, rng)) {
         if (!used.has(extra.id)) {
           picked.push(extra);
           used.add(extra.id);
@@ -297,7 +387,7 @@ export function generateBingoSession(
   }
 
   if (!witnesses || chosenSquares.length !== 16) {
-    chosenSquares = BINGO_CRITERIA_POOL.slice(0, 16);
+    chosenSquares = activeCriteria.slice(0, 16);
     witnesses =
       pickSixteenWitnessPlayers(chosenSquares, rng, GAMES_PLAYERS) ??
       GAMES_PLAYERS.slice(0, 16);
@@ -400,9 +490,19 @@ export function buildBingoShareText(params: {
   tier: BingoTier;
   linesCount: number;
   cardsUsed: number;
+  deckSize?: number;
   lang?: 'pl' | 'en';
 }): string {
-  const { mode, dateKey, filled, tier, linesCount, cardsUsed, lang = 'pl' } = params;
+  const {
+    mode,
+    dateKey,
+    filled,
+    tier,
+    linesCount,
+    cardsUsed,
+    deckSize = BINGO_DECK_SIZE,
+    lang = 'pl',
+  } = params;
   const filledCount = filled.filter(Boolean).length;
   const tag =
     mode === 'daily'
@@ -441,8 +541,8 @@ export function buildBingoShareText(params: {
       : `🎯 VeloGoal Bingo (${tag}) — ${tierBadge}`;
   const meta =
     lang === 'pl'
-      ? `Karty: ${cardsUsed}/${BINGO_DECK_SIZE}`
-      : `Cards: ${cardsUsed}/${BINGO_DECK_SIZE}`;
+      ? `Karty: ${cardsUsed}/${deckSize}`
+      : `Cards: ${cardsUsed}/${deckSize}`;
   const footer =
     lang === 'pl' ? 'Zagraj: velogoal.vercel.app' : 'Play: velogoal.vercel.app';
 

@@ -4,7 +4,9 @@ export { NationBadge, type NationBadgeProps, type NationBadgeSize } from './Nati
 export { TrophyBadge, type TrophyBadgeProps, type TrophyBadgeSize } from './TrophyBadge';
 export {
   LeagueBadge,
+  LEAGUE_ESPN_IDS,
   getLeagueAmbientHex,
+  getLeagueLogoUrl,
   type LeagueBadgeProps,
   type LeagueBadgeSize,
 } from './LeagueBadge';

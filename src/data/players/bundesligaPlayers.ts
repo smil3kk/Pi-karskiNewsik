@@ -7,7 +7,7 @@ import type { CompactPlayerTuple } from './types';
 export const BUNDESLIGA_PLAYERS: readonly CompactPlayerTuple[] = [
   // === BAYERN MONACHIUM ===
   ['harry_kane', 'Harry Kane', ['kane', 'harry kane'], 'EN', 'FWD', 1993, 'Bundesliga', ['millwall', 'norwich', 'leicester', 'tottenham', 'bayern'], ['bundesliga'], 440, 105, 'bayern', 1],
-  ['jamal_musiala', 'Jamal Musiala', ['musiala', 'jamal musiala', 'bambi'], 'DE', 'MID', 2003, 'Bundesliga', ['bayern'], ['ucl', 'bundesliga'], 68, 40, 'bayern', 1],
+  ['jamal_musiala', 'Jamal Musiala', ['musiala', 'jamal musiala', 'bambi'], 'DE', 'MID', 2003, 'Bundesliga', ['bayern'], ['bundesliga'], 68, 40, 'bayern', 1],
   ['manuel_neuer', 'Manuel Neuer', ['neuer', 'manuel neuer'], 'DE', 'GK', 1986, 'Bundesliga', ['schalke', 'bayern'], ['ucl', 'world_cup', 'bundesliga'], 0, 124, 'bayern', 1],
   ['joshua_kimmich', 'Joshua Kimmich', ['kimmich', 'joshua kimmich'], 'DE', 'MID', 1995, 'Bundesliga', ['rb_leipzig', 'bayern'], ['ucl', 'bundesliga'], 54, 99, 'bayern', 1],
   ['thomas_muller', 'Thomas Müller', ['muller', 'thomas muller', 'mueller'], 'DE', 'FWD', 1989, 'Bundesliga', ['bayern'], ['ucl', 'world_cup', 'bundesliga'], 294, 131, 'bayern', 1],
@@ -55,7 +55,7 @@ export const BUNDESLIGA_PLAYERS: readonly CompactPlayerTuple[] = [
   ['gregor_kobel', 'Gregor Kobel', ['kobel', 'gregor kobel'], 'CH', 'GK', 1997, 'Bundesliga', ['hoffenheim', 'augsburg', 'stuttgart', 'dortmund'], [], 0, 12, 'dortmund', 2],
   ['nico_schlotterbeck', 'Nico Schlotterbeck', ['schlotterbeck', 'nico schlotterbeck'], 'DE', 'DEF', 1999, 'Bundesliga', ['freiburg', 'union_berlin', 'dortmund'], [], 14, 20, 'dortmund', 2],
   ['karim_adeyemi', 'Karim Adeyemi', ['adeyemi', 'karim adeyemi'], 'DE', 'FWD', 2002, 'Bundesliga', ['salzburg', 'dortmund'], [], 68, 8, 'dortmund', 2],
-  ['emre_can', 'Emre Can', ['emre can', 'can'], 'DE', 'MID', 1994, 'Bundesliga', ['bayern', 'leverkusen', 'liverpool', 'juventus', 'dortmund'], ['ucl', 'bundesliga', 'serie_a'], 45, 48, 'dortmund', 2],
+  ['emre_can', 'Emre Can', ['emre can', 'can'], 'DE', 'MID', 1994, 'Bundesliga', ['bayern', 'leverkusen', 'liverpool', 'juventus', 'dortmund'], ['bundesliga', 'serie_a'], 45, 48, 'dortmund', 2],
   ['pascal_gross', 'Pascal Groß', ['pascal gross', 'gross'], 'DE', 'MID', 1991, 'Bundesliga', ['hoffenheim', 'karlsruhe', 'ingolstadt', 'brighton', 'dortmund'], [], 58, 14, 'dortmund', 2],
   ['jamie_gittens', 'Jamie Gittens', ['gittens', 'jamie gittens', 'bynoe gittens'], 'EN', 'FWD', 2004, 'Bundesliga', ['dortmund'], [], 18, 0, 'dortmund', 3],
   ['felix_nmecha', 'Felix Nmecha', ['nmecha', 'felix nmecha'], 'DE', 'MID', 2000, 'Bundesliga', ['man_city', 'wolfsburg', 'dortmund'], [], 16, 4, 'dortmund', 3],

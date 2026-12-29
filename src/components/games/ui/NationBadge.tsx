@@ -22,16 +22,16 @@ export interface NationBadgeProps {
 
 const SIZE_CLASSES: Record<NationBadgeSize, string> = {
   xs: 'w-4 h-4',
-  sm: 'w-5 h-5',
-  md: 'w-7 h-7',
-  lg: 'w-9 h-9',
+  sm: 'w-6 h-6',
+  md: 'w-8 h-8',
+  lg: 'w-11 h-11',
 };
 
 const PIXEL_DIMS: Record<NationBadgeSize, number> = {
   xs: 16,
-  sm: 20,
-  md: 28,
-  lg: 36,
+  sm: 24,
+  md: 32,
+  lg: 44,
 };
 
 const FALLBACK_TEXT_CLASSES: Record<NationBadgeSize, string> = {

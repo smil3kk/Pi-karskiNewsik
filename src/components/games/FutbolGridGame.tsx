@@ -83,7 +83,7 @@ interface PersistedDailyGridState {
   recordedCompletion: boolean;
 }
 
-const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v2';
+const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v3';
 
 function getDailyGridStorageKey(difficulty: GameDifficulty): string {
   return `${DAILY_GRID_STORAGE_KEY}_${difficulty}`;
@@ -158,6 +158,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     [todayKey, difficulty]
   );
 
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(
+    () => `${todayKey}:${difficulty}`
+  );
   const [guessBudget, setGuessBudget] = useState<GuessBudget>(
     () => initialDaily?.guessBudget ?? getGridGuessBudget(difficulty)
   );
@@ -197,12 +200,11 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     [activeSeed, difficulty]
   );
 
+  const activeStateKey = `${todayKey}:${difficulty}`;
+
   // Reset / reload cleanly if Warsaw date rolls over OR difficulty changes
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    const stateKey = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== stateKey) {
-      prevStateKeyRef.current = stateKey;
+    if (loadedStateKey !== activeStateKey) {
       setShowSampleAnswers(false);
       setSelectedCellIdx(null);
       setWrongFlashCell(null);
@@ -222,8 +224,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
         setGaveUp(false);
         setRecordedCompletion(false);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const solvedCount = useMemo(
     () => cells.filter(Boolean).length,
@@ -246,9 +249,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
   );
   const averageRarity = solvedCount > 0 ? Math.round(totalRarityFilled / solvedCount) : 0;
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (only when state matches activeStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -274,6 +277,8 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     } satisfies PersistedDailyGridState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     guessBudget,
@@ -711,14 +716,16 @@ export const FutbolGridGame = memo(function FutbolGridGame({
             </span>
           </div>
 
-          {/* 3 Column Criteria Headers with Subtle Ambient Glow */}
+          {/* 3 Column Criteria Headers with Subtle Ambient Glow & Clear Sub-Labels */}
           {board.cols.map((col, colIdx) => {
             const ambientHex = getCriterionAmbientHex(col);
+            const colLabel = lang === 'pl' ? col.labelPl : col.labelEn;
+            const colSubLabel = lang === 'pl' ? col.subLabelPl : col.subLabelEn;
             return (
               <div
                 key={col.id}
                 data-testid={`grid-col-header-${colIdx}`}
-                className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[72px] sm:min-h-[86px]"
+                className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2 sm:px-2.5 sm:py-2.5 flex flex-col items-center justify-center text-center gap-1 min-h-[78px] sm:min-h-[94px]"
                 style={{
                   borderColor: `${ambientHex}3A`,
                 }}
@@ -727,7 +734,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0"
                   style={{
-                    background: `radial-gradient(circle at 50% 26%, ${ambientHex}30 0%, ${ambientHex}0C 52%, transparent 78%)`,
+                    background: `radial-gradient(circle at 50% 24%, ${ambientHex}30 0%, ${ambientHex}0C 52%, transparent 78%)`,
                   }}
                 />
                 <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
@@ -745,8 +752,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                     />
                   )}
                 </span>
-                <span className="relative z-10 text-[10.5px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
-                  {lang === 'pl' ? col.labelPl : col.labelEn}
+                <span className="relative z-10 flex flex-col items-center max-w-full leading-tight">
+                  <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
+                    {colLabel}
+                  </span>
+                  <span className="text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D] mt-0.5 leading-none truncate max-w-full">
+                    {colSubLabel}
+                  </span>
                 </span>
               </div>
             );
@@ -755,12 +767,14 @@ export const FutbolGridGame = memo(function FutbolGridGame({
           {/* 3 Rows: [Row Header] + [3 Playable Cells] */}
           {board.rows.map((row, r) => {
             const rowAmbientHex = getCriterionAmbientHex(row);
+            const rowHeaderLabel = lang === 'pl' ? row.labelPl : row.labelEn;
+            const rowHeaderSubLabel = lang === 'pl' ? row.subLabelPl : row.subLabelEn;
             return (
               <div key={row.id} className="contents">
-                {/* Row Criterion Header with Subtle Ambient Glow */}
+                {/* Row Criterion Header with Subtle Ambient Glow & Clear Sub-Label */}
                 <div
                   data-testid={`grid-row-header-${r}`}
-                  className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[96px] sm:min-h-[118px]"
+                  className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2 sm:px-2.5 sm:py-2.5 flex flex-col items-center justify-center text-center gap-1 min-h-[96px] sm:min-h-[118px]"
                   style={{
                     borderColor: `${rowAmbientHex}3A`,
                   }}
@@ -769,7 +783,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
                     style={{
-                      background: `radial-gradient(circle at 50% 30%, ${rowAmbientHex}30 0%, ${rowAmbientHex}0C 54%, transparent 78%)`,
+                      background: `radial-gradient(circle at 50% 28%, ${rowAmbientHex}30 0%, ${rowAmbientHex}0C 54%, transparent 78%)`,
                     }}
                   />
                   <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
@@ -787,8 +801,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                       />
                     )}
                   </span>
-                  <span className="relative z-10 text-[10.5px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
-                    {lang === 'pl' ? row.labelPl : row.labelEn}
+                  <span className="relative z-10 flex flex-col items-center max-w-full leading-tight">
+                    <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
+                      {rowHeaderLabel}
+                    </span>
+                    <span className="text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D] mt-0.5 leading-none truncate max-w-full">
+                      {rowHeaderSubLabel}
+                    </span>
                   </span>
                 </div>
 
@@ -1067,15 +1086,27 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       >
         {selectedCellIdx !== null && activeRow && activeCol && (
           <div className="flex flex-col max-h-[80dvh]">
-            {/* Picker Header with Crisp Visual Badges (Club / League / Nation / Trophy) */}
-            <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
+            {/* Picker Header with Crisp Visual Badges, Sub-Labels & Subtle Candidate Count */}
+            <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
               <div className="min-w-0">
-                <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
-                  {lang === 'pl' ? 'Wybierz piłkarza' : 'Pick a footballer'}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
+                    {lang === 'pl' ? 'Wybierz piłkarza' : 'Pick a footballer'}
+                  </p>
+                  {difficulty !== 'hard' && (
+                    <span
+                      data-testid="grid-picker-candidate-count"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] text-[10px] font-semibold font-mono-num text-[#6E6E73] dark:text-[#A1A1AA]"
+                    >
+                      {lang === 'pl'
+                        ? `W bazie pasuje: ${(board.cellCandidates[selectedCellIdx] ?? []).length} piłkarzy`
+                        : `${(board.cellCandidates[selectedCellIdx] ?? []).length} matching players in DB`}
+                    </span>
+                  )}
+                </div>
                 <h1
                   id={dialogTitleId}
-                  className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] mt-1 flex flex-wrap items-center gap-1.5"
+                  className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] mt-1.5 flex flex-wrap items-center gap-2"
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     {activeRow.type === 'club' ? (
@@ -1087,7 +1118,12 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                     ) : (
                       <TrophyBadge trophyId={activeRow.value as GameTrophyId} size="sm" lang={lang} />
                     )}
-                    <span className="truncate">{lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}</span>
+                    <span className="flex flex-col leading-tight min-w-0">
+                      <span className="truncate">{lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}</span>
+                      <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D]">
+                        {lang === 'pl' ? activeRow.subLabelPl : activeRow.subLabelEn}
+                      </span>
+                    </span>
                   </span>
                   <span className="text-[#86868B] dark:text-[#636366]">×</span>
                   <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -1100,7 +1136,12 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                     ) : (
                       <TrophyBadge trophyId={activeCol.value as GameTrophyId} size="sm" lang={lang} />
                     )}
-                    <span className="truncate">{lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}</span>
+                    <span className="flex flex-col leading-tight min-w-0">
+                      <span className="truncate">{lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}</span>
+                      <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D]">
+                        {lang === 'pl' ? activeCol.subLabelPl : activeCol.subLabelEn}
+                      </span>
+                    </span>
                   </span>
                 </h1>
               </div>

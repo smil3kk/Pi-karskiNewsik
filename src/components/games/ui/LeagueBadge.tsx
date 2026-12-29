@@ -1,4 +1,5 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+import { hasAssetUrlFailed, markAssetUrlFailed } from './visualAssets';
 
 export type LeagueBadgeSize = 'xs' | 'sm' | 'md' | 'lg';
 
@@ -14,6 +15,13 @@ const SIZE_CLASSES: Record<LeagueBadgeSize, string> = {
   sm: 'w-6 h-6',
   md: 'w-8 h-8',
   lg: 'w-11 h-11',
+};
+
+const PILL_PADDING: Record<LeagueBadgeSize, string> = {
+  xs: 'p-[1.5px]',
+  sm: 'p-[2.5px]',
+  md: 'p-1',
+  lg: 'p-1.5',
 };
 
 const PIXEL_DIMS: Record<LeagueBadgeSize, number> = {
@@ -32,6 +40,7 @@ const LABEL_CLASSES: Record<LeagueBadgeSize, string> = {
 
 interface LeagueStyle {
   code: string;
+  espnLeagueId?: number;
   bg1: string;
   bg2: string;
   accent: string;
@@ -39,9 +48,29 @@ interface LeagueStyle {
   ambientHex: string;
 }
 
+/**
+ * Official ESPN League Logo IDs (`https://a.espncdn.com/i/leaguelogos/soccer/500/${id}.png`).
+ */
+export const LEAGUE_ESPN_IDS: Readonly<Record<string, number>> = {
+  'Premier League': 23,
+  'La Liga': 15,
+  Bundesliga: 10,
+  'Serie A': 12,
+  'Ligue 1': 9,
+  'UEFA Champions League': 2,
+  'Liga Mistrzów': 2,
+  Ekstraklasa: 2197,
+  Eredivisie: 11,
+  'Primeira Liga': 14,
+  'Liga Portugal': 14,
+  MLS: 19,
+  'Saudi Pro League': 2488,
+};
+
 const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   'Premier League': {
     code: 'PL',
+    espnLeagueId: 23,
     bg1: '#3D195B',
     bg2: '#1B0730',
     accent: '#00FF85',
@@ -50,6 +79,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'La Liga': {
     code: 'LL',
+    espnLeagueId: 15,
     bg1: '#FF4B44',
     bg2: '#991B1B',
     accent: '#FDE047',
@@ -58,6 +88,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   Bundesliga: {
     code: 'BL',
+    espnLeagueId: 10,
     bg1: '#D20515',
     bg2: '#7F030D',
     accent: '#FFFFFF',
@@ -66,6 +97,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'Serie A': {
     code: 'SA',
+    espnLeagueId: 12,
     bg1: '#008FD7',
     bg2: '#003C82',
     accent: '#38BDF8',
@@ -74,14 +106,25 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'Ligue 1': {
     code: 'L1',
+    espnLeagueId: 9,
     bg1: '#091C3E',
     bg2: '#040B1B',
     accent: '#CDF900',
     text: '#FFFFFF',
     ambientHex: '#3B82F6',
   },
+  'UEFA Champions League': {
+    code: 'UCL',
+    espnLeagueId: 2,
+    bg1: '#0A1E5E',
+    bg2: '#040C2B',
+    accent: '#38BDF8',
+    text: '#FFFFFF',
+    ambientHex: '#38BDF8',
+  },
   Ekstraklasa: {
     code: 'EK',
+    espnLeagueId: 2197,
     bg1: '#DC143C',
     bg2: '#7F1D1D',
     accent: '#FFFFFF',
@@ -90,6 +133,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   Eredivisie: {
     code: 'ER',
+    espnLeagueId: 11,
     bg1: '#FF6600',
     bg2: '#9A3412',
     accent: '#38BDF8',
@@ -98,6 +142,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'Primeira Liga': {
     code: 'PT',
+    espnLeagueId: 14,
     bg1: '#006633',
     bg2: '#064E3B',
     accent: '#FACC15',
@@ -106,6 +151,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'Liga Portugal': {
     code: 'PT',
+    espnLeagueId: 14,
     bg1: '#006633',
     bg2: '#064E3B',
     accent: '#FACC15',
@@ -114,6 +160,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   'Saudi Pro League': {
     code: 'SPL',
+    espnLeagueId: 2488,
     bg1: '#006C35',
     bg2: '#022C22',
     accent: '#FDE047',
@@ -122,6 +169,7 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
   MLS: {
     code: 'MLS',
+    espnLeagueId: 19,
     bg1: '#0A2540',
     bg2: '#040F1E',
     accent: '#EF4444',
@@ -138,12 +186,20 @@ const LEAGUE_STYLES: Record<string, LeagueStyle> = {
   },
 };
 
+export function getLeagueLogoUrl(league: string): string | null {
+  const espnId = LEAGUE_STYLES[league]?.espnLeagueId ?? LEAGUE_ESPN_IDS[league];
+  if (!espnId) return null;
+  return `https://a.espncdn.com/i/leaguelogos/soccer/500/${espnId}.png`;
+}
+
 export function getLeagueAmbientHex(league: string): string {
   return LEAGUE_STYLES[league]?.ambientHex ?? '#0A84FF';
 }
 
 /**
- * Crisp inline SVG League Crest emblem (zero broken emojis, zero network latency).
+ * Official League Logo badge backed by ESPN 500px PNGs inside a crisp uniform frosted circular pill
+ * (`bg-white/95 rounded-full`) for guaranteed Dark Titanium & Light mode contrast,
+ * with instant inline SVG crest fallback on error.
  */
 export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
   league,
@@ -160,13 +216,46 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
     text: '#FFFFFF',
     ambientHex: '#0A84FF',
   };
+  const logoUrl = getLeagueLogoUrl(league);
+  const [imgFailed, setImgFailed] = useState<boolean>(() =>
+    hasAssetUrlFailed(logoUrl)
+  );
+
+  useEffect(() => {
+    setImgFailed(hasAssetUrlFailed(logoUrl));
+  }, [logoUrl]);
+
   const dim = PIXEL_DIMS[size];
   const bgId = `lg-bg-${uid}`;
   const sheenId = `lg-sh-${uid}`;
+  const canShowImg = Boolean(logoUrl && !imgFailed);
 
-  const iconNode = (
+  const iconNode = canShowImg && logoUrl ? (
+    <span
+      data-testid="league-badge-img"
+      data-league={league}
+      className={`relative inline-flex items-center justify-center shrink-0 select-none rounded-full bg-white/95 ring-1 ring-black/10 dark:ring-white/25 shadow-[0_2px_8px_rgba(0,0,0,0.22)] ${SIZE_CLASSES[size]} ${PILL_PADDING[size]}`}
+      title={league}
+    >
+      <img
+        src={logoUrl}
+        alt={showLabel ? '' : league}
+        width={dim}
+        height={dim}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          markAssetUrlFailed(logoUrl);
+          setImgFailed(true);
+        }}
+        className="w-full h-full object-contain"
+      />
+    </span>
+  ) : (
     <span
       data-testid={`league-badge-${league}`}
+      data-league={league}
       className={`inline-flex items-center justify-center shrink-0 select-none ${SIZE_CLASSES[size]}`}
       title={league}
       aria-label={showLabel ? undefined : league}
@@ -189,24 +278,19 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
             <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
           </linearGradient>
         </defs>
-        {/* Sleek hexagonal championship crest */}
-        <path
-          d="M18 2.2 L31.5 8.5 V19.5 C31.5 27 25.5 31.8 18 34.2 C10.5 31.8 4.5 27 4.5 19.5 V8.5 Z"
+        <circle
+          cx="18"
+          cy="18"
+          r="15.5"
           fill={`url(#${bgId})`}
           stroke={style.accent}
-          strokeOpacity="0.85"
+          strokeOpacity="0.88"
           strokeWidth="1.6"
         />
-        <path
-          d="M18 2.2 L31.5 8.5 V19.5 C31.5 27 25.5 31.8 18 34.2 C10.5 31.8 4.5 27 4.5 19.5 V8.5 Z"
-          fill={`url(#${sheenId})`}
-        />
-        {/* Top crown/star accent */}
-        <circle cx="18" cy="9.2" r="2.2" fill={style.accent} />
-        {/* Crisp league code */}
+        <circle cx="18" cy="18" r="15.5" fill={`url(#${sheenId})`} />
         <text
           x="18"
-          y="21.5"
+          y="19"
           textAnchor="middle"
           dominantBaseline="central"
           fill={style.text}

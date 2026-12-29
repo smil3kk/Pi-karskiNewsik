@@ -580,6 +580,7 @@ export const GamesHubView = memo(function GamesHubView({
         <Suspense fallback={<LazyGameFallback lang={lang} />}>
           {activeGame.id === 'grid' && (
             <FutbolGridGame
+              key={`grid:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -590,6 +591,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'connections' && (
             <FutbolConnectionsGame
+              key={`connections:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -600,6 +602,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'career' && (
             <CareerPathGame
+              key={`career:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -610,6 +613,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'bingo' && (
             <FutbolBingoGame
+              key={`bingo:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -620,6 +624,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'higher_lower' && (
             <HigherLowerGame
+              key={`higher_lower:${difficulty}`}
               lang={lang}
               difficulty={difficulty}
               onDifficultyChange={handleDifficultyChange}
@@ -629,6 +634,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'sprint' && (
             <FootballSprintGame
+              key={`sprint:${difficulty}`}
               lang={lang}
               difficulty={difficulty}
               onDifficultyChange={handleDifficultyChange}
@@ -638,6 +644,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'top10' && (
             <Top10Game
+              key={`top10:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -649,6 +656,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'legacy' && (
             <LegacyGame
+              key={`legacy:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -660,6 +668,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'link' && (
             <LinkGame
+              key={`link:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -671,6 +680,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'squad_slice' && (
             <SquadSliceGame
+              key={`squad_slice:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -682,6 +692,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'tactical_iq' && (
             <TacticalIQGame
+              key={`tactical_iq:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -693,6 +704,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'memory_xi' && (
             <MemoryXIGame
+              key={`memory_xi:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -704,6 +716,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'stadium_detective' && (
             <StadiumDetectiveGame
+              key={`stadium_detective:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
