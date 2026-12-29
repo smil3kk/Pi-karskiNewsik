@@ -261,11 +261,10 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   } | null>(null);
 
   // Reset if Warsaw date OR difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       const nextMaxLives = getConnectionsMaxLives(difficulty);
       setSelectedPlayers([]);
       setInlineHint(null);
@@ -281,10 +280,19 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
         setRecordedCompletion(saved?.recordedCompletion ?? false);
         setTileOrder(getInitialShuffledTiles(nextDaily, `${todayKey}:connections`));
       } else {
+        const nextSeed = createUnlimitedSeed();
+        const nextUnlimited = generateUnlimitedConnectionsPuzzle(nextSeed);
+        setUnlimitedSeed(nextSeed);
+        setSolvedGroupIds([]);
         setLivesLeft(nextMaxLives);
+        setGuessEmojiRows([]);
+        setSubmittedCombos([]);
+        setRecordedCompletion(false);
+        setTileOrder(getInitialShuffledTiles(nextUnlimited, nextSeed));
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const solvedGroupIdSet = useMemo(
     () => new Set(solvedGroupIds),
@@ -326,9 +334,9 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     [tileOrder, solvedPlayerSet]
   );
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -354,6 +362,8 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     } satisfies PersistedDailyConnectionsState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     activePuzzle.id,
@@ -419,11 +429,16 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     setSelectedPlayers([]);
   }, [selectedPlayers.length]);
 
+  const submittedCombosRef = useRef<Set<string>>(new Set(submittedCombos));
+  useEffect(() => {
+    submittedCombosRef.current = new Set(submittedCombos);
+  }, [submittedCombos, activePuzzle.id]);
+
   const handleSubmit = useCallback(() => {
     if (isGameOver || selectedPlayers.length !== 4) return;
 
     const comboKey = getComboKey(selectedPlayers);
-    if (submittedCombos.includes(comboKey)) {
+    if (submittedCombos.includes(comboKey) || submittedCombosRef.current.has(comboKey)) {
       triggerHaptic(14);
       const repeatMsg =
         lang === 'pl'
@@ -434,15 +449,18 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       return;
     }
 
+    submittedCombosRef.current.add(comboKey);
     const emojiRow = getGuessEmojiRow(selectedPlayers, activePuzzle);
     const result = evaluateConnectionsGuess(selectedPlayers, unsolvedGroups);
 
-    setSubmittedCombos((prev) => [...prev, comboKey]);
+    setSubmittedCombos((prev) => (prev.includes(comboKey) ? prev : [...prev, comboKey]));
     setGuessEmojiRows((prev) => [...prev, emojiRow]);
 
     if (result.status === 'solved') {
       triggerHaptic(14);
-      setSolvedGroupIds((prev) => [...prev, result.group.id]);
+      setSolvedGroupIds((prev) =>
+        prev.includes(result.group.id) ? prev : [...prev, result.group.id]
+      );
       setSelectedPlayers([]);
       setInlineHint(null);
       return;
@@ -451,7 +469,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     // Wrong guess: deduct 1 life and gently shake selected tiles
     triggerHaptic(24);
     const nextLives = Math.max(0, livesLeft - 1);
-    setLivesLeft(nextLives);
+    setLivesLeft((prev) => Math.max(0, prev - 1));
     setShakeState({ players: new Set(selectedPlayers), nonce: Date.now() });
 
     if (result.status === 'one_away') {

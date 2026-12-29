@@ -50,9 +50,23 @@ import type { LazyGameComponentProps } from './Top10Game';
 import {
   ConfettiBurst,
   NationBadge,
+  PlayerAvatar,
   PlayerSearchInput,
   type CustomPlayerSearchItem,
 } from './ui';
+
+const SQUAD_GAME_PLAYER_BY_NORM: ReadonlyMap<string, GamePlayer> = (() => {
+  const map = new Map<string, GamePlayer>();
+  for (const p of GAMES_PLAYERS) {
+    const key = normalizePlayerQuery(p.name);
+    if (key && !map.has(key)) map.set(key, p);
+    for (const al of p.aliases) {
+      const aKey = normalizePlayerQuery(al);
+      if (aKey && !map.has(aKey)) map.set(aKey, p);
+    }
+  }
+  return map;
+})();
 
 type SquadSliceMode = 'daily' | 'random';
 
@@ -736,13 +750,21 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const lastStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const focusRafRef = useRef<number>(0);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
+
+  useEffect(() => {
+    return () => {
+      if (focusRafRef.current) {
+        window.cancelAnimationFrame(focusRafRef.current);
+      }
+    };
+  }, []);
 
   // Sync if midnight rolls over or difficulty changes while tab stays open
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (lastStateKeyRef.current === key) return;
-    lastStateKeyRef.current = key;
+    if (loadedStateKey === activeStateKey) return;
     setTargetedSlotIndex(null);
     setInspectedSlotIndex(null);
     setLastHitSlotIndex(null);
@@ -768,7 +790,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       setGaveUp(false);
       setRecordedCompletion(false);
     }
-  }, [todayKey, difficulty, mode, dailySquad.id, dailySquad.players.length]);
+    setLoadedStateKey(activeStateKey);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode, dailySquad.id, dailySquad.players.length]);
 
   const guessedSet = useMemo(() => new Set(guessedIndices), [guessedIndices]);
   const hintedSet = useMemo(() => new Set(hintedIndices), [hintedIndices]);
@@ -788,9 +811,9 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     return () => window.clearTimeout(timer);
   }, [lastHitSlotIndex]);
 
-  // Persist Daily mode progress & record completion in gamesEngine.ts
+  // Persist Daily mode progress & record completion in gamesEngine.ts (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -816,6 +839,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     } satisfies PersistedDailySquadSliceState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     dailySquad.id,
@@ -959,7 +984,11 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       const nextLives = Math.max(0, maxLives - (wrongGuesses.length + 1));
       triggerHaptic(nextLives === 0 ? 22 : 16);
 
-      setWrongGuesses((prev) => [...prev, { key: dedupKey, name: displayName, flag }]);
+      setWrongGuesses((prev) =>
+        prev.some((w) => w.key === dedupKey)
+          ? prev
+          : [...prev, { key: dedupKey, name: displayName, flag }]
+      );
       setFeedback({
         tone: 'miss',
         text:
@@ -1063,17 +1092,17 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       }
 
       // Toggle targeting on hidden slot & move focus cleanly to input
-      setTargetedSlotIndex((prev) => {
-        const next = prev === slotIdx ? null : slotIdx;
-        if (next !== null) {
-          window.requestAnimationFrame(() => {
-            inputRef.current?.focus();
-          });
-        }
-        return next;
-      });
+      const next = targetedSlotIndex === slotIdx ? null : slotIdx;
+      setTargetedSlotIndex(next);
+      if (next !== null) {
+        if (focusRafRef.current) window.cancelAnimationFrame(focusRafRef.current);
+        focusRafRef.current = window.requestAnimationFrame(() => {
+          focusRafRef.current = 0;
+          inputRef.current?.focus();
+        });
+      }
     },
-    [activeSquad.players, guessedSet, isGameOver]
+    [activeSquad.players, guessedSet, isGameOver, targetedSlotIndex]
   );
 
   const handleUseHint = useCallback(() => {
@@ -1106,7 +1135,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     const slot = activeSquad.players[targetIdx];
     const prefix = getTwoLetterHintPrefix(slot.name);
     triggerHaptic(12);
-    setHintedIndices((prev) => [...prev, targetIdx]);
+    setHintedIndices((prev) => (prev.includes(targetIdx) ? prev : [...prev, targetIdx]));
     setTargetedSlotIndex(targetIdx);
     setFeedback({
       tone: 'hint',
@@ -1874,39 +1903,49 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                     />
                   )}
 
-                  {/* Top Chip: Nationality Flag + Position Badge */}
-                  <span
-                    className={`inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 rounded-full border backdrop-blur-md transition-all duration-200 ${
-                      isGuessed
-                        ? 'bg-[#10B981]/32 border-[#34D399] text-white shadow-[0_0_16px_-2px_rgba(52,211,153,0.75)]'
-                        : isMissedReveal
-                          ? 'bg-[#FFB340]/22 border-[#FFB340]/70 text-[#FFE4B5] shadow-[0_0_14px_-4px_rgba(255,179,64,0.55)]'
-                          : isTargeted
-                            ? 'bg-[#0A84FF]/35 border-[#5AC8FA] text-white ring-2 ring-[#5AC8FA]/55 shadow-[0_0_16px_-2px_rgba(90,200,250,0.7)]'
-                            : isHinted
-                              ? 'bg-[#3B2506]/85 border-[#FFB340]/80 text-[#FFD685] shadow-md'
-                              : 'bg-[#04180F]/82 border-white/28 text-emerald-50/95 group-hover:border-[#34D399]/80 group-hover:bg-[#07291A]/90 shadow-md'
-                    }`}
-                  >
-                    {(showFlagsOnPitch || isGuessed || isMissedReveal || isHinted) && (
-                      <NationBadge
-                        nationality={slot.flag}
+                  {/* Top Chip: PlayerAvatar (when revealed) + Nationality Flag + Position Badge */}
+                  {isGuessed || isMissedReveal ? (
+                    <div className="relative inline-flex items-center justify-center">
+                      <PlayerAvatar
+                        player={
+                          SQUAD_GAME_PLAYER_BY_NORM.get(normalizePlayerQuery(slot.name)) ?? {
+                            name: slot.name,
+                          }
+                        }
                         size="xs"
-                        lang={lang}
-                        className="shrink-0"
+                        className={
+                          isGuessed
+                            ? 'ring-2 ring-[#34D399] shadow-[0_0_16px_-2px_rgba(52,211,153,0.75)]'
+                            : 'ring-2 ring-[#FFB340]/80 shadow-[0_0_14px_-4px_rgba(255,179,64,0.55)]'
+                        }
                       />
-                    )}
-                    <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
-                      {slot.position}
+                      <span className="absolute -bottom-1 -right-1.5 px-1 py-[1px] rounded bg-[#04180F]/95 border border-white/25 font-mono-num text-[8px] font-extrabold text-white leading-none">
+                        {slot.position}
+                      </span>
+                    </div>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 rounded-full border backdrop-blur-md transition-all duration-200 ${
+                        isTargeted
+                          ? 'bg-[#0A84FF]/35 border-[#5AC8FA] text-white ring-2 ring-[#5AC8FA]/55 shadow-[0_0_16px_-2px_rgba(90,200,250,0.7)]'
+                          : isHinted
+                            ? 'bg-[#3B2506]/85 border-[#FFB340]/80 text-[#FFD685] shadow-md'
+                            : 'bg-[#04180F]/82 border-white/28 text-emerald-50/95 group-hover:border-[#34D399]/80 group-hover:bg-[#07291A]/90 shadow-md'
+                      }`}
+                    >
+                      {(showFlagsOnPitch || isHinted) && (
+                        <NationBadge
+                          nationality={slot.flag}
+                          size="xs"
+                          lang={lang}
+                          className="shrink-0"
+                        />
+                      )}
+                      <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
+                        {slot.position}
+                      </span>
                     </span>
-                    {isGuessed && (
-                      <Check
-                        className="w-2.5 h-2.5 text-[#6EE7B7] shrink-0 hidden sm:inline"
-                        strokeWidth={3.2}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
+                  )}
 
                   {/* Bottom Surname / Hint / Hidden Pill (strictly clamped to node width) */}
                   <span
@@ -1945,6 +1984,14 @@ export const SquadSliceGame = memo(function SquadSliceGame({
             className="mt-2.5 px-3.5 py-2.5 rounded-2xl glass-card flex items-center justify-between gap-2 text-xs"
           >
             <div className="flex items-center gap-2 min-w-0">
+              <PlayerAvatar
+                player={
+                  SQUAD_GAME_PLAYER_BY_NORM.get(normalizePlayerQuery(inspectedSlot.name)) ?? {
+                    name: inspectedSlot.name,
+                  }
+                }
+                size="xs"
+              />
               <NationBadge
                 nationality={inspectedSlot.flag}
                 size="xs"

@@ -49,9 +49,23 @@ import { triggerHaptic } from '../../utils/haptics';
 import {
   ConfettiBurst,
   NationBadge,
+  PlayerAvatar,
   PlayerSearchInput,
   type CustomPlayerSearchItem,
 } from './ui';
+
+const GAME_PLAYER_BY_NORM_NAME: ReadonlyMap<string, GamePlayer> = (() => {
+  const map = new Map<string, GamePlayer>();
+  for (const p of GAMES_PLAYERS) {
+    const key = normalizePlayerQuery(p.name);
+    if (key && !map.has(key)) map.set(key, p);
+    for (const al of p.aliases) {
+      const aKey = normalizePlayerQuery(al);
+      if (aKey && !map.has(aKey)) map.set(aKey, p);
+    }
+  }
+  return map;
+})();
 
 export interface LazyGameComponentProps {
   lang: Language;
@@ -633,11 +647,10 @@ export const Top10Game = memo(function Top10Game({
   const rowRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       const cfg = getTop10DifficultyConfig(difficulty);
       setShowFlags(cfg.defaultShowFlags);
       setLastHitRank(null);
@@ -659,8 +672,9 @@ export const Top10Game = memo(function Top10Game({
         setGaveUp(false);
         setRecordedCompletion(false);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const guessedRankSet = useMemo(() => new Set(guessedRanks), [guessedRanks]);
   const hintedRankSet = useMemo(() => new Set(hintedRanks), [hintedRanks]);
@@ -683,9 +697,9 @@ export const Top10Game = memo(function Top10Game({
     }
   }, [isGameOver]);
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -712,6 +726,8 @@ export const Top10Game = memo(function Top10Game({
     } satisfies PersistedDailyTop10State);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     dailyList.id,
@@ -844,7 +860,9 @@ export const Top10Game = memo(function Top10Game({
       }
 
       triggerHaptic(18);
-      setWrongGuesses((prev) => [...prev, { key, name: displayName, flag }]);
+      setWrongGuesses((prev) =>
+        prev.some((w) => w.key === key) ? prev : [...prev, { key, name: displayName, flag }]
+      );
       setFeedback({
         tone: 'miss',
         text:
@@ -943,7 +961,9 @@ export const Top10Game = memo(function Top10Game({
     }
 
     triggerHaptic(12);
-    setHintedRanks((prev) => [...prev, targetEntry.rank]);
+    setHintedRanks((prev) =>
+      prev.includes(targetEntry.rank) ? prev : [...prev, targetEntry.rank]
+    );
     const firstLetter = Array.from(targetEntry.playerName.trim())[0] ?? '?';
     setFeedback({
       tone: 'hint',
@@ -975,9 +995,10 @@ export const Top10Game = memo(function Top10Game({
   const handleToggleCasualMode = useCallback(() => {
     if (isGameOver) return;
     if (casualMode && wrongGuesses.length >= maxLives) {
+      const missesWordPl = maxLives >= 2 && maxLives <= 4 ? 'pomyłki' : 'pomyłek';
       onNotify?.(
         lang === 'pl'
-          ? `Masz już ${maxLives}+ pomyłki w tej rundzie — dokończ ją w trybie Treningu.`
+          ? `Masz już ${maxLives}+ ${missesWordPl} w tej rundzie — dokończ ją w trybie Treningu.`
           : `You already have ${maxLives}+ misses this round — finish it in Casual mode.`,
         'gold'
       );
@@ -1557,7 +1578,16 @@ export const Top10Game = memo(function Top10Game({
                       #{entry.rank}
                     </span>
 
-                    {showRowFlag ? (
+                    {isGuessed || isMissedReveal ? (
+                      <PlayerAvatar
+                        player={
+                          GAME_PLAYER_BY_NORM_NAME.get(
+                            normalizePlayerQuery(entry.playerName)
+                          ) ?? { name: entry.playerName }
+                        }
+                        size="xs"
+                      />
+                    ) : showRowFlag ? (
                       <NationBadge
                         nationality={entry.nationalityFlag}
                         size="sm"
@@ -1575,6 +1605,11 @@ export const Top10Game = memo(function Top10Game({
                     <div className="min-w-0 flex-1">
                       {isGuessed ? (
                         <div className="flex items-center gap-1.5 min-w-0">
+                          <NationBadge
+                            nationality={entry.nationalityFlag}
+                            size="xs"
+                            lang={lang}
+                          />
                           <Check
                             className="w-3.5 h-3.5 text-[#15803D] dark:text-[#30D158] shrink-0"
                             strokeWidth={2.8}
@@ -1585,9 +1620,16 @@ export const Top10Game = memo(function Top10Game({
                           </p>
                         </div>
                       ) : isMissedReveal ? (
-                        <p className="font-display font-bold text-sm sm:text-[15px] text-[#92400E] dark:text-[#FFD685] truncate">
-                          {entry.playerName}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <NationBadge
+                            nationality={entry.nationalityFlag}
+                            size="xs"
+                            lang={lang}
+                          />
+                          <p className="font-display font-bold text-sm sm:text-[15px] text-[#92400E] dark:text-[#FFD685] truncate">
+                            {entry.playerName}
+                          </p>
+                        </div>
                       ) : isHinted ? (
                         <p className="font-mono-num font-bold text-sm tracking-widest text-[#92400E] dark:text-[#FFD685] truncate">
                           {getMaskedFirstLetter(entry.playerName)}

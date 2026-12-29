@@ -511,6 +511,15 @@ export function buildBingoShareText(params: {
       ? 'Nieskończony'
       : 'Unlimited';
 
+  const linesLabelPl =
+    linesCount === 1
+      ? '1 linia'
+      : linesCount % 10 >= 2 &&
+          linesCount % 10 <= 4 &&
+          (linesCount % 100 < 10 || linesCount % 100 >= 20)
+        ? `${linesCount} linie`
+        : `${linesCount} linii`;
+
   const tierBadge =
     tier === 'gold'
       ? lang === 'pl'
@@ -518,7 +527,7 @@ export function buildBingoShareText(params: {
         : '🏆 GOLD BINGO 16/16'
       : tier === 'silver'
       ? lang === 'pl'
-        ? `🥈 BINGO (${linesCount} linie · ${filledCount}/16)`
+        ? `🥈 BINGO (${linesLabelPl} · ${filledCount}/16)`
         : `🥈 BINGO (${linesCount} lines · ${filledCount}/16)`
       : tier === 'bronze'
       ? lang === 'pl'

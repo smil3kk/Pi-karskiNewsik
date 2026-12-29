@@ -207,6 +207,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     if (loadedStateKey !== activeStateKey) {
       setShowSampleAnswers(false);
       setSelectedCellIdx(null);
+      setSearchQuery('');
       setWrongFlashCell(null);
       setMismatchMessage(null);
       setNewlySolvedIndices(new Set());
@@ -315,9 +316,10 @@ export const FutbolGridGame = memo(function FutbolGridGame({
         }
       }
       // Focus search input cleanly on next frame
-      window.requestAnimationFrame(() => {
+      const rafId = window.requestAnimationFrame(() => {
         searchInputRef.current?.focus({ preventScroll: true });
       });
+      return () => window.cancelAnimationFrame(rafId);
     } else if (dialog.open) {
       dialog.close();
     }

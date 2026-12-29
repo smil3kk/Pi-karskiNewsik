@@ -1267,6 +1267,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
 
   // Per-round elapsed timer (pauses cleanly when answered or tab hidden)
   const roundStartRef = useRef<number>(Date.now());
+  const accumulatedMsRef = useRef<number>(0);
   const [liveElapsedMs, setLiveElapsedMs] = useState<number>(0);
 
   const activePack = mode === 'daily' ? dailyPack : unlimitedPack;
@@ -1275,12 +1276,12 @@ export const TacticalIQGame = memo(function TacticalIQGame({
   const isCurrentAnswered = currentAnswer !== null;
 
   // Reset Daily or Unlimited state cleanly if Warsaw midnight ticks over or difficulty changes
-  const prevStateKeyRef = useRef<string>(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current === key) return;
-    prevStateKeyRef.current = key;
+    if (loadedStateKey === activeStateKey) return;
     setReviewRoundIndex(null);
+    accumulatedMsRef.current = 0;
     roundStartRef.current = Date.now();
     setLiveElapsedMs(0);
 
@@ -1306,9 +1307,10 @@ export const TacticalIQGame = memo(function TacticalIQGame({
       setIsFinished(false);
       setRecordedCompletion(false);
     }
-  }, [todayKey, difficulty, dailyScenarioIds, mode]);
+    setLoadedStateKey(activeStateKey);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, dailyScenarioIds, mode]);
 
-  // Manage live stopwatch for the active unanswered round
+  // Manage live stopwatch for the active unanswered round (truly pauses when tab hidden)
   useEffect(() => {
     if (isFinished) return;
 
@@ -1317,15 +1319,34 @@ export const TacticalIQGame = memo(function TacticalIQGame({
       return;
     }
 
+    accumulatedMsRef.current = 0;
     roundStartRef.current = Date.now();
     setLiveElapsedMs(0);
 
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        accumulatedMsRef.current += Math.max(0, Date.now() - roundStartRef.current);
+      } else {
+        roundStartRef.current = Date.now();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
     const intervalId = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      setLiveElapsedMs(Date.now() - roundStartRef.current);
+      setLiveElapsedMs(accumulatedMsRef.current + (Date.now() - roundStartRef.current));
     }, 100);
 
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [currentRoundIndex, mode, activeRound.scenario.id, currentAnswer, isFinished]);
 
   const correctCount = useMemo(
@@ -1347,9 +1368,9 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     return valid.reduce((sum, a) => sum + a.elapsedMs, 0) / valid.length;
   }, [answers]);
 
-  // Persist Daily progress & record completion in gamesEngine.ts once finished
+  // Persist Daily progress & record completion in gamesEngine.ts once finished (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isFinished && !recordedCompletion) {
@@ -1374,6 +1395,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     } satisfies PersistedDailyTacticalState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     dailyScenarioIds,
@@ -1389,7 +1412,12 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     (optionIndex: number) => {
       if (isFinished || isCurrentAnswered) return;
 
-      const elapsedMs = Math.max(400, Math.min(120000, Date.now() - roundStartRef.current));
+      const totalMs =
+        accumulatedMsRef.current +
+        (typeof document !== 'undefined' && document.hidden
+          ? 0
+          : Math.max(0, Date.now() - roundStartRef.current));
+      const elapsedMs = Math.max(400, Math.min(120000, totalMs));
       const isCorrect = optionIndex === activeRound.correctOptionIndex;
 
       triggerHaptic(isCorrect ? 16 : 24);
@@ -1526,9 +1554,10 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     setIsFinished(false);
     setRecordedCompletion(false);
     setReviewRoundIndex(null);
+    accumulatedMsRef.current = 0;
     roundStartRef.current = Date.now();
     setLiveElapsedMs(0);
-  }, [activePack]);
+  }, [activePack, difficulty]);
 
   const handleShare = useCallback(async () => {
     triggerHaptic(10);
@@ -1955,8 +1984,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
 
             {/* Compact 3-Metric Strip */}
             <div className="relative z-10 grid grid-cols-3 gap-2">
-              <div className="rounded-2xl px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+              <div className="min-w-0 overflow-hidden rounded-2xl px-2.5 sm:px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] truncate">
                   {lang === 'pl' ? 'Skuteczność' : 'Accuracy'}
                 </p>
                 <p className="font-mono-num text-sm sm:text-base font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] mt-0.5">
@@ -1964,8 +1993,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
                 </p>
               </div>
 
-              <div className="rounded-2xl px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+              <div className="min-w-0 overflow-hidden rounded-2xl px-2.5 sm:px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] truncate">
                   {lang === 'pl' ? 'Śr. czas' : 'Avg time'}
                 </p>
                 <p className="font-mono-num text-sm sm:text-base font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] mt-0.5">
@@ -1973,11 +2002,11 @@ export const TacticalIQGame = memo(function TacticalIQGame({
                 </p>
               </div>
 
-              <div className="rounded-2xl px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+              <div className="min-w-0 overflow-hidden rounded-2xl px-2 sm:px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] truncate">
                   {lang === 'pl' ? 'Bilans' : 'Board'}
                 </p>
-                <p className="text-sm sm:text-base tracking-wider mt-0.5 select-all">
+                <p className="text-[11px] sm:text-base tracking-tight sm:tracking-wider mt-0.5 select-all truncate">
                   {emojiStrip}
                 </p>
               </div>

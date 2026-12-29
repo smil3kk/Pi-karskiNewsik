@@ -318,12 +318,18 @@ function formatPlayerInitials(name: string, lang: Language): {
     const letters = Array.from(word);
     const first = (letters[0] ?? '?').toLocaleUpperCase('pl-PL');
     const len = letters.length;
+    const plLetters =
+      len === 1
+        ? '1 litera'
+        : len % 10 >= 2 && len % 10 <= 4 && (len % 100 < 10 || len % 100 >= 20)
+          ? `${len} litery`
+          : `${len} liter`;
     return {
       initials: `${first}.`,
       note:
         lang === 'pl'
-          ? `1 człon · ${len} liter`
-          : `1 name · ${len} letters`,
+          ? `1 człon · ${plLetters}`
+          : `1 name · ${len} ${len === 1 ? 'letter' : 'letters'}`,
     };
   }
 
@@ -469,11 +475,10 @@ export const LegacyGame = memo(function LegacyGame({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       setQuery('');
       setFeedback(null);
       setLastUnlockedCard(null);
@@ -489,8 +494,9 @@ export const LegacyGame = memo(function LegacyGame({
         setGuessedIds([]);
         setRecordedCompletion(false);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const guesses = useMemo<GamePlayer[]>(() => {
     const list: GamePlayer[] = [];
@@ -521,9 +527,9 @@ export const LegacyGame = memo(function LegacyGame({
   const isCard5Unlocked = isGameOver || wrongCount >= 3;
   const isCard6Unlocked = isGameOver || wrongCount >= 4;
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -546,6 +552,8 @@ export const LegacyGame = memo(function LegacyGame({
     } satisfies PersistedDailyLegacyState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     maxAttempts,
@@ -578,7 +586,7 @@ export const LegacyGame = memo(function LegacyGame({
       const nextWrongCount = isHit ? wrongCount : wrongCount + 1;
 
       triggerHaptic(isHit ? 14 : 18);
-      setGuessedIds((prev) => [...prev, player.id]);
+      setGuessedIds((prev) => (prev.includes(player.id) ? prev : [...prev, player.id]));
       setQuery('');
 
       if (isHit) {

@@ -45,7 +45,25 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
-import { ConfettiBurst, NationBadge } from './ui';
+import {
+  GAMES_PLAYERS,
+  normalizePlayerQuery,
+  type GamePlayer,
+} from '../../data/gamesPlayers';
+import { ConfettiBurst, NationBadge, PlayerAvatar } from './ui';
+
+const MEMORY_PLAYER_BY_NORM: ReadonlyMap<string, GamePlayer> = (() => {
+  const map = new Map<string, GamePlayer>();
+  for (const p of GAMES_PLAYERS) {
+    const key = normalizePlayerQuery(p.name);
+    if (key && !map.has(key)) map.set(key, p);
+    for (const al of p.aliases) {
+      const aKey = normalizePlayerQuery(al);
+      if (aKey && !map.has(aKey)) map.set(aKey, p);
+    }
+  }
+  return map;
+})();
 
 // ============================================================================
 // TYPES & CONSTANTS
@@ -460,15 +478,27 @@ export const MemoryXIGame = memo(function MemoryXIGame({
   const [phase, setPhase] = useState<MemoryPhase>('setup');
 
   // Sync when global difficulty selector changes in sticky back bar
+  const prevGlobalDiffRef = useRef<GameDifficulty | undefined>(globalDifficultyProp);
   useEffect(() => {
-    if (!globalDifficultyProp) return;
+    if (!globalDifficultyProp || prevGlobalDiffRef.current === globalDifficultyProp) return;
+    prevGlobalDiffRef.current = globalDifficultyProp;
     const mapped = mapGlobalToMemoryDifficulty(globalDifficultyProp);
-    setDifficulty((prev) => {
-      if (prev === mapped) return prev;
-      setPhase('setup');
-      setLivesLeft(DIFFICULTY_BY_ID[mapped].maxLives);
-      return mapped;
-    });
+    setDifficulty(mapped);
+    setPhase('setup');
+    setLivesLeft(DIFFICULTY_BY_ID[mapped].maxLives);
+    setStudyRemainingMs(DIFFICULTY_BY_ID[mapped].seconds * 1000);
+    setRecalledIndices([]);
+    setSlotOutcomes({});
+    setScore(0);
+    setStreak(0);
+    setMaxStreak(0);
+    setFeedback(null);
+    setInspectedSlotIdx(null);
+    setCurrentOrderIdx(0);
+    setMadeMistakeOnCurrent(false);
+    setWrongFlashSlotIdx(null);
+    setHintPulseSlotIdx(null);
+    setJustHitSlotIdx(null);
   }, [globalDifficultyProp]);
 
   const [unlimitedSquad, setUnlimitedSquad] = useState<FamousSquad>(() => {
@@ -902,6 +932,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
       const elapsedMs = Math.max(0, performance.now() - promptStartMsRef.current);
 
       if (slotIdx === currentTargetSlotIdx) {
+        if (recalledIndices.includes(slotIdx)) return;
         // CORRECT TAP!
         triggerHaptic(14);
         const nextStreak = madeMistakeOnCurrent ? 0 : streak + 1;
@@ -1667,19 +1698,29 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                 aria-live="polite"
                 className="rounded-2xl px-4 py-3 bg-gradient-to-r from-[#0A84FF]/14 via-[#5AC8FA]/12 to-[#10B981]/12 dark:from-[#0A84FF]/20 dark:via-[#5AC8FA]/14 dark:to-[#10B981]/16 border border-[#0A84FF]/35 flex items-center justify-between gap-3"
               >
-                <div className="min-w-0">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0071E3] dark:text-[#64D2FF]">
-                    {lang === 'pl' ? 'Kliknij, gdzie stał:' : 'Tap where played:'}
-                  </p>
-                  <p className="font-display font-extrabold text-lg sm:text-xl leading-tight text-[#1D1D1F] dark:text-white flex items-center gap-2 min-w-0 mt-0.5">
-                    <NationBadge
-                      nationality={currentTargetPlayer.flag}
-                      size="xs"
-                      lang={lang}
-                      className="shrink-0"
-                    />
-                    <span className="truncate">{currentTargetPlayer.name}</span>
-                  </p>
+                <div className="flex items-center gap-3 min-w-0">
+                  <PlayerAvatar
+                    player={
+                      MEMORY_PLAYER_BY_NORM.get(
+                        normalizePlayerQuery(currentTargetPlayer.name)
+                      ) ?? { name: currentTargetPlayer.name }
+                    }
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0071E3] dark:text-[#64D2FF]">
+                      {lang === 'pl' ? 'Kliknij, gdzie stał:' : 'Tap where played:'}
+                    </p>
+                    <p className="font-display font-extrabold text-lg sm:text-xl leading-tight text-[#1D1D1F] dark:text-white flex items-center gap-2 min-w-0 mt-0.5">
+                      <NationBadge
+                        nationality={currentTargetPlayer.flag}
+                        size="xs"
+                        lang={lang}
+                        className="shrink-0"
+                      />
+                      <span className="truncate">{currentTargetPlayer.name}</span>
+                    </p>
+                  </div>
                 </div>
 
                 {diffConfig.showPositionHint && (

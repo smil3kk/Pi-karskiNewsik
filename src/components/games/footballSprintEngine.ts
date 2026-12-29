@@ -332,7 +332,7 @@ function buildBothClubsQuestion(
   return {
     id: `sprint-both-${seq}-${pair.clubA}-${pair.clubB}-${correctPlayer.id}`,
     type: 'both_clubs',
-    promptPl: `Który piłkarz grał zarówno w ${clubAName}, jak i w ${clubBName}?`,
+    promptPl: `Który piłkarz grał zarówno w klubie ${clubAName}, jak i ${clubBName}?`,
     promptEn: `Which footballer played for both ${clubAName} and ${clubBName}?`,
     options,
     correctOptionId: correctPlayer.id,
@@ -420,15 +420,24 @@ export function buildSprintShareText(params: {
   totalAnswered: number;
   maxStreak: number;
   bestScore: number;
+  durationSec?: number;
   lang?: 'pl' | 'en';
 }): string {
-  const { score, correctCount, totalAnswered, maxStreak, bestScore, lang = 'pl' } = params;
+  const {
+    score,
+    correctCount,
+    totalAnswered,
+    maxStreak,
+    bestScore,
+    durationSec = SPRINT_DURATION_SEC,
+    lang = 'pl',
+  } = params;
   const accuracy =
     totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 0;
 
   if (lang === 'en') {
     return [
-      `⚡ VeloGoal 60-Second Sprint — ${score} pts`,
+      `⚡ VeloGoal ${durationSec}-Second Sprint — ${score} pts`,
       `🎯 Accuracy: ${correctCount}/${totalAnswered} (${accuracy}%) · 🔥 Max combo: ${maxStreak}`,
       `🏆 Personal Best: ${Math.max(score, bestScore)} pts`,
       'Play: velogoal.vercel.app',
@@ -436,7 +445,7 @@ export function buildSprintShareText(params: {
   }
 
   return [
-    `⚡ VeloGoal Sprint 60s — ${score} pkt`,
+    `⚡ VeloGoal Sprint ${durationSec}s — ${score} pkt`,
     `🎯 Trafienia: ${correctCount}/${totalAnswered} (${accuracy}%) · 🔥 Seria: ${maxStreak}`,
     `🏆 Rekord: ${Math.max(score, bestScore)} pkt`,
     'Zagraj: velogoal.vercel.app',

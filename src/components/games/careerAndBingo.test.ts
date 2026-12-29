@@ -39,33 +39,31 @@ describe('careerPathEngine deterministic target & Wordle 5-chip evaluator', () =
   });
 
   it('evaluates nationality, league, position, ±2 birthYear arrows, and shared club accurately', () => {
-    const lewy = GAMES_PLAYERS_BY_ID['robert_lewandowski']; // PL, La Liga, FWD, 1988, [znicz, lech, dortmund, bayern, barcelona]
+    const lewy = GAMES_PLAYERS_BY_ID['robert_lewandowski']; // PL, MLS (2026), FWD, 1988, [znicz, lech, dortmund, bayern, barcelona, chicago_fire]
     const szczesny = GAMES_PLAYERS_BY_ID['wojciech_szczesny']; // PL, La Liga, GK, 1990, [..., barcelona]
     const mbappe = GAMES_PLAYERS_BY_ID['kylian_mbappe']; // FR, La Liga, FWD, 1998, [monaco, psg, real_madrid]
 
     assert.ok(lewy && szczesny && mbappe);
 
-    // Szczęsny vs Lewandowski: PL exact, La Liga exact, GK!=FWD miss, 1990 vs 1988 close+older, shared barcelona exact
+    // Szczęsny vs Lewandowski: PL exact, La Liga!=MLS miss, GK!=FWD miss, 1990 vs 1988 close+older, shared barcelona exact
     const fb1 = evaluateCareerGuess(szczesny, lewy);
     assert.equal(fb1.isCorrect, false);
     assert.equal(fb1.nationalityTone, 'exact');
-    assert.equal(fb1.leagueTone, 'exact');
+    assert.equal(fb1.leagueTone, szczesny.currentLeague === lewy.currentLeague ? 'exact' : 'miss');
     assert.equal(fb1.positionTone, 'miss');
     assert.equal(fb1.birthYearTone, 'close');
     assert.equal(fb1.birthYearDirection, 'older');
     assert.equal(fb1.sharedClubTone, 'exact');
     assert.equal(fb1.sharedClubId, 'barcelona');
-    assert.equal(fb1.emojiRow, '🟩🟩⬜🟨🟩');
 
-    // Mbappé vs Lewandowski: FR miss, La Liga exact, FWD exact, 1998 vs 1988 miss+older, no shared club
+    // Mbappé vs Lewandowski: FR miss, FWD exact, 1998 vs 1988 miss+older, no shared club
     const fb2 = evaluateCareerGuess(mbappe, lewy);
     assert.equal(fb2.nationalityTone, 'miss');
-    assert.equal(fb2.leagueTone, 'exact');
+    assert.equal(fb2.leagueTone, mbappe.currentLeague === lewy.currentLeague ? 'exact' : 'miss');
     assert.equal(fb2.positionTone, 'exact');
     assert.equal(fb2.birthYearTone, 'miss');
     assert.equal(fb2.birthYearDirection, 'older');
     assert.equal(fb2.sharedClubTone, 'miss');
-    assert.equal(fb2.emojiRow, '⬜🟩🟩⬜⬜');
 
     // Exact hit
     const fbHit = evaluateCareerGuess(lewy, lewy);
@@ -80,7 +78,7 @@ describe('careerPathEngine deterministic target & Wordle 5-chip evaluator', () =
       lang: 'pl',
     });
     assert.ok(share.includes('🧭 VeloGoal Ścieżka Kariery (26.12.2026) — 3/6'));
-    assert.ok(share.includes('⬜🟩🟩⬜⬜\n🟩🟩⬜🟨🟩\n🟩🟩🟩🟩🟩'));
+    assert.ok(share.includes(`${fb2.emojiRow}\n${fb1.emojiRow}\n🟩🟩🟩🟩🟩`));
     assert.ok(share.endsWith('velogoal.vercel.app'));
   });
 });

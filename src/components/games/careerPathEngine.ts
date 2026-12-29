@@ -185,9 +185,17 @@ export function buildCareerShareText(params: {
   dateKey: string;
   guesses: readonly CareerGuessFeedback[];
   won: boolean;
+  maxAttempts?: number;
   lang?: 'pl' | 'en';
 }): string {
-  const { mode, dateKey, guesses, won, lang = 'pl' } = params;
+  const {
+    mode,
+    dateKey,
+    guesses,
+    won,
+    maxAttempts = CAREER_MAX_ATTEMPTS,
+    lang = 'pl',
+  } = params;
   const tag =
     mode === 'daily'
       ? formatCareerDatePl(dateKey)
@@ -195,7 +203,7 @@ export function buildCareerShareText(params: {
       ? 'Nieskończony'
       : 'Unlimited';
 
-  const scoreStr = won ? `${guesses.length}/${CAREER_MAX_ATTEMPTS}` : `X/${CAREER_MAX_ATTEMPTS}`;
+  const scoreStr = won ? `${guesses.length}/${maxAttempts}` : `X/${maxAttempts}`;
   const title =
     lang === 'pl'
       ? `🧭 VeloGoal Ścieżka Kariery (${tag}) — ${scoreStr}`

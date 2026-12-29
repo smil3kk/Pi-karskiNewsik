@@ -38,6 +38,7 @@ import {
   type BingoSession,
   type FilledBingoSquare,
 } from './futbolBingoEngine';
+import { formatCriterionFeedback } from './futbolGridEngine';
 import {
   ClubBadge,
   LeagueBadge,
@@ -117,33 +118,16 @@ function explainBingoMismatch(
   criterion: BingoCriterion,
   lang: Language
 ): string {
-  const label = lang === 'pl' ? criterion.labelPl : criterion.labelEn;
-  switch (criterion.kind) {
-    case 'club':
-      return lang === 'pl'
-        ? `${player.name} nie grał w klubie ${label}`
-        : `${player.name} never played for ${label}`;
-    case 'league':
-      return criterion.value === 'Emerytura'
-        ? lang === 'pl'
-          ? `${player.name} nadal jest aktywnym piłkarzem`
-          : `${player.name} is still active`
-        : lang === 'pl'
-        ? `${player.name} nigdy nie grał w lidze ${label}`
-        : `${player.name} never played in ${label}`;
-    case 'nationality':
-      return lang === 'pl'
-        ? `${player.name} nie reprezentuje kraju: ${label}`
-        : `${player.name} does not represent ${label}`;
-    case 'trophy':
-      return lang === 'pl'
-        ? `${player.name} nie zdobył trofeum: ${label}`
-        : `${player.name} hasn't won ${label}`;
-    case 'position':
-      return lang === 'pl'
-        ? `${player.name} nie występuje jako ${label.toLowerCase()}`
-        : `${player.name} is not a ${label.toLowerCase()}`;
-  }
+  const phrase = formatCriterionFeedback(
+    {
+      type: criterion.kind,
+      value: criterion.value,
+      labelPl: criterion.labelPl,
+      labelEn: criterion.labelEn,
+    },
+    { negated: true, lang }
+  );
+  return `${player.name} ${phrase}`;
 }
 
 function renderBingoCriterionBadge(criterion: BingoCriterion, lang: Language) {
@@ -321,12 +305,19 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     return () => window.clearTimeout(timer);
   }, [mismatchText]);
 
+  const processedDeckIndexRef = useRef<number>(-1);
+  useEffect(() => {
+    processedDeckIndexRef.current = -1;
+  }, [deckIndex, activeSeed, difficulty, mode]);
+
   const handleTapSquare = useCallback(
     (idx: number) => {
       if (isGameOver || !currentPlayer || filled[idx] !== null) return;
+      if (processedDeckIndexRef.current === deckIndex) return;
       const criterion = session.squares[idx];
       if (!criterion) return;
 
+      processedDeckIndexRef.current = deckIndex;
       const isMatch = playerMatchesBingoCriterion(currentPlayer, criterion);
 
       if (isMatch) {
@@ -339,6 +330,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
           flag: currentPlayer.nationality.code,
         };
         setFilled((prev) => {
+          if (prev[idx] !== null) return prev;
           const next = [...prev];
           next[idx] = placed;
           return next;
@@ -353,15 +345,17 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         setDeckIndex((prev) => prev + 1);
       }
     },
-    [isGameOver, currentPlayer, filled, session.squares, lang]
+    [isGameOver, currentPlayer, filled, deckIndex, session.squares, lang]
   );
 
   const handleSkipPlayer = useCallback(() => {
     if (isGameOver || !currentPlayer) return;
+    if (processedDeckIndexRef.current === deckIndex) return;
+    processedDeckIndexRef.current = deckIndex;
     triggerHaptic(8);
     setMismatchText(null);
     setDeckIndex((prev) => prev + 1);
-  }, [isGameOver, currentPlayer]);
+  }, [isGameOver, currentPlayer, deckIndex]);
 
   const handleSwitchMode = useCallback(
     (nextMode: BingoMode) => {
@@ -426,6 +420,13 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
   ]);
 
   const tierMeta = useMemo(() => {
+    const lc = evaluation.completedLines.length;
+    const linesPl =
+      lc === 1
+        ? '1 linia'
+        : lc % 10 >= 2 && lc % 10 <= 4 && (lc % 100 < 10 || lc % 100 >= 20)
+          ? `${lc} linie`
+          : `${lc} linii`;
     switch (evaluation.tier) {
       case 'gold':
         return {
@@ -436,8 +437,8 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         };
       case 'silver':
         return {
-          labelPl: `Srebrne Bingo (${evaluation.completedLines.length} linie)`,
-          labelEn: `Silver Bingo (${evaluation.completedLines.length} lines)`,
+          labelPl: `Srebrne Bingo (${linesPl})`,
+          labelEn: `Silver Bingo (${lc} lines)`,
           badgeClass:
             'bg-[#5AC8FA]/18 border-[#5AC8FA]/45 text-[#0369A1] dark:text-[#7DD3FC]',
         };

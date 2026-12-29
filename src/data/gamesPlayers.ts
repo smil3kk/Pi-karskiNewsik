@@ -37,13 +37,20 @@ import { SERIE_A_PLAYERS } from './players/serieAPlayers';
 import { LIGUE1_AND_EUROPE_PLAYERS } from './players/ligue1AndEuropePlayers';
 import { POLISH_AND_WORLD_PLAYERS } from './players/polishAndWorldPlayers';
 
+import {
+  isTransparentCutoutPhotoUrl,
+  PLAYER_PHOTOS_MAP,
+} from './players/playerPhotosMap';
+
 export {
   CLUB_METADATA,
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
   getClubLeague,
   getClubTier,
+  isTransparentCutoutPhotoUrl,
   NATION_METADATA,
+  PLAYER_PHOTOS_MAP,
   TIER_1_CLUB_IDS,
   TIER_2_CLUB_IDS,
   type ClubMetadata,
@@ -133,6 +140,18 @@ export interface CanonicalPlayerCriterion {
   value: string;
 }
 
+const CLUB_ID_ALIASES: Readonly<Record<string, string>> = {
+  as_roma: 'roma',
+  fc_barcelona: 'barcelona',
+  inter_milan: 'inter',
+  bayern_munich: 'bayern',
+  borussia_dortmund: 'dortmund',
+  paris_saint_germain: 'psg',
+  manchester_city: 'man_city',
+  manchester_united: 'man_utd',
+  atletico_madrid: 'atletico',
+};
+
 /**
  * Single canonical matcher used across Siatka 3×3, Bingo 4×4, Sprint, Connections & Link.
  * Always evaluates full career club & historical league history (never currentLeague-only!).
@@ -149,8 +168,10 @@ export function playerMatchesCriterion(
       }
       return getPlayerHistoricalLeagues(player).includes(target);
     }
-    case 'club':
-      return player.clubs.includes(criterion.value);
+    case 'club': {
+      const canonicalClub = CLUB_ID_ALIASES[criterion.value] ?? criterion.value;
+      return player.clubs.includes(canonicalClub);
+    }
     case 'nation':
     case 'nationality': {
       const raw = criterion.value.trim();

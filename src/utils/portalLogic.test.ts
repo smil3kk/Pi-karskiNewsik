@@ -2812,7 +2812,7 @@ test('Deep Games Fix: ban Tier-3 niche clubs from Daily/Easy/Medium Grid & Bingo
   );
   assert.equal(
     mismatch,
-    'Pau Cubarsí grał w La Liga (✓), ale nie zdobył trofeum: Mistrz Świata (✗).'
+    'Pau Cubarsí grał w La Lidze (✓), ale nie został Mistrzem Świata (✗).'
   );
 
   // 5. Real official ESPN League Logo URLs in LeagueBadge
@@ -2862,6 +2862,145 @@ test('Deep Games Fix: ban Tier-3 niche clubs from Daily/Easy/Medium Grid & Bingo
     `Expected non-_lib serverless functions in api/ <= 9, found ${apiFunctions.length}`
   );
 });
+
+test('Games Revolution: >=75% baked real player photos, Lucas Hernandez photo, Donyell Malen 2025/2026 clubs, 30 diverse Grid boards, Polish locative grammar & api <= 9', async () => {
+  const [playersMod, photosMapMod, gridMod] = await Promise.all([
+    import('../data/gamesPlayers.ts'),
+    import('../data/players/playerPhotosMap.ts'),
+    import('../components/games/futbolGridEngine.ts'),
+  ]);
+
+  // 1. At least 75%+ verified real photos baked into PLAYER_PHOTOS_MAP
+  const photoCount = Object.keys(photosMapMod.PLAYER_PHOTOS_MAP).length;
+  const minRequiredPhotos = Math.floor(playersMod.GAMES_PLAYERS.length * 0.75);
+  assert.ok(
+    photoCount >= minRequiredPhotos,
+    `Expected PLAYER_PHOTOS_MAP to have >= ${minRequiredPhotos} real photos (75% of ${playersMod.GAMES_PLAYERS.length}), got ${photoCount}`
+  );
+
+  // 2. Lucas Hernández has a real verified HTTPS photo URL in PLAYER_PHOTOS_MAP
+  const lucasPhoto = photosMapMod.PLAYER_PHOTOS_MAP['lucas_hernandez'];
+  assert.ok(
+    typeof lucasPhoto === 'string' && lucasPhoto.startsWith('https://'),
+    `Expected lucas_hernandez to have a verified HTTPS photo URL, got: ${String(lucasPhoto)}`
+  );
+
+  // 3. Donyell Malen matches Bundesliga AND as_roma (and roma, dortmund, aston_villa, psv)
+  const malen = playersMod.GAMES_PLAYERS_BY_ID['donyell_malen'];
+  assert.ok(malen, 'Expected donyell_malen in GAMES_PLAYERS_BY_ID');
+  assert.equal(
+    playersMod.playerMatchesCriterion(malen, { type: 'league', value: 'Bundesliga' }),
+    true,
+    'Donyell Malen must match Bundesliga'
+  );
+  assert.equal(
+    playersMod.playerMatchesCriterion(malen, { type: 'club', value: 'as_roma' }),
+    true,
+    'Donyell Malen must match as_roma'
+  );
+  assert.equal(
+    playersMod.playerMatchesCriterion(malen, { type: 'club', value: 'dortmund' }),
+    true,
+    'Donyell Malen must match dortmund'
+  );
+
+  // 4. 30 generated Grid boards across Daily/Easy/Medium/Hard:
+  //    ZERO boards with > 2 criteria from the same country/league, and strict per-cell player floors
+  const gridCases: { seed: string; difficulty: 'easy' | 'medium' | 'hard'; minCell: number }[] = [];
+  for (let i = 1; i <= 10; i += 1) {
+    const day = String(i).padStart(2, '0');
+    gridCases.push({ seed: `2026-11-${day}:grid`, difficulty: 'medium', minCell: 5 }); // Daily
+    gridCases.push({ seed: `2026-12-${day}:grid`, difficulty: 'easy', minCell: 5 });   // Easy
+  }
+  for (let i = 1; i <= 5; i += 1) {
+    gridCases.push({ seed: `unlimited:div-med-${i}:grid`, difficulty: 'medium', minCell: 4 });
+    gridCases.push({ seed: `unlimited:div-hard-${i}:grid`, difficulty: 'hard', minCell: 3 });
+  }
+  assert.equal(gridCases.length, 30);
+
+  for (const tc of gridCases) {
+    const board = gridMod.generateFutbolGridBoard(tc.seed, tc.difficulty);
+    const domainCounts = new Map<string, number>();
+    for (const crit of [...board.rows, ...board.cols]) {
+      const domain = gridMod.getCriterionCountryDomain(crit);
+      if (!domain) continue;
+      const next = (domainCounts.get(domain) ?? 0) + 1;
+      assert.ok(
+        next <= 2,
+        `Board ${tc.seed} (${tc.difficulty}) has ${next} criteria in country/league domain "${domain}" (max 2 allowed)`
+      );
+      domainCounts.set(domain, next);
+    }
+    assert.equal(gridMod.hasValidGridDiversity(board.rows, board.cols), true);
+    for (let idx = 0; idx < 9; idx += 1) {
+      const candidates = board.cellCandidates[idx];
+      assert.ok(
+        candidates.length >= tc.minCell,
+        `Board ${tc.seed} (${tc.difficulty}) cell ${idx} expected >= ${tc.minCell} players, got ${candidates.length}`
+      );
+    }
+  }
+
+  // 5. Polish feedback grammar produces proper locative/accusative/trophy forms (NEVER "w Bundesliga" or "w La Liga")
+  const bundesligaPos = gridMod.formatCriterionFeedback(
+    { type: 'league', value: 'Bundesliga', labelPl: 'Bundesliga' },
+    { negated: false, lang: 'pl' }
+  );
+  assert.equal(bundesligaPos, 'grał w Bundeslidze');
+  assert.equal(bundesligaPos.includes('w Bundesliga'), false);
+
+  const laLigaNeg = gridMod.formatCriterionFeedback(
+    { type: 'league', value: 'La Liga', labelPl: 'La Liga' },
+    { negated: true, lang: 'pl' }
+  );
+  assert.equal(laLigaNeg, 'nie grał w La Lidze');
+  assert.equal(laLigaNeg.includes('w La Liga'), false);
+
+  assert.equal(
+    gridMod.formatCriterionFeedback(
+      { type: 'league', value: 'Ekstraklasa', labelPl: 'Ekstraklasa' },
+      { negated: false, lang: 'pl' }
+    ),
+    'grał w Ekstraklasie'
+  );
+  assert.equal(
+    gridMod.formatCriterionFeedback(
+      { type: 'club', value: 'psg', labelPl: 'PSG' },
+      { negated: false, lang: 'pl' }
+    ),
+    'grał w PSG'
+  );
+  assert.equal(
+    gridMod.formatCriterionFeedback(
+      { type: 'nationality', value: 'PL', labelPl: 'Polska' },
+      { negated: false, lang: 'pl' }
+    ),
+    'reprezentuje Polskę'
+  );
+  assert.equal(
+    gridMod.formatCriterionFeedback(
+      { type: 'trophy', value: 'ucl', labelPl: 'Wygrał LM' },
+      { negated: false, lang: 'pl' }
+    ),
+    'zdobył Ligę Mistrzów'
+  );
+
+  // 6. Non-_lib serverless function files in api/ remain strictly <= 9
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const collectApiFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '_lib') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectApiFiles(full));
+      else if (entry.name.endsWith('.ts') && entry.name !== 'tsconfig.json') out.push(full);
+    }
+    return out;
+  };
+  const apiCount = collectApiFiles(path.join(repoRoot, 'api')).length;
+  assert.ok(apiCount <= 9, `Expected non-_lib api/ count <= 9, got ${apiCount}`);
+});
+
 
 
 

@@ -408,12 +408,7 @@ export const GamesHubView = memo(function GamesHubView({
     const syncClock = () => {
       const now = new Date();
       const nextKey = getTodayDateKey(now);
-      setTodayKey((prev) => {
-        if (prev !== nextKey) {
-          setStats(readGamesStats());
-        }
-        return nextKey;
-      });
+      setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
       setCountdown(getCountdownToNextReset(now));
     };
 
@@ -704,7 +699,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'memory_xi' && (
             <MemoryXIGame
-              key={`memory_xi:${todayKey}:${difficulty}`}
+              key={`memory_xi:${todayKey}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}

@@ -138,11 +138,10 @@ export const CareerPathGame = memo(function CareerPathGame({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       setQuery('');
       if (mode === 'daily') {
         const nextDailyTarget = selectCareerTarget(`${todayKey}:career:${difficulty}`, difficulty);
@@ -154,8 +153,9 @@ export const CareerPathGame = memo(function CareerPathGame({
         setGuessedIds([]);
         setRecordedCompletion(false);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   const guesses: CareerGuessFeedback[] = useMemo(() => {
     const list: CareerGuessFeedback[] = [];
@@ -180,9 +180,9 @@ export const CareerPathGame = memo(function CareerPathGame({
   );
   const bonusHintUnlocked = guesses.length >= Math.max(3, maxAttempts - 2) || isGameOver;
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -205,6 +205,8 @@ export const CareerPathGame = memo(function CareerPathGame({
     } satisfies PersistedDailyCareerState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     maxAttempts,
@@ -233,7 +235,7 @@ export const CareerPathGame = memo(function CareerPathGame({
 
       const isHit = player.id === target.id;
       triggerHaptic(isHit ? 14 : 18);
-      setGuessedIds((prev) => [...prev, player.id]);
+      setGuessedIds((prev) => (prev.includes(player.id) ? prev : [...prev, player.id]));
       setQuery('');
     },
     [isGameOver, guessedIdSet, target.id, lang, onNotify]
@@ -275,10 +277,11 @@ export const CareerPathGame = memo(function CareerPathGame({
       dateKey: todayKey,
       guesses,
       won: isWon,
+      maxAttempts,
       lang,
     });
     await shareGameResult(shareText, onNotify, lang);
-  }, [mode, todayKey, guesses, isWon, lang, onNotify]);
+  }, [mode, todayKey, guesses, isWon, maxAttempts, lang, onNotify]);
 
   const chipClass = (tone: 'exact' | 'close' | 'miss') => {
     if (tone === 'exact') {
@@ -564,10 +567,10 @@ export const CareerPathGame = memo(function CareerPathGame({
                   </div>
 
                   {/* 5 Feedback Chips (compact 5-col row on mobile too!) */}
-                  <div className="grid grid-cols-5 sm:contents gap-1.5">
+                  <div className="grid grid-cols-5 sm:contents gap-1 sm:gap-1.5">
                     {/* 1. Nationality */}
                     <div
-                      className={`rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
+                      className={`min-w-0 overflow-hidden rounded-xl border px-1 sm:px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
                         row.nationalityTone
                       )}`}
                     >
@@ -579,49 +582,49 @@ export const CareerPathGame = memo(function CareerPathGame({
                         size="xs"
                         lang={lang}
                       />
-                      <span className="text-[10px] font-bold font-mono-num mt-0.5">
+                      <span className="text-[10px] font-bold font-mono-num mt-0.5 truncate max-w-full">
                         {row.nationalityCode}
                       </span>
                     </div>
 
                     {/* 2. Current League / Status */}
                     <div
-                      className={`rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
+                      className={`min-w-0 overflow-hidden rounded-xl border px-1 sm:px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
                         row.leagueTone
                       )}`}
                     >
                       <span className="text-[8.5px] uppercase opacity-70 sm:hidden">
                         {lang === 'pl' ? 'Liga' : 'League'}
                       </span>
-                      <span className="text-[10px] sm:text-[11px] font-bold leading-tight line-clamp-2 break-words">
+                      <span className="text-[9.5px] sm:text-[11px] font-bold leading-tight line-clamp-2 break-words max-w-full">
                         {row.currentLeague}
                       </span>
                     </div>
 
                     {/* 3. Position */}
                     <div
-                      className={`rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
+                      className={`min-w-0 overflow-hidden rounded-xl border px-1 sm:px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
                         row.positionTone
                       )}`}
                     >
                       <span className="text-[8.5px] uppercase opacity-70 sm:hidden">
                         {lang === 'pl' ? 'Poz.' : 'Pos'}
                       </span>
-                      <span className="text-xs font-extrabold font-mono-num">
+                      <span className="text-xs font-extrabold font-mono-num truncate max-w-full">
                         {formatPositionLabel(row.position, lang)}
                       </span>
                     </div>
 
                     {/* 4. Birth Year + Arrow (↑ younger / ↓ older) */}
                     <div
-                      className={`rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
+                      className={`min-w-0 overflow-hidden rounded-xl border px-1 sm:px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
                         row.birthYearTone
                       )}`}
                     >
                       <span className="text-[8.5px] uppercase opacity-70 sm:hidden">
                         {lang === 'pl' ? 'Rok' : 'Year'}
                       </span>
-                      <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-extrabold font-mono-num">
+                      <span className="inline-flex items-center gap-0.5 text-[10.5px] sm:text-xs font-extrabold font-mono-num">
                         {row.birthYear}
                         {row.birthYearDirection === 'younger' && (
                           <ArrowUp className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -631,7 +634,7 @@ export const CareerPathGame = memo(function CareerPathGame({
                         )}
                       </span>
                       {row.birthYearDirection !== 'exact' && (
-                        <span className="text-[8.5px] font-semibold opacity-80 leading-none mt-0.5">
+                        <span className="text-[8.5px] font-semibold opacity-80 leading-none mt-0.5 truncate max-w-full">
                           {row.birthYearDirection === 'younger'
                             ? lang === 'pl'
                               ? 'młodszy'
@@ -645,7 +648,7 @@ export const CareerPathGame = memo(function CareerPathGame({
 
                     {/* 5. Shared Club */}
                     <div
-                      className={`rounded-xl border px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
+                      className={`min-w-0 overflow-hidden rounded-xl border px-1 sm:px-1.5 py-2 flex flex-col items-center justify-center text-center min-h-[50px] ${chipClass(
                         row.sharedClubTone
                       )}`}
                     >
@@ -660,12 +663,12 @@ export const CareerPathGame = memo(function CareerPathGame({
                             name={sharedMeta.name}
                             shortName={sharedMeta.shortName}
                           />
-                          <span className="text-[10px] font-extrabold font-mono-num mt-0.5">
+                          <span className="text-[10px] font-extrabold font-mono-num mt-0.5 truncate max-w-full">
                             {sharedMeta.shortName}
                           </span>
                         </>
                       ) : (
-                        <span className="text-[10.5px] font-bold opacity-75">
+                        <span className="text-[10.5px] font-bold opacity-75 truncate max-w-full">
                           {lang === 'pl' ? 'Brak' : 'None'}
                         </span>
                       )}

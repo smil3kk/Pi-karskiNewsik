@@ -755,35 +755,43 @@ export const LinkGame = memo(function LinkGame({
 
   const [query, setQuery] = useState<string>('');
   const [feedback, setFeedback] = useState<LinkFeedbackBanner | null>(null);
-  const [shakeTick, setShakeTick] = useState<number>(0);
+  const [isShaking, setIsShaking] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePuzzle = mode === 'daily' ? dailyPuzzle : unlimitedPuzzle ?? dailyPuzzle;
 
   // Reset Daily or Unlimited state cleanly if midnight rolls over or difficulty changes
-  const prevDiffRef = useRef(difficulty);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const diffChanged = prevDiffRef.current !== difficulty;
-    prevDiffRef.current = difficulty;
-    if (mode === 'daily') {
-      const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
-      setIntermediateIds(saved?.intermediateIds ?? []);
-      setRevealedHintCount(saved?.revealedHintCount ?? 0);
-      setRecordedCompletion(saved?.recordedCompletion ?? false);
-      setQuery('');
-      setFeedback(null);
-    } else if (diffChanged) {
-      const seed = `${todayKey}:link:unlimited:${Date.now()}:${difficulty}`;
-      const nextPuzzle = generateLinkPuzzle(seed, { difficulty });
-      setUnlimitedPuzzle(nextPuzzle);
-      setIntermediateIds([]);
-      setRevealedHintCount(0);
-      setRecordedCompletion(false);
-      setQuery('');
-      setFeedback(null);
+    if (loadedStateKey !== activeStateKey) {
+      if (mode === 'daily') {
+        const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
+        setIntermediateIds(saved?.intermediateIds ?? []);
+        setRevealedHintCount(saved?.revealedHintCount ?? 0);
+        setRecordedCompletion(saved?.recordedCompletion ?? false);
+        setQuery('');
+        setFeedback(null);
+      } else {
+        const seed = `${todayKey}:link:unlimited:${Date.now()}:${difficulty}`;
+        const nextPuzzle = generateLinkPuzzle(seed, { difficulty });
+        setUnlimitedPuzzle(nextPuzzle);
+        setIntermediateIds([]);
+        setRevealedHintCount(0);
+        setRecordedCompletion(false);
+        setQuery('');
+        setFeedback(null);
+      }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, dailyPuzzle, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, dailyPuzzle, difficulty, mode]);
+
+  useEffect(() => {
+    if (!isShaking) return;
+    const t = window.setTimeout(() => setIsShaking(false), 380);
+    return () => window.clearTimeout(t);
+  }, [isShaking]);
 
   const { nodes: chainNodes, closingClubIds } = useMemo(
     () =>
@@ -813,9 +821,9 @@ export const LinkGame = memo(function LinkGame({
     return set;
   }, [activePuzzle.startPlayer.id, chainNodes]);
 
-  // Persist Daily progress to localStorage
+  // Persist Daily progress to localStorage (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
     const payload: PersistedDailyLinkState = {
       dateKey: todayKey,
       startPlayerId: dailyPuzzle.startPlayer.id,
@@ -827,6 +835,8 @@ export const LinkGame = memo(function LinkGame({
     safeSetJson(getDailyLinkStorageKey(difficulty), payload);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     dailyPuzzle.startPlayer.id,
@@ -838,7 +848,7 @@ export const LinkGame = memo(function LinkGame({
 
   // Record Daily completion once in gamesEngine.ts
   useEffect(() => {
-    if (mode !== 'daily' || !isWon || recordedCompletion) return;
+    if (mode !== 'daily' || !isWon || recordedCompletion || loadedStateKey !== activeStateKey) return;
     const rating = getLinkRating(playerSteps, activePuzzle.optimalSteps);
     recordGameCompletion('link', {
       won: true,
@@ -850,6 +860,8 @@ export const LinkGame = memo(function LinkGame({
     onStatsUpdated?.();
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     isWon,
     recordedCompletion,
     playerSteps,
@@ -857,14 +869,11 @@ export const LinkGame = memo(function LinkGame({
     onStatsUpdated,
   ]);
 
-  const triggerInvalidShake = useCallback(
-    (message: string) => {
-      triggerHaptic(20);
-      setShakeTick((prev) => prev + 1);
-      setFeedback({ tone: 'miss', text: message });
-    },
-    []
-  );
+  const triggerInvalidShake = useCallback((message: string) => {
+    triggerHaptic(20);
+    setIsShaking(true);
+    setFeedback({ tone: 'miss', text: message });
+  }, []);
 
   const handleSelectCandidate = useCallback(
     (candidate: GamePlayer) => {
@@ -917,7 +926,9 @@ export const LinkGame = memo(function LinkGame({
         activePuzzle.targetPlayer
       );
 
-      setIntermediateIds(nextIds);
+      setIntermediateIds((prev) =>
+        prev.includes(candidate.id) ? prev : [...prev, candidate.id]
+      );
       setQuery('');
 
       if (sharedWithTarget.length > 0) {
@@ -1553,7 +1564,7 @@ export const LinkGame = memo(function LinkGame({
             >
               <span className="w-[2px] h-4 border-l-2 border-dashed border-black/15 dark:border-white/20" />
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.05] border border-dashed border-black/[0.14] dark:border-white/[0.18] text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                <Link2 className="w-3 h-3 text-[#BF5AF2]" />
+                <Link2 className="w-3 h-3 shrink-0 text-[#BF5AF2]" />
                 <span>
                   {lang === 'pl'
                     ? `Połącz ${currentAnchorPlayer.name} → ${activePuzzle.targetPlayer.name}`
@@ -1665,9 +1676,8 @@ export const LinkGame = memo(function LinkGame({
       {!isWon && (
         <div className="max-w-3xl mx-auto space-y-3 relative z-20">
           <motion.div
-            key={`shake-wrap-${shakeTick}`}
             animate={
-              shakeTick > 0 && !prefersReducedMotion
+              isShaking && !prefersReducedMotion
                 ? { x: [0, -8, 8, -6, 6, -3, 3, 0] }
                 : { x: 0 }
             }

@@ -473,11 +473,10 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
   const listboxId = useId();
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
-  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
+  const activeStateKey = `${todayKey}:${difficulty}`;
+  const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
-    const key = `${todayKey}:${difficulty}`;
-    if (prevStateKeyRef.current !== key) {
-      prevStateKeyRef.current = key;
+    if (loadedStateKey !== activeStateKey) {
       setQuery('');
       setDropdownOpen(false);
       setFeedback(null);
@@ -490,8 +489,9 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       } else {
         setGuessedIds([]);
       }
+      setLoadedStateKey(activeStateKey);
     }
-  }, [todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
   // Close autocomplete dropdown when clicking outside
   useEffect(() => {
@@ -526,20 +526,24 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
   const isFinalChance = !isGameOver && attemptsLeft === 1;
 
   // Clue unlock progression:
-  // Clue #1 open at start; each wrong guess unlocks the next clue (#2..#5).
-  // All 5 clues open automatically when the case finishes.
+  // Clue #1 open at start; each wrong guess unlocks the next clue (#2..#5),
+  // and Clue #5 opens on the final attempt (or 4th wrong guess on Easy/Medium) so Hard players can also unlock it!
+  const clue5WrongThreshold = Math.min(4, Math.max(3, maxAttempts - 1));
   const unlockedCluesCount = isGameOver
     ? STADIUM_TOTAL_CLUES
-    : Math.min(STADIUM_TOTAL_CLUES, 1 + wrongCount);
+    : Math.min(
+        STADIUM_TOTAL_CLUES,
+        1 + wrongCount + (wrongCount >= clue5WrongThreshold && clue5WrongThreshold < 4 ? 1 : 0)
+      );
 
   const isClue2Unlocked = isGameOver || wrongCount >= 1;
   const isClue3Unlocked = isGameOver || wrongCount >= 2;
   const isClue4Unlocked = isGameOver || wrongCount >= 3;
-  const isClue5Unlocked = isGameOver || wrongCount >= 4;
+  const isClue5Unlocked = isGameOver || wrongCount >= clue5WrongThreshold;
 
-  // Persist Daily progress & record completion in gamesEngine on finish
+  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
   useEffect(() => {
-    if (mode !== 'daily') return;
+    if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
@@ -562,6 +566,8 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
     } satisfies PersistedDailyStadiumState);
   }, [
     mode,
+    loadedStateKey,
+    activeStateKey,
     todayKey,
     difficulty,
     maxAttempts,
@@ -591,7 +597,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
         triggerHaptic(12);
         const dupMsg =
           lang === 'pl'
-            ? `${stadium.name} był już sprawdzany!`
+            ? `${stadium.name} — ten stadion był już sprawdzany!`
             : `${stadium.name} was already checked!`;
         setFeedback({ tone: 'info', text: dupMsg });
         onNotify?.(dupMsg, 'gold');
@@ -603,7 +609,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       const nextWrongCount = isHit ? wrongCount : wrongCount + 1;
 
       triggerHaptic(isHit ? 14 : 18);
-      setGuessedIds((prev) => [...prev, stadium.id]);
+      setGuessedIds((prev) => (prev.includes(stadium.id) ? prev : [...prev, stadium.id]));
       setQuery('');
       setDropdownOpen(false);
       setHighlightedIdx(0);
@@ -618,7 +624,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
           tone: 'hit',
           text:
             lang === 'pl'
-              ? `${rank.emoji} Sprawa rozwiązana w ${nextGuessesCount}/${maxAttempts}! Ranga: ${rank.labelPl}.`
+              ? `${rank.emoji} Sprawa rozwiązana w ${nextGuessesCount}. próbie (${nextGuessesCount}/${maxAttempts})! Ranga: ${rank.labelPl}.`
               : `${rank.emoji} Case solved in ${nextGuessesCount}/${maxAttempts}! Rank: ${rank.labelEn}.`,
         });
       } else if (nextGuessesCount >= maxAttempts) {
@@ -632,7 +638,11 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
         });
       } else {
         const newlyUnlocked =
-          nextWrongCount <= 4 ? nextWrongCount + 1 : null;
+          nextWrongCount === clue5WrongThreshold
+            ? 5
+            : nextWrongCount <= 4
+              ? nextWrongCount + 1
+              : null;
         setLastUnlockedClue(newlyUnlocked);
 
         const clueNamesPl: Record<number, string> = {
@@ -1478,9 +1488,13 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                 </h3>
                 {isClue5Unlocked && !isGameOver && (
                   <p className="text-[11px] font-semibold text-[#D70039] dark:text-[#FF6482]">
-                    {lang === 'pl'
-                      ? 'Ostatnia próba — wszystkie 5 tropów otwarte!'
-                      : 'Final attempt — all 5 clues revealed!'}
+                    {isFinalChance
+                      ? lang === 'pl'
+                        ? 'Ostatnia próba — wszystkie 5 tropów otwarte!'
+                        : 'Final attempt — all 5 clues revealed!'
+                      : lang === 'pl'
+                        ? 'Wszystkie 5 tropów otwarte!'
+                        : 'All 5 clues revealed!'}
                   </p>
                 )}
               </div>
@@ -1507,8 +1521,8 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                 <Lock className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
                 <span>
                   {lang === 'pl'
-                    ? 'Odblokuje się po 4. błędzie (ostatnia szansa)'
-                    : 'Unlocks after 4th wrong guess (final chance)'}
+                    ? `Odblokuje się po ${clue5WrongThreshold}. błędzie (ostatnia szansa)`
+                    : `Unlocks after wrong guess #${clue5WrongThreshold} (final chance)`}
                 </span>
               </p>
             )}
@@ -1571,6 +1585,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                 {query && (
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       setQuery('');
                       searchInputRef.current?.focus();
@@ -1587,7 +1602,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
             </form>
           </search>
 
-          {/* Autocomplete Results Listbox */}
+          {/* Autocomplete Results Listbox (spoiler-free: hides country/city before guessing) */}
           {isDropdownVisible && (
             <div
               id={listboxId}
@@ -1617,6 +1632,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                       aria-disabled={alreadyGuessed || undefined}
                       disabled={alreadyGuessed}
                       data-testid={`stadium-option-${stadium.id}`}
+                      onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setHighlightedIdx(idx)}
                       onClick={() => handleSubmitGuess(stadium)}
                       className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
@@ -1628,19 +1644,13 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <NationBadge
-                          nationality={stadium.flag}
-                          size="xs"
-                          lang={lang}
-                          className="shrink-0"
+                        <MapPin
+                          className="w-4 h-4 text-[#059669] dark:text-[#34D399] shrink-0 opacity-80"
+                          aria-hidden="true"
                         />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                             {stadium.name}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {stadium.city} ·{' '}
-                            {getCountryLabel(stadium.country, lang)}
                           </p>
                         </div>
                       </div>
@@ -1810,7 +1820,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                             <ArrowUp className="w-3 h-3 shrink-0" aria-hidden="true" />
                             <span>
                               {lang === 'pl'
-                                ? 'Pojemność: ↑ większy'
+                                ? 'Pojemność: ↑ większa'
                                 : 'Capacity: ↑ larger'}
                             </span>
                           </>
@@ -1819,7 +1829,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                             <ArrowDown className="w-3 h-3 shrink-0" aria-hidden="true" />
                             <span>
                               {lang === 'pl'
-                                ? 'Pojemność: ↓ mniejszy'
+                                ? 'Pojemność: ↓ mniejsza'
                                 : 'Capacity: ↓ smaller'}
                             </span>
                           </>
@@ -1867,13 +1877,13 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       {!isGameOver && (
         <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 px-2 text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
           <span>
-            🕵️ 1/5 = {lang === 'pl' ? 'Sherlock Futbolu' : 'Football Sherlock'}
+            🕵️ 1/{maxAttempts} = {lang === 'pl' ? 'Sherlock Futbolu' : 'Football Sherlock'}
           </span>
           <span>
-            🔎 2–3/5 = {lang === 'pl' ? 'Świetny Trop' : 'Great Lead'}
+            🔎 2–3/{maxAttempts} = {lang === 'pl' ? 'Świetny Trop' : 'Great Lead'}
           </span>
           <span>
-            ✅ 4–5/5 = {lang === 'pl' ? 'Sprawa Zamknięta' : 'Case Closed'}
+            ✅ 4{maxAttempts > 4 ? `–${maxAttempts}` : ''}/{maxAttempts} = {lang === 'pl' ? 'Sprawa Zamknięta' : 'Case Closed'}
           </span>
         </div>
       )}

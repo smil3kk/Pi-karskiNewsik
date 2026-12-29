@@ -71,6 +71,8 @@ export const FootballSprintGame = memo(function FootballSprintGame({
 
   const seqRef = useRef<number>(1);
   const nextTimerRef = useRef<number | null>(null);
+  const answeringRef = useRef<boolean>(false);
+  const finishedRoundRef = useRef<boolean>(false);
   const scoreRef = useRef<number>(0);
   const correctRef = useRef<number>(0);
   const answeredRef = useRef<number>(0);
@@ -84,24 +86,35 @@ export const FootballSprintGame = memo(function FootballSprintGame({
       window.clearTimeout(nextTimerRef.current);
       nextTimerRef.current = null;
     }
+    answeringRef.current = false;
   }, []);
 
   useEffect(() => clearPendingAdvance, [clearPendingAdvance]);
 
-  // Sync duration & preview question when difficulty changes while idle
+  // Sync duration & full state when difficulty changes while mounted
   const prevDiffRef = useRef(difficulty);
   useEffect(() => {
     if (prevDiffRef.current !== difficulty) {
       prevDiffRef.current = difficulty;
       clearPendingAdvance();
+      finishedRoundRef.current = false;
+      seqRef.current = 1;
       setPhase('ready');
       setTimeLeft(getSprintDurationSec(difficulty));
+      setScore(0);
+      setStreak(0);
+      setMaxStreak(0);
+      setCorrectCount(0);
+      setTotalAnswered(0);
+      setBonusPulse(0);
       setFlashAnswer(null);
       setQuestion(generateSprintQuestion(0, Math.random, undefined, difficulty));
     }
   }, [difficulty, clearPendingAdvance]);
 
   const finishRound = useCallback(() => {
+    if (finishedRoundRef.current) return;
+    finishedRoundRef.current = true;
     clearPendingAdvance();
     setPhase('finished');
     setFlashAnswer(null);
@@ -115,24 +128,24 @@ export const FootballSprintGame = memo(function FootballSprintGame({
     onStatsUpdated?.();
   }, [clearPendingAdvance, onStatsUpdated]);
 
-  // 1-second countdown timer while playing
+  // 1-second countdown timer while playing (pure state decrement; completion handled in separate effect)
   useEffect(() => {
     if (phase !== 'playing') return;
     const intervalId = window.setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(intervalId);
-          window.setTimeout(() => finishRound(), 0);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(intervalId);
-  }, [phase, finishRound]);
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase === 'playing' && timeLeft === 0) {
+      finishRound();
+    }
+  }, [phase, timeLeft, finishRound]);
 
   const handleStart = useCallback(() => {
     clearPendingAdvance();
+    finishedRoundRef.current = false;
     triggerHaptic(12);
     seqRef.current = 1;
     setTimeLeft(durationSec);
@@ -149,7 +162,8 @@ export const FootballSprintGame = memo(function FootballSprintGame({
 
   const handleSelectOption = useCallback(
     (optionId: string) => {
-      if (phase !== 'playing' || flashAnswer !== null) return;
+      if (phase !== 'playing' || flashAnswer !== null || answeringRef.current) return;
+      answeringRef.current = true;
       const isCorrect = optionId === question.correctOptionId;
       const outcome = applySprintAnswer({
         isCorrect,
@@ -161,11 +175,9 @@ export const FootballSprintGame = memo(function FootballSprintGame({
 
       if (isCorrect) {
         triggerHaptic(10);
-        setScore((prev) => {
-          const next = prev + outcome.pointsAwarded;
-          if (next > bestScore) setBestScore(next);
-          return next;
-        });
+        const nextScore = scoreRef.current + outcome.pointsAwarded;
+        setScore(nextScore);
+        if (nextScore > bestScore) setBestScore(nextScore);
         setCorrectCount((prev) => prev + 1);
         setStreak(outcome.nextStreak);
         setMaxStreak((prev) => Math.max(prev, outcome.nextStreak));
@@ -180,6 +192,8 @@ export const FootballSprintGame = memo(function FootballSprintGame({
       }
 
       nextTimerRef.current = window.setTimeout(() => {
+        nextTimerRef.current = null;
+        answeringRef.current = false;
         const nextSeq = seqRef.current;
         seqRef.current += 1;
         setQuestion(generateSprintQuestion(nextSeq, Math.random, undefined, difficulty));
@@ -197,10 +211,11 @@ export const FootballSprintGame = memo(function FootballSprintGame({
       totalAnswered,
       maxStreak,
       bestScore,
+      durationSec,
       lang,
     });
     await shareGameResult(text, onNotify, lang);
-  }, [score, correctCount, totalAnswered, maxStreak, bestScore, lang, onNotify]);
+  }, [score, correctCount, totalAnswered, maxStreak, bestScore, durationSec, lang, onNotify]);
 
   const currentMultiplier = getSprintComboMultiplier(streak);
   const timerPct = Math.min(100, Math.round((timeLeft / durationSec) * 100));

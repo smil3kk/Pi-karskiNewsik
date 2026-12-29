@@ -9,6 +9,7 @@ import {
   getVerifiedPlayerPhotoUrl,
   VERIFIED_ESPN_PLAYER_IDS,
 } from './playerPhotos';
+import { PLAYER_PHOTOS_MAP } from './playerPhotosMap';
 
 export type GamePlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 
@@ -877,7 +878,7 @@ export function buildPlayersFromTuples(tuples: readonly CompactPlayerTuple[]): G
       const popularityTier =
         explicitTier ?? inferPopularityTier(trophies, careerGoalsApprox, intlCapsApprox, clubs);
       const espnId = explicitEspnId ?? KNOWN_ESPN_PLAYER_IDS[id];
-      const photoUrl = getVerifiedPlayerPhotoUrl(id);
+      const photoUrl = PLAYER_PHOTOS_MAP[id] ?? getVerifiedPlayerPhotoUrl(id);
       const player: GamePlayer = {
         id,
         name,

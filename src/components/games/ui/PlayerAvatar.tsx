@@ -1,6 +1,12 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { GamePlayerNationality, GamePlayerPosition } from '../../../data/gamesPlayers';
-import { NATION_METADATA, type NationMetadata } from '../../../data/gamesPlayers';
+import {
+  isTransparentCutoutPhotoUrl,
+  NATION_METADATA,
+  PLAYER_PHOTOS_MAP,
+  type NationMetadata,
+} from '../../../data/gamesPlayers';
+import { safeGetJson, safeSetJson } from '../../../utils/safeStorage';
 import {
   getPlayerHeadshotUrl,
   getPlayerInitials,
@@ -64,12 +70,105 @@ const QUESTION_BADGE_CLASSES: Record<PlayerAvatarSize, string> = {
   xl: 'w-7 h-7 text-sm bottom-0.5 right-0.5',
 };
 
+// ---------------- Live On-Demand Wikipedia Fallback Cache (`vg_wiki_photos_v1`) ----------------
+
+const WIKI_PHOTO_CACHE_KEY = 'vg_wiki_photos_v1';
+const WIKI_PHOTO_CACHE_LIMIT = 240;
+const BAD_WIKI_THUMB_RE =
+  /(\.svg(?:$|[?#])|flag_of_|coat_of_arms|crest|logo|emblem|blank|no_image|placeholder|silhouette|soccer_ball|kit_|jersey_)/i;
+
+interface WikiPhotoCachePayload {
+  ts: number;
+  urls: Record<string, string | null>;
+}
+
+let memoryWikiPhotoCache: Record<string, string | null> | null = null;
+const inFlightWikiLookups = new Map<string, Promise<string | null>>();
+
+function getWikiPhotoCache(): Record<string, string | null> {
+  if (memoryWikiPhotoCache) return memoryWikiPhotoCache;
+  const stored = safeGetJson<Partial<WikiPhotoCachePayload> | null>(
+    WIKI_PHOTO_CACHE_KEY,
+    null
+  );
+  if (stored && stored.urls && typeof stored.urls === 'object') {
+    memoryWikiPhotoCache = { ...stored.urls };
+  } else {
+    memoryWikiPhotoCache = {};
+  }
+  return memoryWikiPhotoCache;
+}
+
+function writeWikiPhotoCacheEntry(cacheKey: string, url: string | null): void {
+  const cache = getWikiPhotoCache();
+  cache[cacheKey] = url;
+  const keys = Object.keys(cache);
+  if (keys.length > WIKI_PHOTO_CACHE_LIMIT) {
+    for (const oldKey of keys.slice(0, keys.length - WIKI_PHOTO_CACHE_LIMIT)) {
+      delete cache[oldKey];
+    }
+  }
+  safeSetJson(WIKI_PHOTO_CACHE_KEY, {
+    ts: Date.now(),
+    urls: cache,
+  } satisfies WikiPhotoCachePayload);
+}
+
+function fetchWikiSummaryPhotoCached(cacheKey: string, playerName: string): Promise<string | null> {
+  const cache = getWikiPhotoCache();
+  if (cacheKey in cache) {
+    return Promise.resolve(cache[cacheKey]);
+  }
+  const existing = inFlightWikiLookups.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      if (typeof fetch !== 'function') return null;
+      const slug = encodeURIComponent(playerName.trim().replace(/\s+/g, '_'));
+      const res = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (!res.ok) {
+        writeWikiPhotoCacheEntry(cacheKey, null);
+        return null;
+      }
+      const data = (await res.json()) as {
+        type?: string;
+        thumbnail?: { source?: string };
+      };
+      const rawUrl = data?.thumbnail?.source?.split('?')[0] ?? null;
+      if (
+        !rawUrl ||
+        data?.type === 'disambiguation' ||
+        !rawUrl.startsWith('https://') ||
+        BAD_WIKI_THUMB_RE.test(rawUrl)
+      ) {
+        writeWikiPhotoCacheEntry(cacheKey, null);
+        return null;
+      }
+      writeWikiPhotoCacheEntry(cacheKey, rawUrl);
+      return rawUrl;
+    } catch {
+      return null;
+    } finally {
+      inFlightWikiLookups.delete(cacheKey);
+    }
+  })();
+
+  inFlightWikiLookups.set(cacheKey, task);
+  return task;
+}
+
 /**
  * Unified lazy-loaded player avatar for VeloGoal Games Hub.
- * - Prefers verified HTTP-200 portrait URLs (`player.photoUrl`), then ESPN headshots (`player.espnId`).
- * - Tracks failed URLs in memory (`FAILED_ASSET_URLS`) and instantly renders a custom SVG
- *   football kit / monogram crest tinted in the player's `primaryClub` color — zero broken icons ever.
- * - Supports `silhouette={true}` mystery cutout mode and `neutralFallback={true}` spoiler-free mode.
+ * Priority order:
+ *  1. Verified baked-in photo map `PLAYER_PHOTOS_MAP[player.id]` (or `player.photoUrl`)
+ *  2. Verified ESPN headshot (`player.espnId`)
+ *  3. Lazy on-demand CORS fetch from Wikipedia REST Summary API cached in `safeStorage.ts` (`vg_wiki_photos_v1`)
+ *  4. Premium club-colored football kit SVG fallback ONLY if zero photo exists anywhere.
+ * Transparent cutouts (`strCutout` / ESPN) receive `object-cover object-top scale-105` + radial collector spotlight.
  */
 export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   player,
@@ -79,26 +178,82 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
-  const primaryPhotoUrl = silhouette ? null : player?.photoUrl ?? null;
+  const mappedPhotoUrl =
+    !silhouette && player?.id ? PLAYER_PHOTOS_MAP[player.id] ?? null : null;
+  const primaryPhotoUrl = silhouette ? null : mappedPhotoUrl ?? player?.photoUrl ?? null;
   const espnUrl = silhouette ? null : getPlayerHeadshotUrl(player?.espnId);
+  const wikiCacheKey =
+    !silhouette && player?.name
+      ? (player.id || player.name.trim().toLowerCase())
+      : null;
+
   const [primaryFailed, setPrimaryFailed] = useState<boolean>(() =>
     hasAssetUrlFailed(primaryPhotoUrl)
   );
   const [espnFailed, setEspnFailed] = useState<boolean>(() =>
     hasAssetUrlFailed(espnUrl)
   );
+  const [wikiFallbackUrl, setWikiFallbackUrl] = useState<string | null>(() => {
+    if (!wikiCacheKey) return null;
+    const cached = getWikiPhotoCache()[wikiCacheKey];
+    return typeof cached === 'string' && !hasAssetUrlFailed(cached) ? cached : null;
+  });
+  const [wikiFailed, setWikiFailed] = useState<boolean>(() =>
+    hasAssetUrlFailed(wikiFallbackUrl)
+  );
 
   useEffect(() => {
     setPrimaryFailed(hasAssetUrlFailed(primaryPhotoUrl));
     setEspnFailed(hasAssetUrlFailed(espnUrl));
-  }, [primaryPhotoUrl, espnUrl]);
+    if (wikiCacheKey) {
+      const cached = getWikiPhotoCache()[wikiCacheKey];
+      const nextWiki =
+        typeof cached === 'string' && !hasAssetUrlFailed(cached) ? cached : null;
+      setWikiFallbackUrl(nextWiki);
+      setWikiFailed(hasAssetUrlFailed(nextWiki));
+    } else {
+      setWikiFallbackUrl(null);
+      setWikiFailed(false);
+    }
+  }, [primaryPhotoUrl, espnUrl, wikiCacheKey]);
+
+  const needsLiveWikiLookup =
+    !silhouette &&
+    Boolean(player?.name) &&
+    Boolean(wikiCacheKey) &&
+    (!primaryPhotoUrl || primaryFailed) &&
+    (!espnUrl || espnFailed) &&
+    !wikiFallbackUrl &&
+    !wikiFailed;
+
+  useEffect(() => {
+    if (!needsLiveWikiLookup || !wikiCacheKey || !player?.name) return;
+    const cache = getWikiPhotoCache();
+    if (wikiCacheKey in cache) return;
+
+    let cancelled = false;
+    void fetchWikiSummaryPhotoCached(wikiCacheKey, player.name).then((url) => {
+      if (cancelled) return;
+      if (url && !hasAssetUrlFailed(url)) {
+        setWikiFallbackUrl(url);
+        setWikiFailed(false);
+      } else {
+        setWikiFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsLiveWikiLookup, wikiCacheKey, player?.name]);
 
   const activeUrl =
     primaryPhotoUrl && !primaryFailed
       ? primaryPhotoUrl
       : espnUrl && !espnFailed
         ? espnUrl
-        : null;
+        : wikiFallbackUrl && !wikiFailed
+          ? wikiFallbackUrl
+          : null;
 
   const sizeClass = SIZE_CLASSES[size];
   const dim = PIXEL_DIMS[size];
@@ -182,17 +337,30 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     : clubVisual?.secondaryColor ?? (isHexColorLight(primaryColor) ? '#0F172A' : '#FFFFFF');
 
   if (activeUrl) {
+    const isCutout = isTransparentCutoutPhotoUrl(activeUrl);
     return (
       <span
         data-testid="player-avatar-img"
         className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/10 dark:ring-white/15 shadow-sm ${sizeClass} ${className}`}
         style={{
           background: neutralFallback
-            ? 'radial-gradient(circle at 50% 28%, rgba(51,65,85,0.5) 0%, rgba(15,23,42,0.92) 100%)'
-            : `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
+            ? 'radial-gradient(circle at 50% 28%, rgba(71,85,105,0.62) 0%, rgba(15,23,42,0.95) 100%)'
+            : isCutout
+              ? `radial-gradient(circle at 50% 24%, ${primaryColor}85 0%, ${primaryColor}33 48%, rgba(11,15,26,0.96) 100%)`
+              : `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
         }}
         title={player?.name}
       >
+        {isCutout && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 62%)',
+            }}
+          />
+        )}
         <img
           src={activeUrl}
           alt={player?.name ?? 'Player'}
@@ -205,11 +373,15 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
             markAssetUrlFailed(activeUrl);
             if (activeUrl === primaryPhotoUrl) {
               setPrimaryFailed(true);
-            } else {
+            } else if (activeUrl === espnUrl) {
               setEspnFailed(true);
+            } else {
+              setWikiFailed(true);
             }
           }}
-          className="w-full h-full object-cover object-top"
+          className={`relative w-full h-full object-cover object-top ${
+            isCutout ? 'scale-105' : ''
+          }`}
         />
       </span>
     );

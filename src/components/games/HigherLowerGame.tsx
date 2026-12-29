@@ -76,6 +76,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
   const recentIdsRef = useRef<string[]>([pair[0].id, pair[1].id]);
   const rafRef = useRef<number>(0);
   const timeoutRef = useRef<number | null>(null);
+  const guessingRef = useRef<boolean>(false);
 
   const clearTimers = useCallback(() => {
     if (rafRef.current) {
@@ -86,6 +87,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
       window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
+    guessingRef.current = false;
   }, []);
 
   useEffect(() => clearTimers, [clearTimers]);
@@ -124,7 +126,9 @@ export const HigherLowerGame = memo(function HigherLowerGame({
 
   const handleGuess = useCallback(
     (choice: HigherLowerChoice) => {
-      if (phase !== 'playing') return;
+      if (phase !== 'playing' || guessingRef.current) return;
+      clearTimers();
+      guessingRef.current = true;
       const [playerA, playerB] = pair;
       const valA = getPlayerMetricValue(playerA, metric);
       const valB = getPlayerMetricValue(playerB, metric);
@@ -152,6 +156,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
           }
 
           timeoutRef.current = window.setTimeout(() => {
+            timeoutRef.current = null;
             const recentSet = new Set(recentIdsRef.current);
             const challenger = pickNextChallenger(
               playerB,
@@ -169,6 +174,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
             setPhase('playing');
             setVerdict(null);
             setAnimatedValueB(0);
+            guessingRef.current = false;
           }, ADVANCE_DELAY_MS);
         } else {
           triggerHaptic(26);
@@ -181,7 +187,9 @@ export const HigherLowerGame = memo(function HigherLowerGame({
           onStatsUpdated?.();
 
           timeoutRef.current = window.setTimeout(() => {
+            timeoutRef.current = null;
             setPhase('gameover');
+            guessingRef.current = false;
           }, ADVANCE_DELAY_MS);
         }
       };
@@ -207,7 +215,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
       };
       rafRef.current = window.requestAnimationFrame(tick);
     },
-    [phase, pair, metric, score, bestScore, onStatsUpdated, difficulty]
+    [phase, pair, metric, score, bestScore, onStatsUpdated, difficulty, clearTimers]
   );
 
   const handleShare = useCallback(async () => {
@@ -350,7 +358,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
                       {playerA.name}
                     </h2>
                     <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] flex items-center gap-1.5 min-w-0">
-                      <ClubBadge clubId={playerA.primaryClub} size="xs" />
+                      <ClubBadge clubId={playerA.clubs[playerA.clubs.length - 1] ?? playerA.primaryClub} size="xs" />
                       <span className="truncate">
                         {getLastClubLabel(playerA)} · {playerA.birthYear}
                       </span>
@@ -436,7 +444,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
                       {playerB.name}
                     </h2>
                     <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] flex items-center gap-1.5 min-w-0">
-                      <ClubBadge clubId={playerB.primaryClub} size="xs" />
+                      <ClubBadge clubId={playerB.clubs[playerB.clubs.length - 1] ?? playerB.primaryClub} size="xs" />
                       <span className="truncate">
                         {getLastClubLabel(playerB)} · {playerB.birthYear}
                       </span>

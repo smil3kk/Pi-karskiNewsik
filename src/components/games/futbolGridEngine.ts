@@ -157,9 +157,243 @@ export function playerMatchesCriterion(
   });
 }
 
+export interface FeedbackCriterionLike {
+  type: 'club' | 'league' | 'nationality' | 'nation' | 'trophy' | 'position';
+  value: string;
+  labelPl?: string;
+  labelEn?: string;
+}
+
+const POLISH_LEAGUE_LOCATIVE: Readonly<Record<string, string>> = {
+  Bundesliga: 'Bundeslidze',
+  'La Liga': 'La Lidze',
+  Ekstraklasa: 'Ekstraklasie',
+  'Premier League': 'Premier League',
+  'Serie A': 'Serie A',
+  'Ligue 1': 'Ligue 1',
+  Eredivisie: 'Eredivisie',
+  'Primeira Liga': 'Primeira Lidze',
+  'Liga Portugal': 'Primeira Lidze',
+  'Saudi Pro League': 'Saudi Pro League',
+  'Saudi Pro': 'Saudi Pro League',
+  MLS: 'MLS',
+  'Süper Lig': 'Süper Lig',
+  'Scottish Premiership': 'Scottish Premiership',
+};
+
+const POLISH_NATION_CASES: Readonly<Record<string, { acc: string; gen: string }>> = {
+  PL: { acc: 'Polskę', gen: 'Polski' },
+  IT: { acc: 'Włochy', gen: 'Włoch' },
+  DE: { acc: 'Niemcy', gen: 'Niemiec' },
+  FR: { acc: 'Francję', gen: 'Francji' },
+  ES: { acc: 'Hiszpanię', gen: 'Hiszpanii' },
+  EN: { acc: 'Anglię', gen: 'Anglii' },
+  BR: { acc: 'Brazylię', gen: 'Brazylii' },
+  AR: { acc: 'Argentynę', gen: 'Argentyny' },
+  PT: { acc: 'Portugalię', gen: 'Portugalii' },
+  NL: { acc: 'Holandię', gen: 'Holandii' },
+  BE: { acc: 'Belgię', gen: 'Belgii' },
+  HR: { acc: 'Chorwację', gen: 'Chorwacji' },
+  NO: { acc: 'Norwegię', gen: 'Norwegii' },
+  SE: { acc: 'Szwecję', gen: 'Szwecji' },
+  UY: { acc: 'Urugwaj', gen: 'Urugwaju' },
+  CO: { acc: 'Kolumbię', gen: 'Kolumbii' },
+  EG: { acc: 'Egipt', gen: 'Egiptu' },
+  SN: { acc: 'Senegal', gen: 'Senegalu' },
+  MA: { acc: 'Maroko', gen: 'Maroka' },
+  DZ: { acc: 'Algierię', gen: 'Algierii' },
+  CI: { acc: 'Wybrzeże Kości Słoniowej', gen: 'Wybrzeża Kości Słoniowej' },
+  CM: { acc: 'Kamerun', gen: 'Kamerunu' },
+  NG: { acc: 'Nigerię', gen: 'Nigerii' },
+  GA: { acc: 'Gabon', gen: 'Gabonu' },
+  KR: { acc: 'Koreę Południową', gen: 'Korei Południowej' },
+  JP: { acc: 'Japonię', gen: 'Japonii' },
+  WA: { acc: 'Walię', gen: 'Walii' },
+  SC: { acc: 'Szkocję', gen: 'Szkocji' },
+  RS: { acc: 'Serbię', gen: 'Serbii' },
+  SI: { acc: 'Słowenię', gen: 'Słowenii' },
+  AT: { acc: 'Austrię', gen: 'Austrii' },
+  CH: { acc: 'Szwajcarię', gen: 'Szwajcarii' },
+  DK: { acc: 'Danię', gen: 'Danii' },
+  CZ: { acc: 'Czechy', gen: 'Czech' },
+  UA: { acc: 'Ukrainę', gen: 'Ukrainy' },
+  GE: { acc: 'Gruzję', gen: 'Gruzji' },
+  TR: { acc: 'Turcję', gen: 'Turcji' },
+  CA: { acc: 'Kanadę', gen: 'Kanady' },
+  US: { acc: 'USA', gen: 'USA' },
+  CL: { acc: 'Chile', gen: 'Chile' },
+  EC: { acc: 'Ekwador', gen: 'Ekwadoru' },
+  BA: { acc: 'Bośnię i Hercegowinę', gen: 'Bośni i Hercegowiny' },
+  HU: { acc: 'Węgry', gen: 'Węgier' },
+  SK: { acc: 'Słowację', gen: 'Słowacji' },
+  RO: { acc: 'Rumunię', gen: 'Rumunii' },
+  BG: { acc: 'Bułgarię', gen: 'Bułgarii' },
+  GR: { acc: 'Grecję', gen: 'Grecji' },
+  IE: { acc: 'Irlandię', gen: 'Irlandii' },
+  GH: { acc: 'Ghanę', gen: 'Ghany' },
+  MX: { acc: 'Meksyk', gen: 'Meksyku' },
+};
+
+const POLISH_NATION_NAME_TO_CODE: Readonly<Record<string, string>> = {
+  polska: 'PL',
+  wlochy: 'IT',
+  włochy: 'IT',
+  niemcy: 'DE',
+  francja: 'FR',
+  hiszpania: 'ES',
+  anglia: 'EN',
+  brazylia: 'BR',
+  argentyna: 'AR',
+  portugalia: 'PT',
+  holandia: 'NL',
+  belgia: 'BE',
+  chorwacja: 'HR',
+  norwegia: 'NO',
+  szwecja: 'SE',
+  urugwaj: 'UY',
+  kolumbia: 'CO',
+  dania: 'DK',
+  serbia: 'RS',
+  szwajcaria: 'CH',
+  austria: 'AT',
+  czechy: 'CZ',
+  szkocja: 'SC',
+  walia: 'WA',
+  usa: 'US',
+};
+
+const POLISH_TROPHY_FEEDBACK: Readonly<Record<string, { pos: string; neg: string }>> = {
+  ucl: { pos: 'zdobył Ligę Mistrzów', neg: 'nie zdobył Ligi Mistrzów' },
+  world_cup: { pos: 'został Mistrzem Świata', neg: 'nie został Mistrzem Świata' },
+  euro: { pos: 'został Mistrzem Europy', neg: 'nie został Mistrzem Europy' },
+  copa_america: { pos: 'zdobył Copa América', neg: 'nie zdobył Copa América' },
+  ballon_dor: { pos: 'zdobył Złotą Piłkę', neg: 'nie zdobył Złotej Piłki' },
+  premier_league: { pos: 'wygrał Premier League', neg: 'nie wygrał Premier League' },
+  la_liga: { pos: 'wygrał La Ligę', neg: 'nie wygrał La Ligi' },
+  bundesliga: { pos: 'wygrał Bundesligę', neg: 'nie wygrał Bundesligi' },
+  serie_a: { pos: 'wygrał Serie A', neg: 'nie wygrał Serie A' },
+};
+
+const ENGLISH_TROPHY_FEEDBACK: Readonly<Record<string, { pos: string; neg: string }>> = {
+  ucl: { pos: 'won the Champions League', neg: 'has not won the Champions League' },
+  world_cup: { pos: 'won the World Cup', neg: 'has not won the World Cup' },
+  euro: { pos: 'won UEFA Euro', neg: 'has not won UEFA Euro' },
+  copa_america: { pos: 'won Copa América', neg: 'has not won Copa América' },
+  ballon_dor: { pos: "won the Ballon d'Or", neg: "has not won the Ballon d'Or" },
+  premier_league: { pos: 'won the Premier League', neg: 'has not won the Premier League' },
+  la_liga: { pos: 'won La Liga', neg: 'has not won La Liga' },
+  bundesliga: { pos: 'won the Bundesliga', neg: 'has not won the Bundesliga' },
+  serie_a: { pos: 'won Serie A', neg: 'has not won Serie A' },
+};
+
+const POLISH_POSITION_LABEL: Readonly<Record<string, string>> = {
+  GK: 'bramkarz',
+  DEF: 'obrońca',
+  MID: 'pomocnik',
+  FWD: 'napastnik',
+};
+
+const ENGLISH_POSITION_LABEL: Readonly<Record<string, string>> = {
+  GK: 'goalkeeper',
+  DEF: 'defender',
+  MID: 'midfielder',
+  FWD: 'forward',
+};
+
+/**
+ * Formats natural, grammatically accurate Polish & English criterion feedback phrases
+ * (proper Polish locative/accusative/genitive forms — never "w Bundesliga" or "w La Liga").
+ */
+export function formatCriterionFeedback(
+  criterion: FeedbackCriterionLike,
+  options?: { negated?: boolean; lang?: 'pl' | 'en' }
+): string {
+  const negated = options?.negated ?? false;
+  const lang = options?.lang ?? 'pl';
+  const labelPl = criterion.labelPl ?? criterion.value;
+  const labelEn = criterion.labelEn ?? criterion.value;
+
+  if (lang === 'en') {
+    switch (criterion.type) {
+      case 'club':
+        return negated ? `never played for ${labelEn}` : `played for ${labelEn}`;
+      case 'league':
+        if (criterion.value === 'Emerytura') {
+          return negated ? 'is still an active player' : 'is retired';
+        }
+        return negated ? `never played in ${labelEn}` : `played in ${labelEn}`;
+      case 'nationality':
+      case 'nation':
+        return negated ? `does not represent ${labelEn}` : `represents ${labelEn}`;
+      case 'trophy': {
+        const spec = ENGLISH_TROPHY_FEEDBACK[criterion.value];
+        if (spec) return negated ? spec.neg : spec.pos;
+        return negated ? `has not won ${labelEn}` : `won ${labelEn}`;
+      }
+      case 'position': {
+        const pos = ENGLISH_POSITION_LABEL[criterion.value] ?? labelEn.toLowerCase();
+        return negated ? `is not a ${pos}` : `plays as a ${pos}`;
+      }
+    }
+  }
+
+  switch (criterion.type) {
+    case 'club': {
+      const clubLabel =
+        criterion.labelPl ?? SHORT_CLUB_NAMES[criterion.value] ?? GAME_CLUBS[criterion.value]?.name ?? criterion.value;
+      if (criterion.value === 'psg' || clubLabel === 'PSG') {
+        return negated ? 'nie grał w PSG' : 'grał w PSG';
+      }
+      return negated ? `nie grał w klubie ${clubLabel}` : `grał w klubie ${clubLabel}`;
+    }
+    case 'league': {
+      if (criterion.value === 'Emerytura') {
+        return negated ? 'nadal jest aktywnym piłkarzem' : 'zakończył karierę';
+      }
+      const locative =
+        POLISH_LEAGUE_LOCATIVE[criterion.value] ?? POLISH_LEAGUE_LOCATIVE[labelPl];
+      if (locative) {
+        return negated ? `nie grał w ${locative}` : `grał w ${locative}`;
+      }
+      return negated ? `nie grał w lidze ${labelPl}` : `grał w lidze ${labelPl}`;
+    }
+    case 'nationality':
+    case 'nation': {
+      const upperCode = criterion.value.trim().toUpperCase();
+      const mappedCode =
+        POLISH_NATION_CASES[upperCode]
+          ? upperCode
+          : POLISH_NATION_NAME_TO_CODE[labelPl.trim().toLowerCase()];
+      const cases = mappedCode ? POLISH_NATION_CASES[mappedCode] : undefined;
+      if (cases) {
+        return negated ? `nie reprezentuje ${cases.gen}` : `reprezentuje ${cases.acc}`;
+      }
+      // Graceful Polish declension fallback for unmapped -ia / -ja / -a countries
+      if (/ia$/i.test(labelPl)) {
+        const stem = labelPl.slice(0, -1);
+        return negated ? `nie reprezentuje ${stem}i` : `reprezentuje ${stem}ę`;
+      }
+      if (/ja$/i.test(labelPl)) {
+        const stem = labelPl.slice(0, -1);
+        return negated ? `nie reprezentuje ${stem}i` : `reprezentuje ${stem}ę`;
+      }
+      return negated ? `nie reprezentuje ${labelPl}` : `reprezentuje ${labelPl}`;
+    }
+    case 'trophy': {
+      const spec = POLISH_TROPHY_FEEDBACK[criterion.value];
+      if (spec) return negated ? spec.neg : spec.pos;
+      return negated ? `nie zdobył trofeum ${labelPl}` : `zdobył trofeum ${labelPl}`;
+    }
+    case 'position': {
+      const pos = POLISH_POSITION_LABEL[criterion.value] ?? labelPl.toLowerCase();
+      return negated ? `nie występuje jako ${pos}` : `występuje jako ${pos}`;
+    }
+  }
+}
+
 /**
  * Explains clearly in 1 concise sentence WHY a guessed footballer did not match BOTH criteria
- * (e.g. "Pau Cubarsí grał w La Liga (✓), ale nie zdobył trofeum: Mistrz Świata (✗).").
+ * (e.g. "Pau Cubarsí grał w La Lidze (✓), ale nie został Mistrzem Świata (✗).").
  */
 export function explainGridMismatch(
   player: GamePlayer,
@@ -170,33 +404,10 @@ export function explainGridMismatch(
   const rowOk = playerMatchesCriterion(player, row);
   const colOk = playerMatchesCriterion(player, col);
 
-  const okPhrase = (c: GridCriterion): string => {
-    if (lang === 'pl') {
-      if (c.type === 'club') return `grał w klubie ${c.labelPl}`;
-      if (c.type === 'league') return `grał w ${c.labelPl}`;
-      if (c.type === 'nationality') return `reprezentuje kraj: ${c.labelPl}`;
-      if (c.value === 'ballon_dor') return `zdobył nagrodę: ${c.labelPl}`;
-      return `zdobył trofeum: ${c.labelPl}`;
-    }
-    if (c.type === 'club') return `played for ${c.labelEn}`;
-    if (c.type === 'league') return `played in ${c.labelEn}`;
-    if (c.type === 'nationality') return `represents ${c.labelEn}`;
-    return `won ${c.labelEn}`;
-  };
-
-  const failPhrase = (c: GridCriterion): string => {
-    if (lang === 'pl') {
-      if (c.type === 'club') return `nie grał w klubie ${c.labelPl}`;
-      if (c.type === 'league') return `nie grał w ${c.labelPl}`;
-      if (c.type === 'nationality') return `nie reprezentuje kraju: ${c.labelPl}`;
-      if (c.value === 'ballon_dor') return `nie zdobył nagrody: ${c.labelPl}`;
-      return `nie zdobył trofeum: ${c.labelPl}`;
-    }
-    if (c.type === 'club') return `never played for ${c.labelEn}`;
-    if (c.type === 'league') return `never played in ${c.labelEn}`;
-    if (c.type === 'nationality') return `does not represent ${c.labelEn}`;
-    return `has not won ${c.labelEn}`;
-  };
+  const okPhrase = (c: GridCriterion): string =>
+    formatCriterionFeedback(c, { negated: false, lang });
+  const failPhrase = (c: GridCriterion): string =>
+    formatCriterionFeedback(c, { negated: true, lang });
 
   if (rowOk && !colOk) {
     return lang === 'pl'
@@ -463,12 +674,102 @@ export function isRedundantPair(a: GridCriterion, b: GridCriterion): boolean {
   return false;
 }
 
+const LEAGUE_TO_COUNTRY_DOMAIN: Readonly<Record<string, string>> = {
+  'Premier League': 'EN',
+  Championship: 'EN',
+  'League One': 'EN',
+  'La Liga': 'ES',
+  Bundesliga: 'DE',
+  '2. Bundesliga': 'DE',
+  '3. Liga': 'DE',
+  'Serie A': 'IT',
+  'Ligue 1': 'FR',
+  Ekstraklasa: 'PL',
+  '1. Liga': 'PL',
+  Eredivisie: 'NL',
+  'Primeira Liga': 'PT',
+  'Liga Portugal': 'PT',
+  'Scottish Premiership': 'SC',
+  'Süper Lig': 'TR',
+  'Jupiler Pro League': 'BE',
+  'Swiss Super League': 'CH',
+  'Bundesliga (AT)': 'AT',
+  MLS: 'US',
+  'Saudi Pro League': 'SA',
+  Brasileirão: 'BR',
+  'Primera División': 'AR',
+};
+
+/**
+ * Maps a grid criterion (club, league, or nationality) to its canonical country/league domain
+ * (e.g. `club:ac_milan`, `club:inter`, `league:Serie A`, `nat:IT` all map to `'IT'`).
+ * International trophies return `null`.
+ */
+export function getCriterionCountryDomain(criterion: GridCriterion): string | null {
+  if (criterion.type === 'nationality') {
+    return criterion.value.trim().toUpperCase() || null;
+  }
+  if (criterion.type === 'league') {
+    return LEAGUE_TO_COUNTRY_DOMAIN[criterion.value] ?? criterion.value;
+  }
+  if (criterion.type === 'club') {
+    const lg = getClubLeague(criterion.value);
+    if (!lg) return null;
+    return LEAGUE_TO_COUNTRY_DOMAIN[lg] ?? lg;
+  }
+  return null;
+}
+
+/**
+ * Prevents monotonous / country-clustered 3×3 grids:
+ * - Strictly at most 2 criteria from the same country/league across all 6 headers
+ *   (e.g. never AC Milan + Inter + AS Roma, never AC Milan + Inter + Włochy).
+ * - Never places 2 clubs from the same domestic league on BOTH rows and columns alongside that nation.
+ */
+export function hasValidGridDiversity(
+  rows: readonly GridCriterion[],
+  cols: readonly GridCriterion[]
+): boolean {
+  const domainCounts = new Map<string, number>();
+  const all = [...rows, ...cols];
+  for (const c of all) {
+    const dom = getCriterionCountryDomain(c);
+    if (!dom) continue;
+    const next = (domainCounts.get(dom) ?? 0) + 1;
+    if (next > 2) return false;
+    domainCounts.set(dom, next);
+  }
+
+  // Also avoid putting 3 clubs from the exact same league or 2 clubs from league X on rows + 2 on cols
+  const rowLeagueCounts = new Map<string, number>();
+  const colLeagueCounts = new Map<string, number>();
+  for (const r of rows) {
+    if (r.type === 'club') {
+      const lg = getClubLeague(r.value);
+      if (lg) rowLeagueCounts.set(lg, (rowLeagueCounts.get(lg) ?? 0) + 1);
+    }
+  }
+  for (const c of cols) {
+    if (c.type === 'club') {
+      const lg = getClubLeague(c.value);
+      if (lg) colLeagueCounts.set(lg, (colLeagueCounts.get(lg) ?? 0) + 1);
+    }
+  }
+  for (const [lg, rCnt] of rowLeagueCounts.entries()) {
+    const cCnt = colLeagueCounts.get(lg) ?? 0;
+    if (rCnt + cCnt > 2) return false;
+  }
+
+  return true;
+}
+
 function evaluateBoardCandidates(
   rows: [GridCriterion, GridCriterion, GridCriterion],
   cols: [GridCriterion, GridCriterion, GridCriterion],
   seed: string,
   difficulty: GameDifficulty
 ): GamePlayer[][] | null {
+  if (!hasValidGridDiversity(rows, cols)) return null;
   const minCount = getMinCellMatchesForSeed(seed, difficulty);
   const cells: GamePlayer[][] = [];
   for (let r = 0; r < 3; r += 1) {
@@ -485,10 +786,10 @@ function evaluateBoardCandidates(
 }
 
 /**
- * Curated guaranteed fallback board per difficulty (all Tier-1 clubs, >= 6 recognizable players per cell).
+ * Curated guaranteed fallback board per difficulty (all Tier-1 clubs, max 1 criterion per country, >= 6 recognizable players per cell).
  */
 function buildFallbackBoard(seed: string, difficulty: GameDifficulty): FutbolGridBoard {
-  const fallbackRowIds = ['club:real_madrid', 'club:barcelona', 'club:chelsea'] as const;
+  const fallbackRowIds = ['club:real_madrid', 'club:bayern', 'club:chelsea'] as const;
   const fallbackColIds = ['league:Serie A', 'trophy:ucl', 'nat:FR'] as const;
 
   const rows = fallbackRowIds.map((id) => CRITERIA_BY_ID.get(id)!) as [
@@ -514,6 +815,7 @@ function buildFallbackBoard(seed: string, difficulty: GameDifficulty): FutbolGri
  * Generates a deterministic, 100% solvable 3×3 Futbol Grid board for any seed & difficulty.
  * Guarantees:
  * - Zero Tier-3 clubs on Daily, Easy, and Medium boards.
+ * - Strict country/league diversity (max 2 criteria per country/league on a single board).
  * - Every cell meets the strict solvability floor (>=5 recognizable on Daily/Easy, >=4 Medium, >=3 Hard).
  * - Full 9-distinct-player bipartite solution exists.
  */
@@ -543,23 +845,48 @@ export function generateFutbolGridBoard(
 
   const eligiblePool = activePool.filter((c) => neighbors.has(c.id));
 
-  for (let attempt = 0; attempt < 320; attempt += 1) {
+  for (let attempt = 0; attempt < 360; attempt += 1) {
     const shuffled = seededShuffle(eligiblePool, rng);
     const r0 = shuffled[0];
     if (!r0) break;
 
     const r0Neighbors = neighbors.get(r0.id) ?? [];
 
-    // Pick 3 distinct columns from r0's neighbors, keeping variety across types
+    // Track domain counts incrementally so we never waste attempts on monotonous boards
+    const domainCounts = new Map<string, number>();
+    const bumpDomain = (c: GridCriterion, delta: number) => {
+      const dom = getCriterionCountryDomain(c);
+      if (dom) domainCounts.set(dom, (domainCounts.get(dom) ?? 0) + delta);
+    };
+    const canAddDomain = (c: GridCriterion, maxPerDomain: number): boolean => {
+      const dom = getCriterionCountryDomain(c);
+      if (!dom) return true;
+      return (domainCounts.get(dom) ?? 0) < maxPerDomain;
+    };
+    bumpDomain(r0, 1);
+
+    // Pick 3 distinct columns from r0's neighbors, keeping variety across types & countries
     const colCandidates = seededShuffle(r0Neighbors, rng);
     const chosenCols: GridCriterion[] = [];
+    const colClubLeagues = new Set<string>();
     let colTrophies = 0;
     let colLeagues = 0;
+    const maxColDomain = attempt < 180 ? 1 : 2;
     for (const cand of colCandidates) {
       if (cand.id === r0.id) continue;
-      if (cand.type === 'trophy' && colTrophies >= 1 && attempt < 240) continue;
+      if (cand.type === 'trophy' && colTrophies >= 1 && attempt < 260) continue;
       if (cand.type === 'league' && colLeagues >= 2) continue;
+      if (!canAddDomain(cand, maxColDomain)) continue;
+      if (cand.type === 'club' && attempt < 220) {
+        const lg = getClubLeague(cand.value);
+        if (lg && colClubLeagues.has(lg)) continue;
+      }
       chosenCols.push(cand);
+      bumpDomain(cand, 1);
+      if (cand.type === 'club') {
+        const lg = getClubLeague(cand.value);
+        if (lg) colClubLeagues.add(lg);
+      }
       if (cand.type === 'trophy') colTrophies += 1;
       if (cand.type === 'league') colLeagues += 1;
       if (chosenCols.length === 3) break;
@@ -579,12 +906,27 @@ export function generateFutbolGridBoard(
     if (validRowCandidates.length < 2) continue;
 
     const chosenRows: GridCriterion[] = [r0];
+    const rowClubLeagues = new Set<string>();
+    if (r0.type === 'club') {
+      const lg = getClubLeague(r0.value);
+      if (lg) rowClubLeagues.add(lg);
+    }
     let rowTrophies = r0.type === 'trophy' ? 1 : 0;
     let rowLeagues = r0.type === 'league' ? 1 : 0;
     for (const cand of validRowCandidates) {
-      if (cand.type === 'trophy' && rowTrophies >= 1 && attempt < 240) continue;
-      if (cand.type === 'league' && rowLeagues >= 1 && attempt < 240) continue;
+      if (cand.type === 'trophy' && rowTrophies >= 1 && attempt < 260) continue;
+      if (cand.type === 'league' && rowLeagues >= 1 && attempt < 260) continue;
+      if (!canAddDomain(cand, 2)) continue;
+      if (cand.type === 'club' && attempt < 220) {
+        const lg = getClubLeague(cand.value);
+        if (lg && rowClubLeagues.has(lg)) continue;
+      }
       chosenRows.push(cand);
+      bumpDomain(cand, 1);
+      if (cand.type === 'club') {
+        const lg = getClubLeague(cand.value);
+        if (lg) rowClubLeagues.add(lg);
+      }
       if (cand.type === 'trophy') rowTrophies += 1;
       if (cand.type === 'league') rowLeagues += 1;
       if (chosenRows.length === 3) break;
@@ -594,11 +936,11 @@ export function generateFutbolGridBoard(
     const rowsTuple = chosenRows as [GridCriterion, GridCriterion, GridCriterion];
     const colsTuple = chosenCols as [GridCriterion, GridCriterion, GridCriterion];
 
-    if (attempt < 200) {
+    if (attempt < 220) {
       const types = new Set([...rowsTuple, ...colsTuple].map((c) => c.type));
       if (types.size < 2) continue;
       // On hard mode, bias toward including at least one Tier-2/3 club or trophy/non-major nation
-      if (difficulty === 'hard' && attempt < 130) {
+      if (difficulty === 'hard' && attempt < 150) {
         const hasHardElement = [...rowsTuple, ...colsTuple].some(
           (c) =>
             c.type === 'trophy' ||
