@@ -2339,6 +2339,72 @@ test('5-story 50/50 split-screen daily4 OG slides, zero-ellipsis Polish copy, an
   }
 });
 
+test('Task 22: modular 600+ men footballers DB, 70+ clubs & 55+ nations metadata, expanded extended datasets, <1ms search, and zero homepage leakage', async () => {
+  const [playersMod, ext, engine] = await Promise.all([
+    import('../data/gamesPlayers.ts'),
+    import('../data/gamesExtendedData.ts'),
+    import('./gamesEngine.ts'),
+  ]);
+
+  // 1. Modular roster >= 600 unique real men's players, synced with VERIFIED_GAMES_PLAYERS_COUNT
+  assert.ok(
+    playersMod.GAMES_PLAYERS_COUNT >= 600,
+    `Expected >= 600 players, got ${playersMod.GAMES_PLAYERS_COUNT}`
+  );
+  assert.equal(engine.VERIFIED_GAMES_PLAYERS_COUNT, playersMod.GAMES_PLAYERS_COUNT);
+
+  const seenIds = new Set<string>();
+  for (const p of playersMod.GAMES_PLAYERS) {
+    assert.ok(!seenIds.has(p.id), `Duplicate player id: ${p.id}`);
+    seenIds.add(p.id);
+    assert.ok(Boolean(playersMod.GAME_CLUBS[p.primaryClub]), `Invalid primaryClub ${p.primaryClub} on ${p.id}`);
+    assert.ok(p.popularityTier === 1 || p.popularityTier === 2 || p.popularityTier === 3);
+    for (const c of p.clubs) {
+      assert.ok(Boolean(playersMod.GAME_CLUBS[c]), `Unregistered club ${c} on ${p.id}`);
+    }
+  }
+
+  // 2. Rich CLUB_METADATA (70+) and NATION_METADATA (55+)
+  assert.ok(Object.keys(playersMod.CLUB_METADATA).length >= 70);
+  assert.ok(Object.keys(playersMod.NATION_METADATA).length >= 55);
+  for (const club of Object.values(playersMod.CLUB_METADATA)) {
+    assert.ok(club.name.length > 1 && club.shortName.length >= 2);
+    assert.match(club.primaryColor, /^#[0-9A-Fa-f]{6}$/);
+    assert.match(club.secondaryColor, /^#[0-9A-Fa-f]{6}$/);
+    assert.ok(club.league.length > 1);
+  }
+  for (const nat of Object.values(playersMod.NATION_METADATA)) {
+    assert.ok(nat.code.length === 2 && nat.namePl.length > 1 && nat.flag.length > 0);
+    assert.match(nat.primaryColor, /^#[0-9A-Fa-f]{6}$/);
+  }
+
+  // 3. Expanded TOP10_LISTS (+10 -> >=30), FAMOUS_SQUADS (+6 -> >=21), STADIUMS_DATA (+10 -> >=38)
+  assert.ok(ext.TOP10_LISTS.length >= 30, `Expected >=30 Top10 lists, got ${ext.TOP10_LISTS.length}`);
+  assert.ok(ext.FAMOUS_SQUADS.length >= 21, `Expected >=21 Famous Squads, got ${ext.FAMOUS_SQUADS.length}`);
+  assert.ok(ext.STADIUMS_DATA.length >= 38, `Expected >=38 Stadiums, got ${ext.STADIUMS_DATA.length}`);
+
+  // 4. Blazing-fast <1ms indexed autocomplete search
+  assert.equal(playersMod.searchPlayers('lewan')[0]?.id, 'robert_lewandowski');
+  assert.equal(playersMod.searchPlayers('mbape')[0]?.id, 'kylian_mbappe');
+  assert.equal(playersMod.searchPlayers('szczes')[0]?.id, 'wojciech_szczesny');
+  assert.equal(playersMod.searchPlayers('pele')[0]?.id, 'pele');
+
+  const queries = ['lewan', 'mbape', 'szczes', 'haland', 'messi', 'ronaldo', 'yamal', 'boniek', 'zidane', 'kimmich'];
+  const t0 = performance.now();
+  for (let i = 0; i < 40; i += 1) {
+    for (const q of queries) playersMod.searchPlayers(q, 8);
+  }
+  const avgMs = (performance.now() - t0) / (queries.length * 40);
+  assert.ok(avgMs < 1.0, `Expected searchPlayers avg < 1ms, got ${avgMs.toFixed(3)}ms`);
+
+  // 5. Hard performance lock: homepage App.tsx & GamesHubView never import src/data/players
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const appSource = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
+  const hubSource = fs.readFileSync(path.join(repoRoot, 'src/components/games/GamesHubView.tsx'), 'utf8');
+  assert.equal(appSource.includes('data/players'), false);
+  assert.equal(hubSource.includes('data/players'), false);
+});
+
 
 
 

@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CLUB_METADATA,
   GAME_CLUBS,
   GAMES_PLAYERS,
   GAMES_PLAYERS_COUNT,
+  NATION_METADATA,
   searchPlayers,
   type GameTrophyId,
 } from '../data/gamesPlayers';
@@ -58,10 +60,18 @@ const VALID_TROPHIES = new Set<GameTrophyId>([
 ]);
 
 describe('gamesPlayers verified men-only database', () => {
-  it('contains 180-220 unique verified footballers with complete valid metadata', () => {
+  it('contains 600+ unique verified men footballers with complete metadata, 70+ clubs, and 55+ nations', () => {
     assert.ok(
-      GAMES_PLAYERS_COUNT >= 180 && GAMES_PLAYERS_COUNT <= 220,
-      `Expected 180-220 players, got ${GAMES_PLAYERS_COUNT}`
+      GAMES_PLAYERS_COUNT >= 600,
+      `Expected >= 600 players, got ${GAMES_PLAYERS_COUNT}`
+    );
+    assert.ok(
+      Object.keys(CLUB_METADATA).length >= 70,
+      `Expected >= 70 CLUB_METADATA entries, got ${Object.keys(CLUB_METADATA).length}`
+    );
+    assert.ok(
+      Object.keys(NATION_METADATA).length >= 55,
+      `Expected >= 55 NATION_METADATA entries, got ${Object.keys(NATION_METADATA).length}`
     );
 
     const seenIds = new Set<string>();
@@ -73,8 +83,19 @@ describe('gamesPlayers verified men-only database', () => {
       assert.ok(p.aliases.length > 0, `Missing aliases for ${p.id}`);
       assert.ok(p.nationality.flag.length > 0, `Missing flag for ${p.id}`);
       assert.ok(['GK', 'DEF', 'MID', 'FWD'].includes(p.position), `Invalid position for ${p.id}`);
-      assert.ok(p.birthYear >= 1950 && p.birthYear <= 2009, `Invalid birthYear for ${p.id}`);
+      assert.ok(p.birthYear >= 1910 && p.birthYear <= 2009, `Invalid birthYear ${p.birthYear} for ${p.id}`);
       assert.ok(p.clubs.length >= 1, `Empty clubs for ${p.id}`);
+      assert.ok(
+        Boolean(GAME_CLUBS[p.primaryClub]),
+        `Unregistered primaryClub "${p.primaryClub}" on player ${p.id}`
+      );
+      assert.ok(
+        p.popularityTier === 1 || p.popularityTier === 2 || p.popularityTier === 3,
+        `Invalid popularityTier "${p.popularityTier}" on player ${p.id}`
+      );
+      if (p.espnId !== undefined) {
+        assert.ok(Number.isInteger(p.espnId) && p.espnId > 0, `Invalid espnId on player ${p.id}`);
+      }
 
       for (const clubId of p.clubs) {
         assert.ok(
@@ -90,7 +111,7 @@ describe('gamesPlayers verified men-only database', () => {
     }
   });
 
-  it('includes required Polish, Saudi Pro League, and MLS stars', () => {
+  it('includes required Polish, Saudi Pro League, MLS, and global icon stars', () => {
     const ids = new Set(GAMES_PLAYERS.map((p) => p.id));
     const required = [
       'robert_lewandowski',
@@ -105,6 +126,10 @@ describe('gamesPlayers verified men-only database', () => {
       'matty_cash',
       'nicola_zalewski',
       'sebastian_szymanski',
+      'zbigniew_boniek',
+      'grzegorz_lato',
+      'kazimierz_deyna',
+      'artur_boruc',
       'cristiano_ronaldo',
       'neymar',
       'karim_benzema',
@@ -116,13 +141,17 @@ describe('gamesPlayers verified men-only database', () => {
       'sergio_busquets',
       'jordi_alba',
       'marco_reus',
+      'pele',
+      'diego_maradona',
+      'johan_cruyff',
+      'franz_beckenbauer',
     ];
     for (const id of required) {
       assert.ok(ids.has(id), `Missing required player: ${id}`);
     }
   });
 
-  it('finds players instantly with diacritic-insensitive and typo-tolerant search', () => {
+  it('finds players in <1ms with diacritic-insensitive and typo-tolerant search', () => {
     const lewan = searchPlayers('lewan');
     assert.equal(lewan[0]?.id, 'robert_lewandowski');
 
@@ -140,6 +169,19 @@ describe('gamesPlayers verified men-only database', () => {
 
     assert.equal(searchPlayers('   ').length, 0);
     assert.ok(searchPlayers('a', 5).length <= 5);
+
+    const benchQueries = [
+      'lewan', 'mbape', 'szczes', 'haland', 'messi', 'ronaldo', 'yamal',
+      'pele', 'maradona', 'zidane', 'boniek', 'kvarat', 'salah', 'bellingham',
+    ];
+    const start = performance.now();
+    for (let r = 0; r < 50; r += 1) {
+      for (const q of benchQueries) {
+        searchPlayers(q, 8);
+      }
+    }
+    const avgMs = (performance.now() - start) / (benchQueries.length * 50);
+    assert.ok(avgMs < 1.0, `Expected searchPlayers avg < 1ms, got ${avgMs.toFixed(3)}ms`);
   });
 });
 

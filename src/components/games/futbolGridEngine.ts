@@ -412,13 +412,19 @@ function getPlayerObviousnessWeight(player: GamePlayer): number {
       : player.position === 'DEF'
       ? 0.85
       : 0.78;
+  const tierFactor =
+    player.popularityTier === 1
+      ? 1.65
+      : player.popularityTier === 2
+      ? 1.0
+      : 0.52;
   const statsScore =
     18 +
     Math.min(player.careerGoalsApprox, 850) * 0.14 +
     Math.min(player.intlCapsApprox, 200) * 0.25 +
     player.trophies.length * 14;
 
-  return Math.max(8, statsScore * recencyBoost * posFactor);
+  return Math.max(5, statsScore * recencyBoost * posFactor * tierFactor);
 }
 
 /**

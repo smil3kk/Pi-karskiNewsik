@@ -13,7 +13,7 @@ import {
 export const GAMES_STATS_STORAGE_KEY = 'vg_games_stats_v1';
 export const GAMES_TIMEZONE = 'Europe/Warsaw';
 export const VELOGOAL_SHARE_URL = 'velogoal.vercel.app';
-export const VERIFIED_GAMES_PLAYERS_COUNT = 220;
+export const VERIFIED_GAMES_PLAYERS_COUNT = 932;
 
 export type GameId =
   | 'grid'
