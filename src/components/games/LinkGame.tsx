@@ -6,8 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type KeyboardEvent,
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -16,7 +14,6 @@ import {
   Infinity as InfinityIcon,
   Lightbulb,
   Link2,
-  Search,
   Share2,
   Shield,
   Shuffle,
@@ -24,14 +21,12 @@ import {
   Star,
   Target,
   Trophy,
-  X,
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
   GAME_CLUBS,
   GAMES_PLAYERS,
   GAMES_PLAYERS_BY_ID,
-  searchPlayers,
   type GamePlayer,
   type GamePlayerPosition,
 } from '../../data/gamesPlayers';
@@ -44,6 +39,12 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import {
+  ClubBadge,
+  NationBadge,
+  PlayerAvatar,
+  PlayerSearchInput,
+} from './ui';
 
 type LinkMode = 'daily' | 'unlimited';
 
@@ -687,8 +688,6 @@ export const LinkGame = memo(function LinkGame({
   onStatsUpdated,
 }: LazyGameComponentProps) {
   const prefersReducedMotion = useReducedMotion();
-  const inputId = useId();
-  const listboxId = useId();
   const feedbackId = useId();
 
   const dailyPuzzle = useMemo(() => selectDailyLinkPuzzle(todayKey), [todayKey]);
@@ -713,12 +712,9 @@ export const LinkGame = memo(function LinkGame({
   );
 
   const [query, setQuery] = useState<string>('');
-  const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
   const [feedback, setFeedback] = useState<LinkFeedbackBanner | null>(null);
   const [shakeTick, setShakeTick] = useState<number>(0);
 
-  const comboboxContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePuzzle = mode === 'daily' ? dailyPuzzle : unlimitedPuzzle ?? dailyPuzzle;
@@ -731,7 +727,6 @@ export const LinkGame = memo(function LinkGame({
     setRevealedHintCount(saved?.revealedHintCount ?? 0);
     setRecordedCompletion(saved?.recordedCompletion ?? false);
     setQuery('');
-    setDropdownOpen(false);
     setFeedback(null);
   }, [todayKey, dailyPuzzle, mode]);
 
@@ -806,30 +801,6 @@ export const LinkGame = memo(function LinkGame({
     onStatsUpdated,
   ]);
 
-  // Close autocomplete dropdown on outside click
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        comboboxContainerRef.current &&
-        event.target instanceof Node &&
-        !comboboxContainerRef.current.contains(event.target)
-      ) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, []);
-
-  const searchResults = useMemo(() => {
-    if (!query.trim()) return [];
-    return searchPlayers(query, 8);
-  }, [query]);
-
-  useEffect(() => {
-    setHighlightedIdx(0);
-  }, [query]);
-
   const triggerInvalidShake = useCallback(
     (message: string) => {
       triggerHaptic(20);
@@ -870,7 +841,6 @@ export const LinkGame = memo(function LinkGame({
             : `This player did not share any club with ${currentAnchorPlayer.name}`
         );
         setQuery('');
-        setDropdownOpen(false);
         return;
       }
 
@@ -882,7 +852,6 @@ export const LinkGame = memo(function LinkGame({
             : `This player did not share any club with ${currentAnchorPlayer.name}`
         );
         setQuery('');
-        setDropdownOpen(false);
         searchInputRef.current?.focus();
         return;
       }
@@ -896,7 +865,6 @@ export const LinkGame = memo(function LinkGame({
 
       setIntermediateIds(nextIds);
       setQuery('');
-      setDropdownOpen(false);
 
       if (sharedWithTarget.length > 0) {
         const finalClub = getClubDisplay(sharedWithTarget[0]);
@@ -940,42 +908,6 @@ export const LinkGame = memo(function LinkGame({
       onNotify,
       triggerInvalidShake,
     ]
-  );
-
-  const handleFormSubmit = useCallback(
-    (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      if (isWon || searchResults.length === 0) return;
-      const candidate = searchResults[highlightedIdx] ?? searchResults[0];
-      if (candidate) {
-        handleSelectCandidate(candidate);
-      }
-    },
-    [isWon, searchResults, highlightedIdx, handleSelectCandidate]
-  );
-
-  const handleInputKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.nativeEvent.isComposing) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHighlightedIdx((prev) =>
-          searchResults.length > 0 ? (prev + 1) % searchResults.length : 0
-        );
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHighlightedIdx((prev) =>
-          searchResults.length > 0
-            ? (prev - 1 + searchResults.length) % searchResults.length
-            : 0
-        );
-      } else if (e.key === 'Escape') {
-        setDropdownOpen(false);
-      }
-    },
-    [searchResults.length]
   );
 
   const handleUndoStep = useCallback(() => {
@@ -1050,7 +982,6 @@ export const LinkGame = memo(function LinkGame({
       setRevealedHintCount(0);
       setRecordedCompletion(false);
       setQuery('');
-      setDropdownOpen(false);
       setFeedback(null);
     },
     [todayKey, unlimitedRollCount]
@@ -1061,7 +992,6 @@ export const LinkGame = memo(function LinkGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-      setDropdownOpen(false);
       setFeedback(null);
 
       if (nextMode === 'daily') {
@@ -1118,12 +1048,6 @@ export const LinkGame = memo(function LinkGame({
     () => activePuzzle.optimalPath.steps.slice(0, revealedHintCount),
     [activePuzzle.optimalPath.steps, revealedHintCount]
   );
-
-  const isDropdownVisible = dropdownOpen && query.trim().length > 0 && !isWon;
-  const activeOptionId =
-    isDropdownVisible && searchResults[highlightedIdx]
-      ? `${listboxId}-opt-${searchResults[highlightedIdx].id}`
-      : undefined;
 
   return (
     <div className="space-y-5" data-testid="link-game">
@@ -1374,23 +1298,24 @@ export const LinkGame = memo(function LinkGame({
         />
 
         <div className="relative z-10 flex flex-col items-center">
-          {/* 1. TOP ANCHORED CARD: START (Player A + flag + club count badge) */}
+          {/* 1. TOP ANCHORED CARD: START (Player A + avatar + flag + club count badge) */}
           <div
             data-testid="link-start-card"
             className="w-full rounded-2xl p-4 sm:p-4.5 bg-gradient-to-br from-[#BF5AF2]/[0.11] via-white/80 to-white/70 dark:from-[#BF5AF2]/[0.16] dark:via-[#141724]/92 dark:to-[#10131E]/92 border border-[#BF5AF2]/40 shadow-[0_12px_32px_-20px_rgba(191,90,242,0.8)]"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-[#BF5AF2]/16 border border-[#BF5AF2]/38 flex items-center justify-center text-2xl shrink-0">
-                  <span aria-hidden="true">
-                    {activePuzzle.startPlayer.nationality.flag}
-                  </span>
-                </div>
+                <PlayerAvatar player={activePuzzle.startPlayer} size="md" />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#BF5AF2] text-white text-[10px] font-black uppercase tracking-wider">
                       START
                     </span>
+                    <NationBadge
+                      nationality={activePuzzle.startPlayer.nationality}
+                      size="xs"
+                      lang={lang}
+                    />
                     <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
                       {formatPositionShort(activePuzzle.startPlayer.position, lang)} ·{' '}
                       {lang === 'pl'
@@ -1464,7 +1389,7 @@ export const LinkGame = memo(function LinkGame({
                       }
                       className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#30D158]/16 dark:bg-[#30D158]/18 border border-[#30D158]/50 text-[#15803D] dark:text-[#6EE7B7] text-xs font-extrabold shadow-[0_0_20px_-4px_rgba(48,209,88,0.65)]"
                     >
-                      <span aria-hidden="true">🔗</span>
+                      <ClubBadge clubId={node.clubId} size="xs" name={node.clubName} />
                       <span>{node.clubName}</span>
                       {node.allSharedClubIds.length > 1 && (
                         <span className="font-mono-num text-[10px] opacity-80">
@@ -1484,16 +1409,18 @@ export const LinkGame = memo(function LinkGame({
                       <span className="w-8 h-8 rounded-xl bg-[#30D158]/20 border border-[#30D158]/45 text-[#15803D] dark:text-[#6EE7B7] font-mono-num text-xs font-black flex items-center justify-center shrink-0">
                         #{index + 1}
                       </span>
-                      <span
-                        className="text-2xl leading-none shrink-0"
-                        aria-hidden="true"
-                      >
-                        {node.player.nationality.flag}
-                      </span>
+                      <PlayerAvatar player={node.player} size="sm" />
                       <div className="min-w-0">
-                        <p className="font-display font-bold text-base sm:text-lg text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                          {node.player.name}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="font-display font-bold text-base sm:text-lg text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                            {node.player.name}
+                          </p>
+                          <NationBadge
+                            nationality={node.player.nationality}
+                            size="xs"
+                            lang={lang}
+                          />
+                        </div>
                         <p className="text-[11px] font-medium text-[#515154] dark:text-[#A1A1AA] truncate">
                           {formatPositionShort(node.player.position, lang)} ·{' '}
                           {lang === 'pl'
@@ -1539,7 +1466,11 @@ export const LinkGame = memo(function LinkGame({
                 }
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#30D158]/22 border border-[#30D158]/65 text-[#15803D] dark:text-[#6EE7B7] text-xs font-black shadow-[0_0_26px_-4px_rgba(48,209,88,0.85)]"
               >
-                <span aria-hidden="true">🔗</span>
+                <ClubBadge
+                  clubId={closingClubIds[0]}
+                  size="xs"
+                  name={closingClubDisplay.name}
+                />
                 <span>{closingClubDisplay.name}</span>
                 {closingClubIds.length > 1 && (
                   <span className="font-mono-num text-[10px] opacity-85">
@@ -1570,7 +1501,7 @@ export const LinkGame = memo(function LinkGame({
             </div>
           )}
 
-          {/* 4. BOTTOM ANCHORED CARD: CEL (Player B + flag) */}
+          {/* 4. BOTTOM ANCHORED CARD: CEL (Player B + avatar + flag) */}
           <div
             data-testid="link-target-card"
             className={`w-full rounded-2xl p-4 sm:p-4.5 border transition-colors ${
@@ -1581,17 +1512,7 @@ export const LinkGame = memo(function LinkGame({
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div
-                  className={`w-12 h-12 rounded-2xl border flex items-center justify-center text-2xl shrink-0 ${
-                    isWon
-                      ? 'bg-[#30D158]/18 border-[#30D158]/45'
-                      : 'bg-[#FFB340]/16 border-[#FFB340]/40'
-                  }`}
-                >
-                  <span aria-hidden="true">
-                    {activePuzzle.targetPlayer.nationality.flag}
-                  </span>
-                </div>
+                <PlayerAvatar player={activePuzzle.targetPlayer} size="md" />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
                     <span
@@ -1604,6 +1525,11 @@ export const LinkGame = memo(function LinkGame({
                       <Target className="w-2.5 h-2.5" aria-hidden="true" />
                       <span>{lang === 'pl' ? 'CEL' : 'TARGET'}</span>
                     </span>
+                    <NationBadge
+                      nationality={activePuzzle.targetPlayer.nationality}
+                      size="xs"
+                      lang={lang}
+                    />
                     <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
                       {formatPositionShort(activePuzzle.targetPlayer.position, lang)} ·{' '}
                       {lang === 'pl'
@@ -1660,7 +1586,11 @@ export const LinkGame = memo(function LinkGame({
                 <span className="font-mono-num text-[10px] text-[#B45309] dark:text-[#FFB340]">
                   #{idx + 1}
                 </span>
-                <span aria-hidden="true">{step.sharedClubFlag}</span>
+                <ClubBadge
+                  clubId={step.sharedClubId}
+                  size="xs"
+                  name={step.sharedClubName}
+                />
                 <span>{step.sharedClubName}</span>
               </span>
             ))}
@@ -1670,10 +1600,7 @@ export const LinkGame = memo(function LinkGame({
 
       {/* Search Combobox + Rose Shake + Undo / Hint Action Bar */}
       {!isWon && (
-        <div
-          ref={comboboxContainerRef}
-          className="max-w-3xl mx-auto space-y-3 relative z-20"
-        >
+        <div className="max-w-3xl mx-auto space-y-3 relative z-20">
           <motion.div
             key={`shake-wrap-${shakeTick}`}
             animate={
@@ -1683,175 +1610,60 @@ export const LinkGame = memo(function LinkGame({
             }
             transition={{ duration: 0.36, ease: 'easeOut' }}
           >
-            <search>
-              <form onSubmit={handleFormSubmit} noValidate>
-                <label
-                  htmlFor={inputId}
-                  className="block text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] mb-1.5 px-1"
-                >
-                  {lang === 'pl'
-                    ? `Dodaj piłkarza ze wspólnym klubem z: ${currentAnchorPlayer.name}`
-                    : `Add a footballer who shared a club with: ${currentAnchorPlayer.name}`}
-                </label>
-
-                <div className="relative flex items-center">
-                  <Search
-                    className={`w-4 h-4 absolute left-4 pointer-events-none ${
-                      feedback?.tone === 'miss'
-                        ? 'text-[#FF375F]'
-                        : 'text-[#BF5AF2]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <input
-                    id={inputId}
-                    ref={searchInputRef}
-                    type="search"
-                    name="link-player-search"
-                    role="combobox"
-                    aria-expanded={isDropdownVisible}
-                    aria-controls={listboxId}
-                    aria-autocomplete="list"
-                    aria-activedescendant={activeOptionId}
-                    aria-invalid={feedback?.tone === 'miss' ? 'true' : undefined}
-                    aria-describedby={feedback ? feedbackId : undefined}
-                    data-testid="link-search-input"
-                    value={query}
-                    onFocus={() => setDropdownOpen(true)}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      setDropdownOpen(true);
-                      if (feedback?.tone === 'miss') {
-                        setFeedback(null);
-                      }
-                    }}
-                    onKeyDown={handleInputKeyDown}
-                    placeholder={
-                      lang === 'pl'
-                        ? 'Wpisz piłkarza… (np. Lewandowski, Messi, Modrić)'
-                        : 'Type footballer name… (e.g. Lewandowski, Messi, Modrić)'
-                    }
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    enterKeyHint="search"
-                    className={`w-full min-h-[50px] pl-11 pr-11 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus-visible:ring-2 transition-colors ${
-                      feedback?.tone === 'miss'
-                        ? 'border-[#FF375F]/65 focus-visible:ring-[#FF375F]/55'
-                        : 'focus-visible:ring-[#BF5AF2]/60 focus:border-[#BF5AF2]'
-                    }`}
-                  />
-                  {query && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuery('');
-                        searchInputRef.current?.focus();
-                      }}
-                      aria-label={
-                        lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'
-                      }
-                      className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
-                    >
-                      <X className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              </form>
-            </search>
-          </motion.div>
-
-          {/* Autocomplete Dropdown */}
-          {isDropdownVisible && (
-            <div
-              id={listboxId}
-              role="listbox"
-              aria-label={
-                lang === 'pl' ? 'Podpowiedzi piłkarzy' : 'Player suggestions'
+            <PlayerSearchInput
+              lang={lang}
+              value={query}
+              onValueChange={(next) => {
+                setQuery(next);
+                if (feedback?.tone === 'miss') {
+                  setFeedback(null);
+                }
+              }}
+              onSelectPlayer={handleSelectCandidate}
+              inputRef={searchInputRef}
+              inputName="link-player-search"
+              inputTestId="link-search-input"
+              optionTestIdPrefix="link-option-"
+              accent="purple"
+              maxResults={8}
+              invalid={feedback?.tone === 'miss'}
+              ariaDescribedBy={feedback ? feedbackId : undefined}
+              label={
+                lang === 'pl'
+                  ? `Dodaj piłkarza ze wspólnym klubem z: ${currentAnchorPlayer.name}`
+                  : `Add a footballer who shared a club with: ${currentAnchorPlayer.name}`
               }
-              className="rounded-2xl p-1.5 bg-white dark:bg-[#141620] border border-black/[0.08] dark:border-white/[0.12] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.85)] space-y-1 max-h-72 overflow-y-auto"
-            >
-              {searchResults.length === 0 ? (
-                <p className="py-5 text-center text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl'
-                    ? 'Brak pasujących piłkarzy w bazie.'
-                    : 'No matching players found.'}
-                </p>
-              ) : (
-                searchResults.map((player, idx) => {
-                  const isUsed = usedPlayerIdSet.has(player.id);
-                  const isTarget = player.id === activePuzzle.targetPlayer.id;
-                  const isHighlighted = idx === highlightedIdx;
-
-                  return (
-                    <button
-                      key={player.id}
-                      id={`${listboxId}-opt-${player.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      aria-disabled={isUsed || undefined}
-                      disabled={isUsed}
-                      data-testid={`link-option-${player.id}`}
-                      onMouseEnter={() => setHighlightedIdx(idx)}
-                      onClick={() => handleSelectCandidate(player)}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
-                        isUsed
-                          ? 'opacity-45 cursor-not-allowed'
-                          : isHighlighted
-                            ? 'bg-[#BF5AF2]/14 dark:bg-[#BF5AF2]/20 border border-[#BF5AF2]/35 cursor-pointer'
-                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] border border-transparent cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="text-base leading-none shrink-0"
-                          aria-hidden="true"
-                        >
-                          {player.nationality.flag}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {player.name}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {formatPositionShort(player.position, lang)} ·{' '}
-                            {player.birthYear} ·{' '}
-                            {lang === 'pl'
-                              ? formatPolishClubsCount(player.clubs.length)
-                              : `${player.clubs.length} clubs`}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          isUsed
-                            ? 'text-[#86868B] dark:text-[#636366]'
-                            : isTarget
-                              ? 'text-[#B45309] dark:text-[#FFB340]'
-                              : 'text-[#9A34D1] dark:text-[#D896FF]'
-                        }`}
-                      >
-                        {isUsed
-                          ? lang === 'pl'
-                            ? 'W łańcuchu'
-                            : 'In chain'
-                          : isTarget
-                            ? lang === 'pl'
-                              ? 'CEL'
-                              : 'TARGET'
-                            : lang === 'pl'
-                              ? 'Połącz'
-                              : 'Link'}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
+              placeholder={
+                lang === 'pl'
+                  ? 'Wpisz piłkarza… (np. Lewandowski, Messi, Modrić)'
+                  : 'Type footballer name… (e.g. Lewandowski, Messi, Modrić)'
+              }
+              getPlayerMeta={(player) => {
+                const isUsed = usedPlayerIdSet.has(player.id);
+                const isTarget = player.id === activePuzzle.targetPlayer.id;
+                return {
+                  disabled: isUsed,
+                  subtitle: `${player.birthYear} · ${
+                    lang === 'pl'
+                      ? formatPolishClubsCount(player.clubs.length)
+                      : `${player.clubs.length} clubs`
+                  }`,
+                  badgeLabel: isUsed
+                    ? lang === 'pl'
+                      ? 'W łańcuchu'
+                      : 'In chain'
+                    : isTarget
+                      ? lang === 'pl'
+                        ? 'CEL'
+                        : 'TARGET'
+                      : lang === 'pl'
+                        ? 'Połącz'
+                        : 'Link',
+                  badgeTone: isUsed ? 'muted' : isTarget ? 'warning' : 'accent',
+                };
+              }}
+            />
+          </motion.div>
 
           {/* Live Feedback Banner (Rose on Miss / Emerald on Hit / Amber on Info) */}
           {feedback && (

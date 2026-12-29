@@ -2,12 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type KeyboardEvent,
 } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -22,7 +19,6 @@ import {
   Infinity as InfinityIcon,
   KeyRound,
   Lock,
-  Search,
   Share2,
   Shield,
   Shuffle,
@@ -37,7 +33,6 @@ import {
   GAME_TROPHY_LABELS,
   GAMES_PLAYERS,
   GAMES_PLAYERS_BY_ID,
-  searchPlayers,
   type GamePlayer,
   type GamePlayerPosition,
   type GameTrophyId,
@@ -51,6 +46,13 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import {
+  ClubBadge,
+  NationBadge,
+  PlayerAvatar,
+  PlayerSearchInput,
+  TrophyBadge,
+} from './ui';
 
 type LegacyMode = 'daily' | 'unlimited';
 
@@ -421,15 +423,10 @@ export const LegacyGame = memo(function LegacyGame({
     () => initialDaily?.recordedCompletion ?? false
   );
   const [query, setQuery] = useState<string>('');
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
-  const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<LegacyFeedbackBanner | null>(null);
   const [lastUnlockedCard, setLastUnlockedCard] = useState<number | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const comboboxContainerRef = useRef<HTMLDivElement | null>(null);
-  const inputId = useId();
-  const listboxId = useId();
 
   // Roll over daily state if Europe/Warsaw date changes while mounted
   const prevTodayKeyRef = useRef(todayKey);
@@ -442,27 +439,11 @@ export const LegacyGame = memo(function LegacyGame({
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
         setQuery('');
-        setDropdownOpen(false);
         setFeedback(null);
         setLastUnlockedCard(null);
       }
     }
   }, [todayKey, mode]);
-
-  // Close autocomplete dropdown on outside pointer click
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        comboboxContainerRef.current &&
-        !comboboxContainerRef.current.contains(event.target as Node)
-      ) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [dropdownOpen]);
 
   const guesses = useMemo<GamePlayer[]>(() => {
     const list: GamePlayer[] = [];
@@ -528,15 +509,6 @@ export const LegacyGame = memo(function LegacyGame({
     onStatsUpdated,
   ]);
 
-  const searchResults = useMemo(
-    () => (query.trim().length > 0 ? searchPlayers(query, 7) : []),
-    [query]
-  );
-
-  useEffect(() => {
-    setHighlightedIdx(0);
-  }, [query]);
-
   const handleSubmitGuess = useCallback(
     (player: GamePlayer) => {
       if (isGameOver) return;
@@ -559,8 +531,6 @@ export const LegacyGame = memo(function LegacyGame({
       triggerHaptic(isHit ? 14 : 18);
       setGuessedIds((prev) => [...prev, player.id]);
       setQuery('');
-      setDropdownOpen(false);
-      setHighlightedIdx(0);
 
       if (isHit) {
         const rank = getLegacyRank(nextGuessesCount, true);
@@ -626,43 +596,6 @@ export const LegacyGame = memo(function LegacyGame({
     ]
   );
 
-  const handleFormSubmit = useCallback(
-    (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      if (isGameOver || searchResults.length === 0) return;
-      const candidate =
-        searchResults[highlightedIdx] ?? searchResults[0];
-      if (candidate) {
-        handleSubmitGuess(candidate);
-      }
-    },
-    [isGameOver, searchResults, highlightedIdx, handleSubmitGuess]
-  );
-
-  const handleInputKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.nativeEvent.isComposing) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHighlightedIdx((prev) =>
-          searchResults.length > 0 ? (prev + 1) % searchResults.length : 0
-        );
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHighlightedIdx((prev) =>
-          searchResults.length > 0
-            ? (prev - 1 + searchResults.length) % searchResults.length
-            : 0
-        );
-      } else if (e.key === 'Escape') {
-        setDropdownOpen(false);
-      }
-    },
-    [searchResults.length]
-  );
-
   const startFreshUnlimited = useCallback(
     (excludeId: string | null) => {
       const prevPlayed = readPlayedUnlimitedIds();
@@ -678,7 +611,6 @@ export const LegacyGame = memo(function LegacyGame({
       setGuessedIds([]);
       setRecordedCompletion(false);
       setQuery('');
-      setDropdownOpen(false);
       setFeedback(null);
       setLastUnlockedCard(null);
     },
@@ -690,7 +622,6 @@ export const LegacyGame = memo(function LegacyGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-      setDropdownOpen(false);
       setFeedback(null);
       setLastUnlockedCard(null);
 
@@ -732,11 +663,6 @@ export const LegacyGame = memo(function LegacyGame({
   const initialsMeta = formatPlayerInitials(target.name, lang);
   const rank = getLegacyRank(guesses.length, isWon);
   const emojiBar = buildLegacyEmojiBar(guesses, target.id);
-  const isDropdownVisible = dropdownOpen && query.trim().length > 0;
-  const activeOptionId =
-    isDropdownVisible && searchResults[highlightedIdx]
-      ? `${listboxId}-opt-${searchResults[highlightedIdx].id}`
-      : undefined;
 
   return (
     <div className="space-y-5" data-testid="legacy-game">
@@ -908,16 +834,22 @@ export const LegacyGame = memo(function LegacyGame({
                 </span>
               </div>
 
-              <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                {target.nationality.flag} {target.name}
-              </h2>
+              <div className="flex items-center gap-3.5 min-w-0">
+                <PlayerAvatar player={target} size="lg" />
+                <div className="min-w-0 space-y-1">
+                  <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight flex items-center gap-2 flex-wrap">
+                    <NationBadge nationality={target.nationality} size="sm" lang={lang} />
+                    <span className="truncate">{target.name}</span>
+                  </h2>
 
-              <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-                {positionMeta.full} · {target.birthYear} · {leagueLabel} ·{' '}
-                {lang === 'pl'
-                  ? `~${target.careerGoalsApprox} goli · ~${target.intlCapsApprox} meczów w kadrze`
-                  : `~${target.careerGoalsApprox} goals · ~${target.intlCapsApprox} caps`}
-              </p>
+                  <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
+                    {positionMeta.full} · {target.birthYear} · {leagueLabel} ·{' '}
+                    {lang === 'pl'
+                      ? `~${target.careerGoalsApprox} goli · ~${target.intlCapsApprox} meczów w kadrze`
+                      : `~${target.careerGoalsApprox} goals · ~${target.intlCapsApprox} caps`}
+                  </p>
+                </div>
+              </div>
             </div>
 
             {/* Clean Emoji Progress Preview */}
@@ -972,25 +904,33 @@ export const LegacyGame = memo(function LegacyGame({
         data-testid="legacy-dossier"
         className="max-w-3xl mx-auto glass-card rounded-[26px] p-4 sm:p-5 space-y-4 relative overflow-hidden"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Award className="w-4 h-4 text-[#FFB340] shrink-0" aria-hidden="true" />
-            <h2 className="font-display font-bold text-sm sm:text-base uppercase tracking-wider text-[#1D1D1F] dark:text-[#F5F5F7]">
-              {lang === 'pl'
-                ? 'Karta Dziedzictwa (Legacy Dossier)'
-                : 'Legacy Dossier'}
-            </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <PlayerAvatar
+              player={target}
+              size="md"
+              silhouette={!isGameOver}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Award className="w-4 h-4 text-[#FFB340] shrink-0" aria-hidden="true" />
+                <h2 className="font-display font-bold text-sm sm:text-base uppercase tracking-wider text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                  {lang === 'pl'
+                    ? 'Karta Dziedzictwa (Legacy Dossier)'
+                    : 'Legacy Dossier'}
+                </h2>
+              </div>
+              <p className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
+                {isGameOver
+                  ? lang === 'pl'
+                    ? `Akta odtajnione: ${target.name}`
+                    : `Declassified: ${target.name}`
+                  : lang === 'pl'
+                    ? 'Każde pudło odblokowuje kolejną kartę'
+                    : 'Each miss unlocks the next clue tile'}
+              </p>
+            </div>
           </div>
-
-          <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-            {isGameOver
-              ? lang === 'pl'
-                ? 'Akta w pełni odtajnione'
-                : 'Full dossier declassified'
-              : lang === 'pl'
-                ? 'Każde pudło odblokowuje kolejną kartę'
-                : 'Each miss unlocks the next clue tile'}
-          </span>
         </div>
 
         {/* 6 Clue Tiles Grid (2 cols on sm+, 1 col on compact mobile) */}
@@ -1073,7 +1013,6 @@ export const LegacyGame = memo(function LegacyGame({
             <div className="flex flex-wrap gap-1.5">
               {target.trophies.map((trophyId) => {
                 const labelMeta = GAME_TROPHY_LABELS[trophyId];
-                const icon = LEGACY_TROPHY_ICON[trophyId] ?? labelMeta.emoji;
                 const isPrestige = PRESTIGE_TROPHIES.has(trophyId);
                 return (
                   <span
@@ -1084,7 +1023,7 @@ export const LegacyGame = memo(function LegacyGame({
                         : 'bg-black/[0.04] dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.11] text-[#1D1D1F] dark:text-[#E5E5EA]'
                     }`}
                   >
-                    <span aria-hidden="true">{icon}</span>
+                    <TrophyBadge trophyId={trophyId} size="xs" lang={lang} />
                     <span>{lang === 'pl' ? labelMeta.pl : labelMeta.en}</span>
                   </span>
                 );
@@ -1213,9 +1152,7 @@ export const LegacyGame = memo(function LegacyGame({
 
             {isCard4Unlocked ? (
               <div className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 bg-black/[0.035] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08]">
-                <span className="text-3xl leading-none shrink-0" aria-hidden="true">
-                  {target.nationality.flag}
-                </span>
+                <NationBadge nationality={target.nationality} size="lg" lang={lang} />
                 <div className="min-w-0">
                   <p className="font-display font-bold text-base sm:text-lg text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                     {lang === 'pl'
@@ -1295,7 +1232,7 @@ export const LegacyGame = memo(function LegacyGame({
                         <span className="font-mono-num text-[10px] text-[#6E6E73] dark:text-[#8E8E93]">
                           {idx + 1}.
                         </span>
-                        <span aria-hidden="true">{club.flag}</span>
+                        <ClubBadge clubId={clubId} size="xs" name={club.name} />
                         <span>{club.name}</span>
                       </span>
                       {idx < target.clubs.length - 1 && (
@@ -1402,157 +1339,46 @@ export const LegacyGame = memo(function LegacyGame({
         </div>
       </section>
 
-      {/* Fast Autocomplete Picker + Feedback */}
+      {/* Fast Visual Autocomplete Picker + Feedback */}
       {!isGameOver && (
-        <div
-          ref={comboboxContainerRef}
-          className="max-w-3xl mx-auto space-y-2.5 relative z-20"
-        >
-          <search>
-            <form onSubmit={handleFormSubmit} noValidate>
-              <label
-                htmlFor={inputId}
-                className="block text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] mb-1.5 px-1"
-              >
-                {lang === 'pl'
-                  ? 'Kogo opisuje ta Karta Dziedzictwa?'
-                  : 'Who does this Legacy Dossier describe?'}
-              </label>
-
-              <div className="relative flex items-center">
-                <Search
-                  className="w-4 h-4 text-[#30D158] absolute left-4 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  id={inputId}
-                  ref={searchInputRef}
-                  type="search"
-                  name="legacy-player-guess"
-                  role="combobox"
-                  aria-expanded={isDropdownVisible}
-                  aria-controls={listboxId}
-                  aria-autocomplete="list"
-                  aria-activedescendant={activeOptionId}
-                  data-testid="legacy-search-input"
-                  value={query}
-                  onFocus={() => setDropdownOpen(true)}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setDropdownOpen(true);
-                  }}
-                  onKeyDown={handleInputKeyDown}
-                  placeholder={
-                    lang === 'pl'
-                      ? 'Wpisz nazwisko piłkarza… (np. Lewandowski, Messi, Modrić)'
-                      : 'Type footballer name… (e.g. Lewandowski, Messi, Modrić)'
-                  }
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  enterKeyHint="search"
-                  className="w-full min-h-[50px] pl-11 pr-11 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#30D158]/60 focus:border-[#30D158]"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery('');
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label={
-                      lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'
-                    }
-                    className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </form>
-          </search>
-
-          {/* Autocomplete Results Listbox */}
-          {isDropdownVisible && (
-            <div
-              id={listboxId}
-              role="listbox"
-              aria-label={
-                lang === 'pl' ? 'Podpowiedzi piłkarzy' : 'Player suggestions'
-              }
-              className="rounded-2xl p-1.5 bg-white dark:bg-[#141620] border border-black/[0.08] dark:border-white/[0.12] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.85)] space-y-1 max-h-72 overflow-y-auto"
-            >
-              {searchResults.length === 0 ? (
-                <p className="py-5 text-center text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl'
-                    ? 'Brak pasujących piłkarzy w bazie.'
-                    : 'No matching players found.'}
-                </p>
-              ) : (
-                searchResults.map((player, idx) => {
-                  const alreadyGuessed = guessedIdSet.has(player.id);
-                  const isHighlighted = idx === highlightedIdx;
-                  const posShort = formatPositionMeta(player.position, lang).short;
-                  return (
-                    <button
-                      key={player.id}
-                      id={`${listboxId}-opt-${player.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      aria-disabled={alreadyGuessed || undefined}
-                      disabled={alreadyGuessed}
-                      data-testid={`legacy-option-${player.id}`}
-                      onMouseEnter={() => setHighlightedIdx(idx)}
-                      onClick={() => handleSubmitGuess(player)}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
-                        alreadyGuessed
-                          ? 'opacity-45 cursor-not-allowed'
-                          : isHighlighted
-                            ? 'bg-[#30D158]/14 dark:bg-[#30D158]/20 border border-[#30D158]/35 cursor-pointer'
-                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] border border-transparent cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="text-base leading-none shrink-0"
-                          aria-hidden="true"
-                        >
-                          {player.nationality.flag}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {player.name}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {posShort} · {player.birthYear} ·{' '}
-                            {formatCurrentLeague(player.currentLeague, lang)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          alreadyGuessed
-                            ? 'text-[#86868B] dark:text-[#636366]'
-                            : 'text-[#1D9A43] dark:text-[#30D158]'
-                        }`}
-                      >
-                        {alreadyGuessed
-                          ? lang === 'pl'
-                            ? 'Sprawdzony'
-                            : 'Tried'
-                          : lang === 'pl'
-                            ? 'Typuj'
-                            : 'Guess'}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
+        <div className="max-w-3xl mx-auto space-y-2.5 relative z-20">
+          <PlayerSearchInput
+            lang={lang}
+            value={query}
+            onValueChange={setQuery}
+            onSelectPlayer={handleSubmitGuess}
+            inputRef={searchInputRef}
+            inputName="legacy-player-guess"
+            inputTestId="legacy-search-input"
+            optionTestIdPrefix="legacy-option-"
+            accent="emerald"
+            maxResults={7}
+            label={
+              lang === 'pl'
+                ? 'Kogo opisuje ta Karta Dziedzictwa?'
+                : 'Who does this Legacy Dossier describe?'
+            }
+            placeholder={
+              lang === 'pl'
+                ? 'Wpisz nazwisko piłkarza… (np. Lewandowski, Messi, Modrić)'
+                : 'Type footballer name… (e.g. Lewandowski, Messi, Modrić)'
+            }
+            getPlayerMeta={(player) => {
+              const alreadyGuessed = guessedIdSet.has(player.id);
+              return {
+                disabled: alreadyGuessed,
+                subtitle: `${player.birthYear} · ${formatCurrentLeague(player.currentLeague, lang)}`,
+                badgeLabel: alreadyGuessed
+                  ? lang === 'pl'
+                    ? 'Sprawdzony'
+                    : 'Tried'
+                  : lang === 'pl'
+                    ? 'Typuj'
+                    : 'Guess',
+                badgeTone: alreadyGuessed ? 'muted' : 'accent',
+              };
+            }}
+          />
 
           {/* Live Feedback Banner */}
           {feedback && (

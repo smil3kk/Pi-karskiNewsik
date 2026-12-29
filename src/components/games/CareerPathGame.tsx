@@ -8,18 +8,21 @@ import {
   Infinity as InfinityIcon,
   Lightbulb,
   Lock,
-  Search,
   Share2,
   Shuffle,
   Trophy,
-  X,
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
   GAMES_PLAYERS_BY_ID,
-  searchPlayers,
   type GamePlayer,
 } from '../../data/gamesPlayers';
+import {
+  ClubBadge,
+  NationBadge,
+  PlayerAvatar,
+  PlayerSearchInput,
+} from './ui';
 import {
   recordGameCompletion,
   shareGameResult,
@@ -115,8 +118,6 @@ export const CareerPathGame = memo(function CareerPathGame({
     () => initialDaily?.recordedCompletion ?? false
   );
   const [query, setQuery] = useState<string>('');
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
-  const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -131,7 +132,6 @@ export const CareerPathGame = memo(function CareerPathGame({
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
         setQuery('');
-        setDropdownOpen(false);
       }
     }
   }, [todayKey, mode]);
@@ -194,15 +194,6 @@ export const CareerPathGame = memo(function CareerPathGame({
     onStatsUpdated,
   ]);
 
-  const searchResults = useMemo(
-    () => (query.trim().length > 0 ? searchPlayers(query, 7) : []),
-    [query]
-  );
-
-  useEffect(() => {
-    setHighlightedIdx(0);
-  }, [query]);
-
   const handleSubmitGuess = useCallback(
     (player: GamePlayer) => {
       if (isGameOver) return;
@@ -221,8 +212,6 @@ export const CareerPathGame = memo(function CareerPathGame({
       triggerHaptic(isHit ? 14 : 18);
       setGuessedIds((prev) => [...prev, player.id]);
       setQuery('');
-      setDropdownOpen(false);
-      setHighlightedIdx(0);
     },
     [isGameOver, guessedIdSet, target.id, lang, onNotify]
   );
@@ -232,7 +221,6 @@ export const CareerPathGame = memo(function CareerPathGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-      setDropdownOpen(false);
       if (nextMode === 'daily') {
         const saved = readPersistedDailyCareer(todayKey, dailyTarget.id);
         setMode('daily');
@@ -255,7 +243,6 @@ export const CareerPathGame = memo(function CareerPathGame({
     setGuessedIds([]);
     setRecordedCompletion(false);
     setQuery('');
-    setDropdownOpen(false);
   }, []);
 
   const handleShare = useCallback(async () => {
@@ -365,22 +352,35 @@ export const CareerPathGame = memo(function CareerPathGame({
         </div>
       </section>
 
-      {/* Top Card — Chronological Career Timeline */}
+      {/* Top Card — Chronological Career Timeline + Mystery Avatar */}
       <section
         data-testid="career-timeline-card"
         className="max-w-3xl mx-auto glass-card rounded-[24px] p-4 sm:p-5 space-y-3.5"
       >
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
-            {lang === 'pl' ? 'Chronologiczna ścieżka klubowa' : 'Chronological Club Career'}
-          </p>
-          {!isGameOver && revealedClubCount < target.clubs.length && (
-            <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93]">
-              {lang === 'pl'
-                ? 'Każde pudło odkrywa kolejny klub'
-                : 'Each miss unlocks the next club'}
-            </span>
-          )}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <PlayerAvatar
+              player={target}
+              size="md"
+              silhouette={!isGameOver}
+            />
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
+                {lang === 'pl' ? 'Chronologiczna ścieżka klubowa' : 'Chronological Club Career'}
+              </p>
+              <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                {isGameOver
+                  ? target.name
+                  : revealedClubCount < target.clubs.length
+                  ? lang === 'pl'
+                    ? 'Każde pudło odkrywa kolejny klub'
+                    : 'Each miss unlocks the next club'
+                  : lang === 'pl'
+                  ? 'Wszystkie kluby odkryte — zgadnij piłkarza!'
+                  : 'All clubs revealed — guess the player!'}
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -404,7 +404,7 @@ export const CareerPathGame = memo(function CareerPathGame({
                   </span>
                   {isUnlocked ? (
                     <>
-                      <span aria-hidden="true">{info.flag}</span>
+                      <ClubBadge clubId={clubId} size="xs" name={info.name} shortName={info.shortName} />
                       <span>{info.name}</span>
                     </>
                   ) : (
@@ -433,13 +433,13 @@ export const CareerPathGame = memo(function CareerPathGame({
             className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#FFB340]/14 border border-[#FFB340]/35 text-[#92400E] dark:text-[#FFD685] text-xs font-semibold"
           >
             <Lightbulb className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>
-              {lang === 'pl' ? 'Podpowiedź:' : 'Hint:'}{' '}
-              <strong>
-                {target.nationality.flag}{' '}
-                {lang === 'pl' ? target.nationality.namePl : target.nationality.nameEn}
-              </strong>{' '}
-              ·{' '}
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span>{lang === 'pl' ? 'Podpowiedź:' : 'Hint:'}</span>
+              <strong className="inline-flex items-center gap-1">
+                <NationBadge nationality={target.nationality} size="xs" lang={lang} />
+                <span>{lang === 'pl' ? target.nationality.namePl : target.nationality.nameEn}</span>
+              </strong>
+              <span>·</span>
               <strong>
                 {lang === 'pl' ? 'Pozycja:' : 'Position:'}{' '}
                 {formatPositionLabel(target.position, lang)}
@@ -449,128 +449,39 @@ export const CareerPathGame = memo(function CareerPathGame({
         )}
       </section>
 
-      {/* Instant Autocomplete Player Search Bar */}
+      {/* Instant Visual Autocomplete Player Search Bar */}
       {!isGameOver && (
         <section className="max-w-3xl mx-auto relative z-20">
-          <div className="relative flex items-center">
-            <Search
-              className="w-4 h-4 text-[#0A84FF] absolute left-4 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              ref={searchInputRef}
-              type="search"
-              data-testid="career-search-input"
-              value={query}
-              onFocus={() => setDropdownOpen(true)}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setDropdownOpen(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  setHighlightedIdx((prev) =>
-                    searchResults.length > 0 ? (prev + 1) % searchResults.length : 0
-                  );
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  setHighlightedIdx((prev) =>
-                    searchResults.length > 0
-                      ? (prev - 1 + searchResults.length) % searchResults.length
-                      : 0
-                  );
-                } else if (e.key === 'Enter' && searchResults[highlightedIdx]) {
-                  e.preventDefault();
-                  handleSubmitGuess(searchResults[highlightedIdx]);
-                } else if (e.key === 'Escape') {
-                  setDropdownOpen(false);
-                }
-              }}
-              placeholder={
-                lang === 'pl'
-                  ? 'Wpisz nazwisko piłkarza i zgadnij… (np. Lewandowski, Mbappé)'
-                  : 'Type footballer name to guess…'
-              }
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="search"
-              className="w-full min-h-[50px] pl-11 pr-10 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus:border-[#0A84FF] focus:ring-2 focus:ring-[#0A84FF]/30"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  searchInputRef.current?.focus();
-                }}
-                aria-label={lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'}
-                className="absolute right-3 w-7 h-7 rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          {/* Autocomplete Dropdown */}
-          {dropdownOpen && query.trim().length > 0 && (
-            <div className="mt-1.5 rounded-2xl p-1.5 bg-white dark:bg-[#141620] border border-black/[0.08] dark:border-white/[0.12] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.85)] space-y-1 max-h-72 overflow-y-auto">
-              {searchResults.length === 0 ? (
-                <p className="py-5 text-center text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl'
-                    ? 'Brak pasujących piłkarzy w bazie.'
-                    : 'No matching players found.'}
-                </p>
-              ) : (
-                searchResults.map((player, idx) => {
-                  const alreadyGuessed = guessedIdSet.has(player.id);
-                  const isHighlighted = idx === highlightedIdx;
-                  return (
-                    <button
-                      key={player.id}
-                      type="button"
-                      disabled={alreadyGuessed}
-                      data-testid={`career-option-${player.id}`}
-                      onMouseEnter={() => setHighlightedIdx(idx)}
-                      onClick={() => handleSubmitGuess(player)}
-                      className={`w-full min-h-[46px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
-                        alreadyGuessed
-                          ? 'opacity-45 cursor-not-allowed'
-                          : isHighlighted
-                          ? 'bg-[#0A84FF]/14 dark:bg-[#0A84FF]/22 border border-[#0A84FF]/35 cursor-pointer'
-                          : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] border border-transparent cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-base leading-none shrink-0" aria-hidden="true">
-                          {player.nationality.flag}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {player.name}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {formatPositionLabel(player.position, lang)} · {player.birthYear} ·{' '}
-                            {player.currentLeague}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-[11px] font-bold text-[#0071E3] dark:text-[#5AC8FA] shrink-0">
-                        {alreadyGuessed
-                          ? lang === 'pl'
-                            ? 'Sprawdzony'
-                            : 'Tried'
-                          : lang === 'pl'
-                          ? 'Typuj'
-                          : 'Guess'}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
+          <PlayerSearchInput
+            lang={lang}
+            value={query}
+            onValueChange={setQuery}
+            onSelectPlayer={handleSubmitGuess}
+            inputRef={searchInputRef}
+            inputTestId="career-search-input"
+            optionTestIdPrefix="career-option-"
+            accent="blue"
+            maxResults={7}
+            placeholder={
+              lang === 'pl'
+                ? 'Wpisz nazwisko piłkarza i zgadnij… (np. Lewandowski, Mbappé)'
+                : 'Type footballer name to guess…'
+            }
+            getPlayerMeta={(player) => {
+              const alreadyGuessed = guessedIdSet.has(player.id);
+              return {
+                disabled: alreadyGuessed,
+                badgeLabel: alreadyGuessed
+                  ? lang === 'pl'
+                    ? 'Sprawdzony'
+                    : 'Tried'
+                  : lang === 'pl'
+                  ? 'Typuj'
+                  : 'Guess',
+                badgeTone: alreadyGuessed ? 'muted' : 'accent',
+              };
+            }}
+          />
         </section>
       )}
 
@@ -595,6 +506,7 @@ export const CareerPathGame = memo(function CareerPathGame({
             const sharedMeta = row.sharedClubId
               ? getClubDisplayInfo(row.sharedClubId)
               : null;
+            const guessedPlayer = GAMES_PLAYERS_BY_ID[row.playerId];
 
             return (
               <motion.div
@@ -609,11 +521,17 @@ export const CareerPathGame = memo(function CareerPathGame({
                 }`}
               >
                 <div className="flex flex-col sm:grid sm:grid-cols-[1.25fr_repeat(5,minmax(0,1fr))] sm:items-center gap-2">
-                  {/* Guessed Player Name */}
+                  {/* Guessed Player Avatar + Name */}
                   <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0">
-                    <span className="font-display font-bold text-sm text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                      {row.playerName}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PlayerAvatar
+                        player={guessedPlayer ?? { name: row.playerName }}
+                        size="xs"
+                      />
+                      <span className="font-display font-bold text-sm text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                        {row.playerName}
+                      </span>
+                    </div>
                     <span className="sm:hidden font-mono-num text-[10.5px] font-bold text-[#6E6E73] dark:text-[#8E8E93]">
                       #{idx + 1}
                     </span>
@@ -630,9 +548,11 @@ export const CareerPathGame = memo(function CareerPathGame({
                       <span className="text-[8.5px] uppercase opacity-70 sm:hidden">
                         {lang === 'pl' ? 'Kraj' : 'Nat'}
                       </span>
-                      <span className="text-sm leading-none" aria-hidden="true">
-                        {row.flag}
-                      </span>
+                      <NationBadge
+                        nationality={guessedPlayer?.nationality ?? row.nationalityCode}
+                        size="xs"
+                        lang={lang}
+                      />
                       <span className="text-[10px] font-bold font-mono-num mt-0.5">
                         {row.nationalityCode}
                       </span>
@@ -706,11 +626,14 @@ export const CareerPathGame = memo(function CareerPathGame({
                       <span className="text-[8.5px] uppercase opacity-70 sm:hidden">
                         {lang === 'pl' ? 'Klub' : 'Club'}
                       </span>
-                      {sharedMeta ? (
+                      {row.sharedClubId && sharedMeta ? (
                         <>
-                          <span className="text-xs leading-none" aria-hidden="true">
-                            {sharedMeta.flag}
-                          </span>
+                          <ClubBadge
+                            clubId={row.sharedClubId}
+                            size="xs"
+                            name={sharedMeta.name}
+                            shortName={sharedMeta.shortName}
+                          />
                           <span className="text-[10px] font-extrabold font-mono-num mt-0.5">
                             {sharedMeta.shortName}
                           </span>
@@ -743,41 +666,45 @@ export const CareerPathGame = memo(function CareerPathGame({
           />
 
           <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
-                  isWon
-                    ? 'bg-[#30D158]/16 border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158]'
-                    : 'bg-[#FF375F]/14 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
-                }`}
-              >
-                {isWon ? (
-                  <>
-                    <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
+            <div className="flex items-center gap-4 min-w-0">
+              <PlayerAvatar player={target} size="lg" />
+              <div className="space-y-1 min-w-0">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
+                    isWon
+                      ? 'bg-[#30D158]/16 border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158]'
+                      : 'bg-[#FF375F]/14 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
+                  }`}
+                >
+                  {isWon ? (
+                    <>
+                      <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
+                      <span>
+                        {lang === 'pl'
+                          ? `Trafiony w ${guesses.length}. próbie!`
+                          : `Solved in ${guesses.length} tries!`}
+                      </span>
+                    </>
+                  ) : (
                     <span>
-                      {lang === 'pl'
-                        ? `Trafiony w ${guesses.length}. próbie!`
-                        : `Solved in ${guesses.length} tries!`}
+                      {lang === 'pl' ? 'Szukany piłkarz' : 'Secret footballer'}
                     </span>
-                  </>
-                ) : (
-                  <span>
-                    {lang === 'pl' ? 'Szukany piłkarz' : 'Secret footballer'}
-                  </span>
-                )}
-              </span>
+                  )}
+                </span>
 
-              <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {target.nationality.flag} {target.name}
-              </h2>
+                <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7] flex items-center gap-2 flex-wrap">
+                  <NationBadge nationality={target.nationality} size="sm" lang={lang} />
+                  <span className="truncate">{target.name}</span>
+                </h2>
 
-              <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-                {formatPositionLabel(target.position, lang)} · {target.birthYear} ·{' '}
-                {target.currentLeague} ·{' '}
-                {lang === 'pl'
-                  ? `Gole: ~${target.careerGoalsApprox}`
-                  : `Goals: ~${target.careerGoalsApprox}`}
-              </p>
+                <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
+                  {formatPositionLabel(target.position, lang)} · {target.birthYear} ·{' '}
+                  {target.currentLeague} ·{' '}
+                  {lang === 'pl'
+                    ? `Gole: ~${target.careerGoalsApprox}`
+                    : `Goals: ~${target.careerGoalsApprox}`}
+                </p>
+              </div>
             </div>
 
             <div className="px-3.5 py-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] font-mono text-xs sm:text-sm leading-snug tracking-widest self-start sm:self-center shrink-0">

@@ -1,0 +1,144 @@
+import React, { useEffect, useState } from 'react';
+import type { GamePlayerNationality } from '../../../data/gamesPlayers';
+import {
+  hasAssetUrlFailed,
+  isHexColorLight,
+  markAssetUrlFailed,
+  resolveNationVisual,
+} from './visualAssets';
+
+export type NationBadgeSize = 'xs' | 'sm' | 'md' | 'lg';
+
+export interface NationBadgeProps {
+  /** Accepts NationCode ('PL', 'EN'), ISO code ('gb-eng'), flag emoji ('🇵🇱'), or GamePlayerNationality */
+  nationality: string | Pick<GamePlayerNationality, 'code' | 'namePl' | 'nameEn' | 'flag'>;
+  size?: NationBadgeSize;
+  showLabel?: boolean;
+  labelMode?: 'name' | 'code';
+  lang?: 'pl' | 'en';
+  variant?: 'circle' | 'shield';
+  className?: string;
+}
+
+const SIZE_CLASSES: Record<NationBadgeSize, string> = {
+  xs: 'w-4 h-4',
+  sm: 'w-5 h-5',
+  md: 'w-7 h-7',
+  lg: 'w-9 h-9',
+};
+
+const PIXEL_DIMS: Record<NationBadgeSize, number> = {
+  xs: 16,
+  sm: 20,
+  md: 28,
+  lg: 36,
+};
+
+const FALLBACK_TEXT_CLASSES: Record<NationBadgeSize, string> = {
+  xs: 'text-[7px]',
+  sm: 'text-[8px]',
+  md: 'text-[10px]',
+  lg: 'text-[11px]',
+};
+
+const LABEL_TEXT_CLASSES: Record<NationBadgeSize, string> = {
+  xs: 'text-[11px] font-semibold',
+  sm: 'text-xs font-semibold',
+  md: 'text-sm font-bold',
+  lg: 'text-base font-bold',
+};
+
+/**
+ * Crisp cross-platform National Flag badge (Windows, Android, iOS) using FlagCDN 1x/2x PNGs
+ * with instant tinted code fallback (zero broken images or missing Windows flag emojis).
+ */
+export const NationBadge: React.FC<NationBadgeProps> = ({
+  nationality,
+  size = 'sm',
+  showLabel = false,
+  labelMode = 'name',
+  lang = 'pl',
+  variant = 'circle',
+  className = '',
+}) => {
+  const visual = resolveNationVisual(nationality);
+  const [imgFailed, setImgFailed] = useState<boolean>(() =>
+    hasAssetUrlFailed(visual.src1x)
+  );
+
+  useEffect(() => {
+    setImgFailed(hasAssetUrlFailed(visual.src1x));
+  }, [visual.src1x]);
+
+  const sizeClass = SIZE_CLASSES[size];
+  const dim = PIXEL_DIMS[size];
+  const labelText =
+    labelMode === 'code'
+      ? visual.code
+      : lang === 'pl'
+        ? visual.namePl
+        : visual.nameEn;
+
+  const shapeClass =
+    variant === 'shield'
+      ? 'rounded-t-[4px] rounded-b-[45%]'
+      : 'rounded-full';
+
+  const canShowImg = Boolean(visual.src1x && !imgFailed);
+
+  const flagNode = canShowImg && visual.src1x ? (
+    <span
+      data-testid="nation-badge-img"
+      data-nation-code={visual.code}
+      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden select-none ring-1 ring-black/15 dark:ring-white/22 shadow-[0_1px_2px_rgba(0,0,0,0.25)] ${shapeClass} ${sizeClass}`}
+      title={lang === 'pl' ? visual.namePl : visual.nameEn}
+    >
+      <img
+        src={visual.src1x}
+        srcSet={visual.src2x ? `${visual.src1x} 1x, ${visual.src2x} 2x` : undefined}
+        alt={showLabel ? '' : lang === 'pl' ? visual.namePl : visual.nameEn}
+        width={dim}
+        height={dim}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          markAssetUrlFailed(visual.src1x);
+          setImgFailed(true);
+        }}
+        className="w-full h-full object-cover scale-[1.08]"
+      />
+    </span>
+  ) : (
+    <span
+      data-testid="nation-badge-fallback"
+      data-nation-code={visual.code}
+      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden select-none ring-1 ring-black/15 dark:ring-white/22 font-mono-num font-extrabold tracking-tight ${shapeClass} ${sizeClass} ${FALLBACK_TEXT_CLASSES[size]}`}
+      style={{
+        backgroundColor: visual.primaryColor,
+        color: isHexColorLight(visual.primaryColor) ? '#0F172A' : '#FFFFFF',
+      }}
+      title={lang === 'pl' ? visual.namePl : visual.nameEn}
+      aria-label={showLabel ? undefined : lang === 'pl' ? visual.namePl : visual.nameEn}
+    >
+      {visual.code.slice(0, 2).toUpperCase()}
+    </span>
+  );
+
+  if (!showLabel) {
+    return className ? (
+      <span className={`inline-flex items-center shrink-0 ${className}`}>
+        {flagNode}
+      </span>
+    ) : (
+      flagNode
+    );
+  }
+
+  return (
+    <span className={`inline-flex items-center gap-1.5 min-w-0 ${className}`}>
+      {flagNode}
+      <span className={`truncate ${LABEL_TEXT_CLASSES[size]}`}>{labelText}</span>
+    </span>
+  );
+};

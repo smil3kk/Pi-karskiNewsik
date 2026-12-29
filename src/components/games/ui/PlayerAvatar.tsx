@@ -1,0 +1,282 @@
+import React, { useEffect, useId, useState } from 'react';
+import type { GamePlayerNationality, GamePlayerPosition } from '../../../data/gamesPlayers';
+import { NATION_METADATA, type NationMetadata } from '../../../data/gamesPlayers';
+import {
+  getPlayerHeadshotUrl,
+  getPlayerInitials,
+  hasAssetUrlFailed,
+  isHexColorLight,
+  markAssetUrlFailed,
+  resolveGameClubVisual,
+} from './visualAssets';
+
+export type PlayerAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+
+export interface PlayerAvatarPlayer {
+  id?: string;
+  name: string;
+  espnId?: number;
+  primaryClub?: string;
+  nationality?: Pick<GamePlayerNationality, 'code' | 'flag' | 'namePl' | 'nameEn'>;
+  position?: GamePlayerPosition;
+}
+
+export interface PlayerAvatarProps {
+  player?: PlayerAvatarPlayer | null;
+  size?: PlayerAvatarSize;
+  /** Mystery cutout mode (dark glowing silhouette + '?' badge) for unsolved Legacy & Career Path puzzles. */
+  silhouette?: boolean;
+  className?: string;
+}
+
+const SIZE_CLASSES: Record<PlayerAvatarSize, string> = {
+  xs: 'w-8 h-8',
+  sm: 'w-10 h-10',
+  md: 'w-14 h-14',
+  lg: 'w-20 h-20',
+  xl: 'w-28 h-28',
+};
+
+const PIXEL_DIMS: Record<PlayerAvatarSize, number> = {
+  xs: 32,
+  sm: 40,
+  md: 56,
+  lg: 80,
+  xl: 112,
+};
+
+const INITIALS_FONT_SIZE: Record<PlayerAvatarSize, number> = {
+  xs: 17,
+  sm: 16.5,
+  md: 16,
+  lg: 15.5,
+  xl: 15,
+};
+
+const QUESTION_BADGE_CLASSES: Record<PlayerAvatarSize, string> = {
+  xs: 'w-3.5 h-3.5 text-[9px] -bottom-0.5 -right-0.5',
+  sm: 'w-4 h-4 text-[10px] -bottom-0.5 -right-0.5',
+  md: 'w-5 h-5 text-[11px] -bottom-0.5 -right-0.5',
+  lg: 'w-6 h-6 text-xs bottom-0 right-0',
+  xl: 'w-7 h-7 text-sm bottom-0.5 right-0.5',
+};
+
+/**
+ * Unified lazy-loaded player avatar for VeloGoal Games Hub.
+ * - Loads crisp transparent ESPN headshots (`loading="lazy" decoding="async" referrerpolicy="no-referrer"`).
+ * - Tracks failed URLs in memory (`FAILED_ASSET_URLS`) and instantly renders a custom SVG
+ *   football kit / monogram crest tinted in the player's `primaryClub` color — zero broken icons ever.
+ * - Supports `silhouette={true}` mystery cutout mode with zero spoiler leakage before solving.
+ */
+export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
+  player,
+  size = 'md',
+  silhouette = false,
+  className = '',
+}) => {
+  const uid = useId().replace(/:/g, '');
+  const url = silhouette ? null : getPlayerHeadshotUrl(player?.espnId);
+  const [imgFailed, setImgFailed] = useState<boolean>(() => hasAssetUrlFailed(url));
+
+  useEffect(() => {
+    setImgFailed(hasAssetUrlFailed(url));
+  }, [url]);
+
+  const sizeClass = SIZE_CLASSES[size];
+  const dim = PIXEL_DIMS[size];
+
+  // Mystery mode (Legacy / Career Path before solving): zero player data exposed in DOM or tint
+  if (silhouette) {
+    const bgId = `sil-bg-${uid}`;
+    const glowId = `sil-glow-${uid}`;
+    return (
+      <span
+        data-testid="player-avatar-silhouette"
+        className={`relative inline-flex items-center justify-center shrink-0 rounded-full select-none ${sizeClass} ${className}`}
+        aria-label="Tajemniczy piłkarz"
+      >
+        <span className="relative w-full h-full rounded-full overflow-hidden ring-2 ring-[#0A84FF]/45 dark:ring-[#5AC8FA]/40 shadow-[0_0_24px_-4px_rgba(10,132,255,0.65)] bg-[#0C101B]">
+          <svg
+            viewBox="0 0 64 64"
+            width={dim}
+            height={dim}
+            className="w-full h-full block"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id={bgId} cx="50%" cy="28%" r="72%">
+                <stop offset="0%" stopColor="#1E3A8A" stopOpacity="0.85" />
+                <stop offset="55%" stopColor="#111827" stopOpacity="0.96" />
+                <stop offset="100%" stopColor="#05070D" />
+              </radialGradient>
+              <linearGradient id={glowId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#6366F1" stopOpacity="0.25" />
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" fill={`url(#${bgId})`} />
+            {/* Footballer head & athletic shoulders cutout silhouette */}
+            <circle cx="32" cy="23" r="10.5" fill="#04070F" stroke={`url(#${glowId})`} strokeWidth="1.25" />
+            <path
+              d="M11 62 C12.5 46 20 39 32 39 C44 39 51.5 46 53 62 Z"
+              fill="#04070F"
+              stroke={`url(#${glowId})`}
+              strokeWidth="1.25"
+            />
+            {/* Subtle collar V-line */}
+            <path
+              d="M26 40.5 L32 46 L38 40.5"
+              fill="none"
+              stroke="#38BDF8"
+              strokeOpacity="0.45"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
+        <span
+          className={`absolute flex items-center justify-center rounded-full bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] text-white font-mono-num font-black ring-2 ring-white dark:ring-[#0C101B] shadow-md ${QUESTION_BADGE_CLASSES[size]}`}
+          aria-hidden="true"
+        >
+          ?
+        </span>
+      </span>
+    );
+  }
+
+  const clubVisual = player?.primaryClub
+    ? resolveGameClubVisual(player.primaryClub)
+    : null;
+
+  const nationMeta: NationMetadata | undefined = player?.nationality?.code
+    ? (NATION_METADATA as Record<string, NationMetadata | undefined>)[
+        player.nationality.code.toUpperCase()
+      ]
+    : undefined;
+
+  const primaryColor = clubVisual?.primaryColor ?? nationMeta?.primaryColor ?? '#0A84FF';
+  const secondaryColor =
+    clubVisual?.secondaryColor ?? (isHexColorLight(primaryColor) ? '#0F172A' : '#FFFFFF');
+
+  const canShowImage = Boolean(url && !imgFailed);
+
+  if (canShowImage && url) {
+    return (
+      <span
+        data-testid="player-avatar-img"
+        className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/10 dark:ring-white/15 shadow-sm ${sizeClass} ${className}`}
+        style={{
+          background: `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
+        }}
+        title={player?.name}
+      >
+        <img
+          src={url}
+          alt={player?.name ?? 'Player'}
+          width={dim}
+          height={dim}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => {
+            markAssetUrlFailed(url);
+            setImgFailed(true);
+          }}
+          className="w-full h-full object-cover object-top"
+        />
+      </span>
+    );
+  }
+
+  // Premium Custom SVG Football Kit / Monogram Crest Fallback
+  const initials = getPlayerInitials(player?.name);
+  const lightKit = isHexColorLight(primaryColor);
+  const textColor = lightKit ? '#0F172A' : '#FFFFFF';
+  const kitBgId = `kit-bg-${uid}`;
+  const sheenId = `kit-sheen-${uid}`;
+
+  return (
+    <span
+      data-testid="player-avatar-fallback"
+      className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/12 dark:ring-white/18 shadow-sm ${sizeClass} ${className}`}
+      title={player?.name ?? 'Player'}
+      aria-label={player?.name ?? 'Player'}
+    >
+      <svg
+        viewBox="0 0 64 64"
+        width={dim}
+        height={dim}
+        className="w-full h-full block"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id={kitBgId} cx="50%" cy="22%" r="78%">
+            <stop offset="0%" stopColor={primaryColor} stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#0D111A" stopOpacity="0.96" />
+          </radialGradient>
+          <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+            <stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.06" />
+            <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+          </linearGradient>
+        </defs>
+
+        {/* Tinted dark backdrop */}
+        <rect width="64" height="64" fill={`url(#${kitBgId})`} />
+
+        {/* Football Jersey Torso + Sleeves */}
+        <path
+          d="M21 15 L10 23 L15 34 L20 31 L19 60 L45 60 L44 31 L49 34 L54 23 L43 15 L38 18 C35 20.5 29 20.5 26 18 Z"
+          fill={primaryColor}
+          stroke={lightKit ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.22)'}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+
+        {/* Subtle Vertical Kit Stripe Accent */}
+        <rect
+          x="29.5"
+          y="20"
+          width="5"
+          height="40"
+          fill={secondaryColor}
+          fillOpacity="0.2"
+        />
+
+        {/* Collar & Shoulder Trim */}
+        <path
+          d="M23.5 16.5 C27 22.5 37 22.5 40.5 16.5"
+          fill="none"
+          stroke={secondaryColor}
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="M11.5 24 L20.5 17.5 M52.5 24 L43.5 17.5"
+          stroke={secondaryColor}
+          strokeOpacity="0.72"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+
+        {/* Soft Glass Sheen */}
+        <rect width="64" height="64" fill={`url(#${sheenId})`} />
+
+        {/* Monogram Initials */}
+        <text
+          x="32"
+          y="41.5"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={textColor}
+          fontSize={INITIALS_FONT_SIZE[size]}
+          fontWeight="800"
+          letterSpacing="-0.03em"
+          style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}
+        >
+          {initials}
+        </text>
+      </svg>
+    </span>
+  );
+};

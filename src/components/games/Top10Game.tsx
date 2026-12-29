@@ -2,12 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type KeyboardEvent,
 } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -19,7 +16,6 @@ import {
   Lightbulb,
   ListOrdered,
   RotateCcw,
-  Search,
   Share2,
   Shield,
   Shuffle,
@@ -48,6 +44,7 @@ import {
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
+import { PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
 
 export interface LazyGameComponentProps {
   lang: Language;
@@ -87,6 +84,9 @@ interface AutocompleteCandidate {
   tokens: string[];
   collapsedTokens: string[];
   prominence: number;
+  player?: GamePlayer;
+  primaryClub?: string;
+  position?: string;
 }
 
 interface GuessFeedbackBanner {
@@ -235,7 +235,8 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
     aliases: string[],
     metaPl: string,
     metaEn: string,
-    prominence: number
+    prominence: number,
+    extra?: { player?: GamePlayer; primaryClub?: string; position?: string }
   ) => {
     const normName = normalizePlayerQuery(displayName);
     if (!normName) return;
@@ -268,6 +269,9 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
       tokens,
       collapsedTokens: tokens.map(collapseDoubleLetters),
       prominence: Math.max(existing?.prominence ?? 0, prominence),
+      player: existing?.player ?? extra?.player,
+      primaryClub: existing?.primaryClub ?? extra?.primaryClub,
+      position: existing?.position ?? extra?.position,
     });
   };
 
@@ -280,7 +284,12 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
       player.aliases,
       `${player.nationality.namePl} · ${player.currentLeague}`,
       `${player.nationality.nameEn} · ${player.currentLeague}`,
-      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40
+      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40,
+      {
+        player,
+        primaryClub: player.primaryClub,
+        position: player.position,
+      }
     );
   }
 
@@ -366,6 +375,9 @@ function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[
       tokens: norm.split(' ').filter(Boolean),
       collapsedTokens: norm.split(' ').filter(Boolean).map(collapseDoubleLetters),
       prominence: 400,
+      player,
+      primaryClub: player.primaryClub,
+      position: player.position,
     };
     scoreMap.set(candidate.normName, {
       candidate,
@@ -546,9 +558,6 @@ export const Top10Game = memo(function Top10Game({
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
-  const inputId = useId();
-  const listboxId = useId();
-
   const dailyList = useMemo(() => pickDailyTop10List(todayKey), [todayKey]);
 
   const initialDaily = useMemo(
@@ -588,11 +597,7 @@ export const Top10Game = memo(function Top10Game({
   const [feedback, setFeedback] = useState<GuessFeedbackBanner | null>(null);
 
   const [query, setQuery] = useState<string>('');
-  const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
-  const [hasNavigatedDropdown, setHasNavigatedDropdown] = useState<boolean>(false);
 
-  const searchWrapperRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
@@ -613,7 +618,6 @@ export const Top10Game = memo(function Top10Game({
         setLastHitRank(null);
         setFeedback(null);
         setQuery('');
-        setDropdownOpen(false);
       }
     }
   }, [todayKey, mode]);
@@ -635,26 +639,9 @@ export const Top10Game = memo(function Top10Game({
   // Dismiss iPhone Safari virtual keyboard smoothly when the round ends
   useEffect(() => {
     if (isGameOver) {
-      setDropdownOpen(false);
       searchInputRef.current?.blur();
     }
   }, [isGameOver]);
-
-  // Close autocomplete dropdown on outside pointer interaction
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        searchWrapperRef.current &&
-        event.target instanceof Node &&
-        !searchWrapperRef.current.contains(event.target)
-      ) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [dropdownOpen]);
 
   // Persist Daily progress & record completion in gamesEngine on finish
   useEffect(() => {
@@ -731,13 +718,42 @@ export const Top10Game = memo(function Top10Game({
     [activeList.entries, guessedRankSet, wrongKeySet]
   );
 
-  useEffect(() => {
-    const firstAvailable = suggestions.findIndex(
-      (c) => getCandidateStatus(c) === 'available'
-    );
-    setHighlightedIdx(firstAvailable >= 0 ? firstAvailable : 0);
-    setHasNavigatedDropdown(false);
-  }, [query, suggestions, getCandidateStatus]);
+  const customSearchItems = useMemo<CustomPlayerSearchItem[]>(
+    () =>
+      suggestions.map((candidate, idx) => {
+        const status = getCandidateStatus(candidate);
+        return {
+          id: candidate.id,
+          name: candidate.displayName,
+          player: candidate.player,
+          nationality: candidate.player?.nationality ?? candidate.flag,
+          primaryClub: candidate.primaryClub,
+          position: candidate.position,
+          subtitle: lang === 'pl' ? candidate.metaPl : candidate.metaEn,
+          disabled: status !== 'available',
+          badgeLabel:
+            status === 'guessed'
+              ? lang === 'pl'
+                ? 'Odkryty'
+                : 'Found'
+              : status === 'wrong'
+                ? lang === 'pl'
+                  ? 'Pudło'
+                  : 'Missed'
+                : lang === 'pl'
+                  ? 'Wybierz'
+                  : 'Select',
+          badgeTone:
+            status === 'guessed'
+              ? 'success'
+              : status === 'wrong'
+                ? 'danger'
+                : 'accent',
+          testId: `top10-option-${idx}`,
+        };
+      }),
+    [suggestions, getCandidateStatus, lang]
+  );
 
   const applyHit = useCallback(
     (entry: Top10Entry) => {
@@ -751,7 +767,6 @@ export const Top10Game = memo(function Top10Game({
               : `${entry.playerName} is already revealed at #${entry.rank}!`,
         });
         setQuery('');
-        setDropdownOpen(false);
         return;
       }
 
@@ -768,8 +783,6 @@ export const Top10Game = memo(function Top10Game({
             : `Hit! #${entry.rank} ${entry.playerName} (${entry.statLabel})`,
       });
       setQuery('');
-      setDropdownOpen(false);
-      setHighlightedIdx(0);
     },
     [guessedRankSet, lang]
   );
@@ -789,7 +802,6 @@ export const Top10Game = memo(function Top10Game({
               : `${displayName} was already tried.`,
         });
         setQuery('');
-        setDropdownOpen(false);
         return;
       }
 
@@ -803,8 +815,6 @@ export const Top10Game = memo(function Top10Game({
             : `${displayName} is not in this Top 10 list.`,
       });
       setQuery('');
-      setDropdownOpen(false);
-      setHighlightedIdx(0);
     },
     [wrongKeySet, lang]
   );
@@ -822,16 +832,15 @@ export const Top10Game = memo(function Top10Game({
     [isGameOver, activeList.entries, applyHit, applyMiss]
   );
 
-  const handleSubmitForm = useCallback(
-    (event?: FormEvent) => {
-      event?.preventDefault();
+  const handleSubmitRaw = useCallback(
+    (rawQuery: string, highlightedIndex: number, hasNavigated: boolean) => {
       if (isGameOver) return;
-      const trimmed = query.trim();
+      const trimmed = rawQuery.trim();
       if (!trimmed) return;
 
       // If the user explicitly moved through the dropdown with arrow keys, respect that selection
-      if (hasNavigatedDropdown && suggestions[highlightedIdx]) {
-        handleSelectCandidate(suggestions[highlightedIdx]);
+      if (hasNavigated && suggestions[highlightedIndex]) {
+        handleSelectCandidate(suggestions[highlightedIndex]);
         return;
       }
 
@@ -848,7 +857,7 @@ export const Top10Game = memo(function Top10Game({
 
       // Otherwise submit the highlighted autocomplete suggestion
       const picked =
-        suggestions[highlightedIdx] ??
+        suggestions[highlightedIndex] ??
         suggestions.find((c) => getCandidateStatus(c) === 'available') ??
         suggestions[0];
 
@@ -868,10 +877,7 @@ export const Top10Game = memo(function Top10Game({
     },
     [
       isGameOver,
-      query,
-      hasNavigatedDropdown,
       suggestions,
-      highlightedIdx,
       activeList.entries,
       guessedRankSet,
       handleSelectCandidate,
@@ -879,32 +885,6 @@ export const Top10Game = memo(function Top10Game({
       getCandidateStatus,
       lang,
     ]
-  );
-
-  const handleInputKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.nativeEvent.isComposing) return;
-
-      if (e.key === 'ArrowDown') {
-        if (suggestions.length === 0) return;
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHasNavigatedDropdown(true);
-        setHighlightedIdx((prev) => (prev + 1) % suggestions.length);
-      } else if (e.key === 'ArrowUp') {
-        if (suggestions.length === 0) return;
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHasNavigatedDropdown(true);
-        setHighlightedIdx((prev) => (prev - 1 + suggestions.length) % suggestions.length);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        handleSubmitForm();
-      } else if (e.key === 'Escape') {
-        setDropdownOpen(false);
-      }
-    },
-    [suggestions.length, handleSubmitForm]
   );
 
   const handleUseHint = useCallback(() => {
@@ -945,7 +925,6 @@ export const Top10Game = memo(function Top10Game({
     if (isGameOver) return;
     triggerHaptic(18);
     setGaveUp(true);
-    setDropdownOpen(false);
     setFeedback({
       tone: 'info',
       text:
@@ -975,8 +954,7 @@ export const Top10Game = memo(function Top10Game({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-      setDropdownOpen(false);
-      setLastHitRank(null);
+        setLastHitRank(null);
       setFeedback(null);
 
       if (nextMode === 'daily') {
@@ -1037,7 +1015,6 @@ export const Top10Game = memo(function Top10Game({
     setLastHitRank(null);
     setFeedback(null);
     setQuery('');
-    setDropdownOpen(false);
   }, [mode, playedUnlimitedIds, unlimitedList.id, activeList.id]);
 
   const handleShare = useCallback(async () => {
@@ -1414,168 +1391,37 @@ export const Top10Game = memo(function Top10Game({
         </section>
       )}
 
-      {/* Fast Diacritic-Insensitive Autocomplete Input (placed above list for clean iPhone Safari keyboard UX) */}
+      {/* Fast Diacritic-Insensitive Visual Autocomplete Input (placed above list for clean iPhone Safari keyboard UX) */}
       {!isGameOver && (
-        <div
-          ref={searchWrapperRef}
-          className="max-w-3xl mx-auto relative z-20 space-y-2"
-        >
-          <search>
-            <form onSubmit={handleSubmitForm} className="relative flex items-center gap-2">
-              <label htmlFor={inputId} className="sr-only">
-                {lang === 'pl'
-                  ? 'Wpisz nazwisko piłkarza z listy Top 10'
-                  : 'Type a footballer name from the Top 10 list'}
-              </label>
-
-              <div className="relative flex-1 flex items-center">
-                <Search
-                  className="w-4 h-4 text-[#0A84FF] absolute left-4 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  id={inputId}
-                  ref={searchInputRef}
-                  type="text"
-                  role="combobox"
-                  aria-expanded={dropdownOpen && query.trim().length > 0}
-                  aria-controls={listboxId}
-                  aria-autocomplete="list"
-                  aria-activedescendant={
-                    dropdownOpen && suggestions[highlightedIdx]
-                      ? `${listboxId}-opt-${highlightedIdx}`
-                      : undefined
-                  }
-                  data-testid="top10-search-input"
-                  value={query}
-                  onFocus={() => setDropdownOpen(true)}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setDropdownOpen(true);
-                  }}
-                  onKeyDown={handleInputKeyDown}
-                  placeholder={
-                    lang === 'pl'
-                      ? 'Wpisz piłkarza… (np. lewandowski, blaszczykowski, mbappe)'
-                      : 'Type footballer name… (e.g. lewandowski, mbappe, messi)'
-                  }
-                  inputMode="search"
-                  enterKeyHint="send"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="w-full min-h-[50px] pl-11 pr-10 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus:border-[#0A84FF] focus:ring-2 focus:ring-[#0A84FF]/30"
-                />
-
-                {query && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setQuery('');
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label={lang === 'pl' ? 'Wyczyść pole' : 'Clear input'}
-                    className="absolute right-2.5 w-8 h-8 rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                data-testid="top10-submit-btn"
-                className="min-h-[50px] px-4 sm:px-5 rounded-2xl bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] text-white text-xs sm:text-sm font-bold shadow-[0_8px_20px_-8px_rgba(10,132,255,0.75)] transition-all active:scale-[0.97] cursor-pointer shrink-0"
-              >
-                {lang === 'pl' ? 'Zgadnij' : 'Guess'}
-              </button>
-            </form>
-          </search>
-
-          {/* Autocomplete Dropdown */}
-          {dropdownOpen && query.trim().length > 0 && (
-            <div
-              id={listboxId}
-              role="listbox"
-              aria-label={lang === 'pl' ? 'Podpowiedzi piłkarzy' : 'Footballer suggestions'}
-              className="rounded-2xl p-1.5 bg-white dark:bg-[#121520] border border-black/[0.09] dark:border-white/[0.13] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.85)] space-y-1 max-h-64 overflow-y-auto overscroll-contain"
-            >
-              {suggestions.length === 0 ? (
-                <p className="py-4 px-3 text-center text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl'
-                    ? 'Brak pasujących piłkarzy w bazie.'
-                    : 'No matching players found.'}
-                </p>
-              ) : (
-                suggestions.map((candidate, idx) => {
-                  const status = getCandidateStatus(candidate);
-                  const disabled = status !== 'available';
-                  const isHighlighted = idx === highlightedIdx;
-                  return (
-                    <button
-                      key={candidate.id}
-                      id={`${listboxId}-opt-${idx}`}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      disabled={disabled}
-                      data-testid={`top10-option-${idx}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => {
-                        setHighlightedIdx(idx);
-                        setHasNavigatedDropdown(true);
-                      }}
-                      onClick={() => handleSelectCandidate(candidate)}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
-                        disabled
-                          ? 'opacity-45 cursor-not-allowed'
-                          : isHighlighted
-                            ? 'bg-[#0A84FF]/14 dark:bg-[#0A84FF]/22 border border-[#0A84FF]/35 cursor-pointer'
-                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] border border-transparent cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-base leading-none shrink-0" aria-hidden="true">
-                          {candidate.flag}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {candidate.displayName}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {lang === 'pl' ? candidate.metaPl : candidate.metaEn}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          status === 'guessed'
-                            ? 'text-[#30D158]'
-                            : status === 'wrong'
-                              ? 'text-[#FF375F]'
-                              : 'text-[#0071E3] dark:text-[#5AC8FA]'
-                        }`}
-                      >
-                        {status === 'guessed'
-                          ? lang === 'pl'
-                            ? 'Odkryty'
-                            : 'Found'
-                          : status === 'wrong'
-                            ? lang === 'pl'
-                              ? 'Pudło'
-                              : 'Missed'
-                            : lang === 'pl'
-                              ? 'Wybierz'
-                              : 'Select'}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
+        <div className="max-w-3xl mx-auto relative z-20 space-y-2">
+          <PlayerSearchInput
+            lang={lang}
+            value={query}
+            onValueChange={setQuery}
+            customItems={customSearchItems}
+            onSelectCustomItem={(item) => {
+              const found = suggestions.find((c) => c.id === item.id);
+              if (found) handleSelectCandidate(found);
+            }}
+            onSubmitRaw={handleSubmitRaw}
+            inputRef={searchInputRef}
+            inputName="top10-player-search"
+            inputTestId="top10-search-input"
+            submitLabel={lang === 'pl' ? 'Zgadnij' : 'Guess'}
+            submitTestId="top10-submit-btn"
+            accent="blue"
+            labelSrOnly
+            label={
+              lang === 'pl'
+                ? 'Wpisz nazwisko piłkarza z listy Top 10'
+                : 'Type a footballer name from the Top 10 list'
+            }
+            placeholder={
+              lang === 'pl'
+                ? 'Wpisz piłkarza… (np. lewandowski, blaszczykowski, mbappe)'
+                : 'Type footballer name… (e.g. lewandowski, mbappe, messi)'
+            }
+          />
 
           {/* Live Feedback Banner */}
           {feedback && (

@@ -2,12 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type KeyboardEvent,
 } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -19,7 +16,6 @@ import {
   Infinity as InfinityIcon,
   Lightbulb,
   RotateCcw,
-  Search,
   Share2,
   Shield,
   Shuffle,
@@ -49,6 +45,7 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import { PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
 
 type SquadSliceMode = 'daily' | 'random';
 
@@ -79,6 +76,9 @@ interface AutocompleteCandidate {
   tokens: string[];
   collapsedTokens: string[];
   prominence: number;
+  player?: GamePlayer;
+  primaryClub?: string;
+  position?: string;
 }
 
 interface FeedbackBanner {
@@ -332,7 +332,8 @@ function getSquadSliceCatalog(): AutocompleteCandidate[] {
     aliases: string[],
     metaPl: string,
     metaEn: string,
-    prominence: number
+    prominence: number,
+    extra?: { player?: GamePlayer; primaryClub?: string; position?: string }
   ) => {
     const normName = normalizePlayerQuery(displayName);
     if (!normName) return;
@@ -369,6 +370,9 @@ function getSquadSliceCatalog(): AutocompleteCandidate[] {
       tokens,
       collapsedTokens: tokens.map(collapseDoubleLetters),
       prominence: Math.max(existing?.prominence ?? 0, prominence),
+      player: existing?.player ?? extra?.player,
+      primaryClub: existing?.primaryClub ?? extra?.primaryClub,
+      position: existing?.position ?? extra?.position,
     });
   };
 
@@ -380,7 +384,12 @@ function getSquadSliceCatalog(): AutocompleteCandidate[] {
       player.aliases,
       `${player.nationality.namePl} · ${player.currentLeague}`,
       `${player.nationality.nameEn} · ${player.currentLeague}`,
-      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40
+      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40,
+      {
+        player,
+        primaryClub: player.primaryClub,
+        position: player.position,
+      }
     );
   }
 
@@ -393,7 +402,11 @@ function getSquadSliceCatalog(): AutocompleteCandidate[] {
         slot.aliases,
         `${slot.position} · ${slot.clubAtTime}`,
         `${slot.position} · ${slot.clubAtTime}`,
-        360
+        360,
+        {
+          primaryClub: slot.clubAtTime,
+          position: slot.position,
+        }
       );
     }
   }
@@ -432,6 +445,9 @@ function searchSquadCandidates(query: string, limit = 7): AutocompleteCandidate[
       tokens: norm.split(' ').filter(Boolean),
       collapsedTokens: norm.split(' ').filter(Boolean).map(collapseDoubleLetters),
       prominence: 400,
+      player,
+      primaryClub: player.primaryClub,
+      position: player.position,
     };
     scoreMap.set(candidate.normName, {
       candidate,
@@ -644,10 +660,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   onStatsUpdated,
   onBack,
 }: LazyGameComponentProps) {
-  const inputId = useId();
-  const listboxId = useId();
-  const helperId = useId();
-
   const dailySquad = useMemo(() => pickDailySquad(todayKey), [todayKey]);
 
   const [mode, setMode] = useState<SquadSliceMode>('daily');
@@ -684,14 +696,10 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const [targetedSlotIndex, setTargetedSlotIndex] = useState<number | null>(null);
   const [inspectedSlotIndex, setInspectedSlotIndex] = useState<number | null>(null);
   const [query, setQuery] = useState('');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [highlightedIdx, setHighlightedIdx] = useState(0);
-  const [hasNavigatedDropdown, setHasNavigatedDropdown] = useState(false);
   const [lastHitSlotIndex, setLastHitSlotIndex] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const searchWrapperRef = useRef<HTMLDivElement | null>(null);
   const lastDailyKeyRef = useRef(todayKey);
 
   // Sync if midnight rolls over in Europe/Warsaw while tab stays open
@@ -715,7 +723,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       setLastHitSlotIndex(null);
       setFeedback(null);
       setQuery('');
-      setDropdownOpen(false);
     }
   }, [todayKey, mode, dailySquad.id, dailySquad.players.length]);
 
@@ -729,22 +736,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const isWon = guessedCount >= totalSlots;
   const isLost = !isWon && (livesLeft <= 0 || gaveUp);
   const isGameOver = isWon || isLost;
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        searchWrapperRef.current &&
-        event.target instanceof Node &&
-        !searchWrapperRef.current.contains(event.target)
-      ) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [dropdownOpen]);
 
   // Clear emerald pulse flag after animation completes
   useEffect(() => {
@@ -811,11 +802,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     return searchSquadCandidates(query, 7);
   }, [isGameOver, query]);
 
-  useEffect(() => {
-    setHighlightedIdx(0);
-    setHasNavigatedDropdown(false);
-  }, [query]);
-
   const getCandidateStatus = useCallback(
     (candidate: AutocompleteCandidate): 'available' | 'guessed' | 'wrong' => {
       const slotIdx = matchCandidateToSlotIndex(
@@ -829,6 +815,43 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       return 'available';
     },
     [activeSquad.players, guessedSet, targetedSlotIndex, wrongKeySet]
+  );
+
+  const customSearchItems = useMemo<CustomPlayerSearchItem[]>(
+    () =>
+      suggestions.map((candidate, idx) => {
+        const status = getCandidateStatus(candidate);
+        return {
+          id: candidate.id,
+          name: candidate.displayName,
+          player: candidate.player,
+          nationality: candidate.player?.nationality ?? candidate.flag,
+          primaryClub: candidate.primaryClub,
+          position: candidate.position,
+          subtitle: lang === 'pl' ? candidate.metaPl : candidate.metaEn,
+          disabled: status !== 'available',
+          badgeLabel:
+            status === 'guessed'
+              ? lang === 'pl'
+                ? 'Na boisku'
+                : 'On pitch'
+              : status === 'wrong'
+                ? lang === 'pl'
+                  ? 'Pudło'
+                  : 'Missed'
+                : lang === 'pl'
+                  ? 'Wybierz'
+                  : 'Pick',
+          badgeTone:
+            status === 'guessed'
+              ? 'success'
+              : status === 'wrong'
+                ? 'danger'
+                : 'accent',
+          testId: `squadslice-option-${idx}`,
+        };
+      }),
+    [suggestions, getCandidateStatus, lang]
   );
 
   const registerHit = useCallback(
@@ -846,7 +869,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
               : `${slot.name} (${slot.position}) is already on the pitch!`,
         });
         setQuery('');
-        setDropdownOpen(false);
         return;
       }
 
@@ -873,7 +895,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
             : `Snapped in! ${slot.name} locked at ${slot.position} (${nextCount}/${totalSlots})`,
       });
       setQuery('');
-      setDropdownOpen(false);
     },
     [activeSquad.players, guessedSet, lang, targetedSlotIndex, totalSlots]
   );
@@ -890,7 +911,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
               : `${displayName} was already tried — no extra life lost.`,
         });
         setQuery('');
-        setDropdownOpen(false);
         return;
       }
 
@@ -910,7 +930,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
               : `${displayName} wasn’t in this Starting XI · Lives left: ${nextLives}/${MAX_LIVES}`,
       });
       setQuery('');
-      setDropdownOpen(false);
     },
     [lang, wrongGuesses.length, wrongKeySet]
   );
@@ -941,16 +960,15 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     ]
   );
 
-  const handleSubmitForm = useCallback(
-    (e?: FormEvent) => {
-      e?.preventDefault();
+  const handleSubmitRaw = useCallback(
+    (rawQuery: string, highlightedIndex: number, hasNavigated: boolean) => {
       if (isGameOver) return;
-      const trimmed = query.trim();
+      const trimmed = rawQuery.trim();
       if (!trimmed) return;
 
       // If user explicitly navigated the dropdown with arrow keys, respect that selection
-      if (dropdownOpen && hasNavigatedDropdown && suggestions[highlightedIdx]) {
-        handleSelectCandidate(suggestions[highlightedIdx]);
+      if (hasNavigated && suggestions[highlightedIndex]) {
+        handleSelectCandidate(suggestions[highlightedIndex]);
         return;
       }
 
@@ -980,11 +998,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     },
     [
       isGameOver,
-      query,
-      dropdownOpen,
-      hasNavigatedDropdown,
       suggestions,
-      highlightedIdx,
       handleSelectCandidate,
       activeSquad.players,
       guessedSet,
@@ -992,28 +1006,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       registerHit,
       registerMiss,
     ]
-  );
-
-  const handleInputKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === 'ArrowDown' && suggestions.length > 0) {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHasNavigatedDropdown(true);
-        setHighlightedIdx((prev) => (prev + 1) % suggestions.length);
-      } else if (e.key === 'ArrowUp' && suggestions.length > 0) {
-        e.preventDefault();
-        setDropdownOpen(true);
-        setHasNavigatedDropdown(true);
-        setHighlightedIdx((prev) => (prev - 1 + suggestions.length) % suggestions.length);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        handleSubmitForm();
-      } else if (e.key === 'Escape') {
-        setDropdownOpen(false);
-      }
-    },
-    [suggestions.length, handleSubmitForm]
   );
 
   const handleSlotTap = useCallback(
@@ -1098,7 +1090,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     triggerHaptic(18);
     setGaveUp(true);
     setTargetedSlotIndex(null);
-    setDropdownOpen(false);
     setFeedback({
       tone: 'info',
       text:
@@ -1113,8 +1104,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-      setDropdownOpen(false);
-      setTargetedSlotIndex(null);
+        setTargetedSlotIndex(null);
       setInspectedSlotIndex(null);
       setLastHitSlotIndex(null);
       setFeedback(null);
@@ -1180,7 +1170,6 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     setLastHitSlotIndex(null);
     setFeedback(null);
     setQuery('');
-    setDropdownOpen(false);
   }, [mode, playedRandomIds, randomSquad.id, activeSquad.id]);
 
   const handleShare = useCallback(async () => {
@@ -1521,200 +1510,72 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         </motion.section>
       )}
 
-      {/* Smart Global Input + Autocomplete Combobox */}
+      {/* Smart Global Input + Visual Autocomplete Combobox */}
       {!isGameOver && (
-        <div
-          ref={searchWrapperRef}
-          className="relative z-20 max-w-[540px] mx-auto w-full space-y-2"
-        >
-          {/* Helper & Targeted Slot Pill (above input so dropdown never hides it) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <label
-              htmlFor={inputId}
-              className="text-xs font-semibold text-[#515154] dark:text-[#A1A1AA]"
-            >
-              {lang === 'pl'
+        <div className="relative z-20 max-w-[540px] mx-auto w-full space-y-2">
+          <PlayerSearchInput
+            lang={lang}
+            value={query}
+            onValueChange={setQuery}
+            customItems={customSearchItems}
+            onSelectCustomItem={(item) => {
+              const found = suggestions.find((c) => c.id === item.id);
+              if (found) handleSelectCandidate(found);
+            }}
+            onSubmitRaw={handleSubmitRaw}
+            inputRef={inputRef}
+            inputName="squadslice-player-search"
+            inputTestId="squadslice-input"
+            submitLabel={lang === 'pl' ? 'Sprawdź' : 'Guess'}
+            submitTestId="squadslice-submit-btn"
+            accent="emerald"
+            minChars={2}
+            label={
+              lang === 'pl'
                 ? 'Wpisz dowolnego zawodnika z jedenastki lub kliknij pozycję na boisku'
-                : 'Type any player from the XI or tap a pitch node to target it'}
-            </label>
-
-            {targetedSlot && targetedSlotIndex !== null && (
-              <button
-                type="button"
-                data-testid="squadslice-clear-target-btn"
-                onClick={() => setTargetedSlotIndex(null)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0A84FF]/15 border border-[#0A84FF]/38 text-[#0071E3] dark:text-[#5AC8FA] text-[11px] font-bold hover:bg-[#0A84FF]/22 transition-colors cursor-pointer"
-              >
-                <Crosshair className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>
-                  {targetedSlot.flag} {targetedSlot.position}
-                  {POSITION_LABELS[targetedSlot.position]
-                    ? ` · ${
-                        lang === 'pl'
-                          ? POSITION_LABELS[targetedSlot.position].pl
-                          : POSITION_LABELS[targetedSlot.position].en
-                      }`
-                    : ''}
-                  {hintedSet.has(targetedSlotIndex)
-                    ? ` (${getTwoLetterHintPrefix(targetedSlot.name)}…)`
-                    : ''}
-                </span>
-                <X className="w-3 h-3 shrink-0" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          <p id={helperId} className="sr-only">
-            {lang === 'pl'
-              ? 'Obsługuje wpisywanie bez polskich znaków po nazwisku lub imieniu i nazwisku.'
-              : 'Supports diacritic-free matching by surname or full name.'}
-          </p>
-
-          <form onSubmit={handleSubmitForm} className="flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868B] dark:text-[#8E8E93]"
-                aria-hidden="true"
-              />
-              <input
-                ref={inputRef}
-                id={inputId}
-                type="text"
-                role="combobox"
-                aria-expanded={dropdownOpen && suggestions.length > 0}
-                aria-controls={listboxId}
-                aria-autocomplete="list"
-                aria-describedby={helperId}
-                aria-activedescendant={
-                  dropdownOpen && suggestions[highlightedIdx]
-                    ? `${listboxId}-opt-${highlightedIdx}`
-                    : undefined
-                }
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                data-testid="squadslice-input"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setDropdownOpen(true);
-                }}
-                onFocus={() => {
-                  if (query.trim().length >= 2) setDropdownOpen(true);
-                }}
-                onKeyDown={handleInputKeyDown}
-                placeholder={
-                  targetedSlot
-                    ? lang === 'pl'
-                      ? `Zgadnij ${targetedSlot.position} (${targetedSlot.flag}) lub dowolnego gracza…`
-                      : `Guess ${targetedSlot.position} (${targetedSlot.flag}) or any starter…`
-                    : lang === 'pl'
-                      ? 'Wpisz nazwisko (np. Kroos, Lewandowski, Mbappe)…'
-                      : 'Type surname or full name (e.g. Kroos, Bellingham)…'
-                }
-                className="w-full min-h-[46px] pl-10 pr-9 rounded-2xl bg-white/90 dark:bg-[#11141E]/92 border border-black/[0.09] dark:border-white/[0.12] focus:border-[#10B981] focus:ring-2 focus:ring-[#10B981]/25 text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#71717A] outline-none transition-all"
-              />
-              {query && (
+                : 'Type any player from the XI or tap a pitch node to target it'
+            }
+            helperText={
+              lang === 'pl'
+                ? 'Obsługuje wpisywanie bez polskich znaków po nazwisku lub imieniu i nazwisku.'
+                : 'Supports diacritic-free matching by surname or full name.'
+            }
+            labelTrailing={
+              targetedSlot && targetedSlotIndex !== null ? (
                 <button
                   type="button"
-                  aria-label={lang === 'pl' ? 'Wyczyść pole' : 'Clear search'}
-                  onClick={() => {
-                    setQuery('');
-                    setDropdownOpen(false);
-                    inputRef.current?.focus();
-                  }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer"
+                  data-testid="squadslice-clear-target-btn"
+                  onClick={() => setTargetedSlotIndex(null)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0A84FF]/15 border border-[#0A84FF]/38 text-[#0071E3] dark:text-[#5AC8FA] text-[11px] font-bold hover:bg-[#0A84FF]/22 transition-colors cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Crosshair className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {targetedSlot.flag} {targetedSlot.position}
+                    {POSITION_LABELS[targetedSlot.position]
+                      ? ` · ${
+                          lang === 'pl'
+                            ? POSITION_LABELS[targetedSlot.position].pl
+                            : POSITION_LABELS[targetedSlot.position].en
+                        }`
+                      : ''}
+                    {hintedSet.has(targetedSlotIndex)
+                      ? ` (${getTwoLetterHintPrefix(targetedSlot.name)}…)`
+                      : ''}
+                  </span>
+                  <X className="w-3 h-3 shrink-0" aria-hidden="true" />
                 </button>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              data-testid="squadslice-submit-btn"
-              disabled={!query.trim()}
-              className="min-h-[46px] px-4 rounded-2xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold shadow-[0_6px_16px_-6px_rgba(16,185,129,0.75)] transition-all active:scale-[0.97] cursor-pointer shrink-0"
-            >
-              {lang === 'pl' ? 'Sprawdź' : 'Guess'}
-            </button>
-          </form>
-
-          {/* Autocomplete Dropdown */}
-          {dropdownOpen && suggestions.length > 0 && (
-            <div
-              id={listboxId}
-              role="listbox"
-              aria-label={lang === 'pl' ? 'Podpowiedzi piłkarzy' : 'Player suggestions'}
-              className="absolute left-0 right-0 mt-1.5 p-1.5 rounded-2xl bg-white/96 dark:bg-[#121521]/96 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.12] shadow-[0_20px_48px_-16px_rgba(0,0,0,0.65)] max-h-[280px] overflow-y-auto space-y-1 z-30"
-            >
-              {suggestions.map((candidate, idx) => {
-                const status = getCandidateStatus(candidate);
-                const disabled = status !== 'available';
-                const isHighlighted = idx === highlightedIdx && hasNavigatedDropdown;
-
-                return (
-                  <button
-                    key={candidate.id}
-                    id={`${listboxId}-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    disabled={disabled}
-                    data-testid={`squadslice-option-${idx}`}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => {
-                      setHighlightedIdx(idx);
-                      setHasNavigatedDropdown(true);
-                    }}
-                    onClick={() => handleSelectCandidate(candidate)}
-                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors ${
-                      disabled
-                        ? 'opacity-45 cursor-not-allowed'
-                        : isHighlighted
-                          ? 'bg-[#10B981]/14 dark:bg-[#10B981]/22 border border-[#10B981]/35 cursor-pointer'
-                          : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] border border-transparent cursor-pointer'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-base leading-none shrink-0" aria-hidden="true">
-                        {candidate.flag}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                          {candidate.displayName}
-                        </p>
-                        <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                          {lang === 'pl' ? candidate.metaPl : candidate.metaEn}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[11px] font-bold shrink-0 ${
-                        status === 'guessed'
-                          ? 'text-[#10B981]'
-                          : status === 'wrong'
-                            ? 'text-[#FF375F]'
-                            : 'text-[#059669] dark:text-[#34D399]'
-                      }`}
-                    >
-                      {status === 'guessed'
-                        ? lang === 'pl'
-                          ? 'Na boisku'
-                          : 'On pitch'
-                        : status === 'wrong'
-                          ? lang === 'pl'
-                            ? 'Pudło'
-                            : 'Missed'
-                          : lang === 'pl'
-                            ? 'Wybierz'
-                            : 'Pick'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+              ) : undefined
+            }
+            placeholder={
+              targetedSlot
+                ? lang === 'pl'
+                  ? `Zgadnij ${targetedSlot.position} (${targetedSlot.flag}) lub dowolnego gracza…`
+                  : `Guess ${targetedSlot.position} (${targetedSlot.flag}) or any starter…`
+                : lang === 'pl'
+                  ? 'Wpisz nazwisko (np. Kroos, Lewandowski, Mbappe)…'
+                  : 'Type surname or full name (e.g. Kroos, Bellingham)…'
+            }
+          />
 
           {/* Live Feedback Banner */}
           {feedback && (

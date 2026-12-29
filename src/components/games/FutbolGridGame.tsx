@@ -15,7 +15,6 @@ import {
   Flag,
   Infinity as InfinityIcon,
   Plus,
-  Search,
   Share2,
   Shuffle,
   Sparkles,
@@ -23,7 +22,18 @@ import {
   X,
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
-import { searchPlayers, type GamePlayer } from '../../data/gamesPlayers';
+import {
+  GAMES_PLAYERS_BY_ID,
+  type GamePlayer,
+  type GameTrophyId,
+} from '../../data/gamesPlayers';
+import {
+  ClubBadge,
+  NationBadge,
+  PlayerAvatar,
+  PlayerSearchInput,
+  TrophyBadge,
+} from './ui';
 import {
   recordGameCompletion,
   shareGameResult,
@@ -39,6 +49,7 @@ import {
   getSampleAnswersForCell,
   type FilledGridCell,
   type FutbolGridBoard,
+  type GridCriterion,
 } from './futbolGridEngine';
 
 export interface FutbolGridGameProps {
@@ -124,7 +135,6 @@ export const FutbolGridGame = memo(function FutbolGridGame({
 
   const [selectedCellIdx, setSelectedCellIdx] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
   const [wrongFlashCell, setWrongFlashCell] = useState<{
     idx: number;
     nonce: number;
@@ -287,19 +297,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     };
   }, []);
 
-  const searchResults = useMemo(
-    () => (searchQuery.trim().length > 0 ? searchPlayers(searchQuery, 8) : []),
-    [searchQuery]
-  );
-
-  useEffect(() => {
-    setHighlightedIdx(0);
-  }, [searchQuery]);
-
   const handleClosePicker = useCallback(() => {
     setSelectedCellIdx(null);
     setSearchQuery('');
-    setHighlightedIdx(0);
   }, []);
 
   const handleOpenCell = useCallback(
@@ -307,7 +307,6 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       if (isGameOver || cells[idx] !== null) return;
       triggerHaptic(8);
       setSearchQuery('');
-      setHighlightedIdx(0);
       setSelectedCellIdx(idx);
     },
     [isGameOver, cells]
@@ -610,20 +609,35 @@ export const FutbolGridGame = memo(function FutbolGridGame({
           </div>
 
           {/* 3 Column Criteria Headers */}
-          {board.cols.map((col, colIdx) => (
-            <div
-              key={col.id}
-              data-testid={`grid-col-header-${colIdx}`}
-              className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1 min-h-[70px] sm:min-h-[82px]"
-            >
-              <span className="text-lg sm:text-xl leading-none" aria-hidden="true">
-                {col.badge}
-              </span>
-              <span className="text-[11px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
-                {lang === 'pl' ? col.labelPl : col.labelEn}
-              </span>
-            </div>
-          ))}
+          {board.cols.map((col, colIdx) => {
+            const renderCriterionBadge = (criterion: GridCriterion) => {
+              if (criterion.type === 'club') {
+                return <ClubBadge clubId={criterion.value} size="md" />;
+              }
+              if (criterion.type === 'nationality') {
+                return <NationBadge nationality={criterion.value} size="md" lang={lang} />;
+              }
+              return (
+                <TrophyBadge
+                  trophyId={criterion.value as GameTrophyId}
+                  size="md"
+                  lang={lang}
+                />
+              );
+            };
+            return (
+              <div
+                key={col.id}
+                data-testid={`grid-col-header-${colIdx}`}
+                className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[70px] sm:min-h-[82px]"
+              >
+                {renderCriterionBadge(col)}
+                <span className="text-[11px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
+                  {lang === 'pl' ? col.labelPl : col.labelEn}
+                </span>
+              </div>
+            );
+          })}
 
           {/* 3 Rows: [Row Header] + [3 Playable Cells] */}
           {board.rows.map((row, r) => (
@@ -631,11 +645,19 @@ export const FutbolGridGame = memo(function FutbolGridGame({
               {/* Row Criterion Header */}
               <div
                 data-testid={`grid-row-header-${r}`}
-                className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1 min-h-[90px] sm:min-h-[112px]"
+                className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[90px] sm:min-h-[112px]"
               >
-                <span className="text-lg sm:text-xl leading-none" aria-hidden="true">
-                  {row.badge}
-                </span>
+                {row.type === 'club' ? (
+                  <ClubBadge clubId={row.value} size="md" />
+                ) : row.type === 'nationality' ? (
+                  <NationBadge nationality={row.value} size="md" lang={lang} />
+                ) : (
+                  <TrophyBadge
+                    trophyId={row.value as GameTrophyId}
+                    size="md"
+                    lang={lang}
+                  />
+                )}
                 <span className="text-[11px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
                   {lang === 'pl' ? row.labelPl : row.labelEn}
                 </span>
@@ -688,9 +710,14 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                   >
                     {filled ? (
                       <div className="flex flex-col items-center justify-center gap-1 w-full min-w-0">
-                        <span className="text-base sm:text-lg leading-none" aria-hidden="true">
-                          {filled.flag}
-                        </span>
+                        <PlayerAvatar
+                          player={
+                            GAMES_PLAYERS_BY_ID[filled.playerId] ?? {
+                              name: filled.playerName,
+                            }
+                          }
+                          size="xs"
+                        />
                         <span className="font-display font-bold text-[11.5px] sm:text-[13px] leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] max-w-full truncate px-0.5">
                           {filled.displaySurname}
                         </span>
@@ -888,132 +915,53 @@ export const FutbolGridGame = memo(function FutbolGridGame({
               </button>
             </div>
 
-            {/* Search Input (16px font size prevents iPhone Safari auto-zoom) */}
-            <div className="p-3.5 pb-2.5">
-              <div className="relative flex items-center">
-                <Search
-                  className="w-4 h-4 text-[#0A84FF] absolute left-3.5 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  data-testid="grid-player-search-input"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setHighlightedIdx((prev) =>
-                        searchResults.length > 0 ? (prev + 1) % searchResults.length : 0
-                      );
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setHighlightedIdx((prev) =>
-                        searchResults.length > 0
-                          ? (prev - 1 + searchResults.length) % searchResults.length
-                          : 0
-                      );
-                    } else if (e.key === 'Enter' && searchResults[highlightedIdx]) {
-                      e.preventDefault();
-                      handleSelectPlayer(searchResults[highlightedIdx]);
-                    }
-                  }}
-                  placeholder={
-                    lang === 'pl'
-                      ? 'Wpisz nazwisko (np. Lewandowski, Mbappé)…'
-                      : 'Type player name (e.g. Lewandowski, Mbappé)…'
-                  }
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  enterKeyHint="search"
-                  className="w-full min-h-[46px] pl-10 pr-9 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.11] text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus:border-[#0A84FF] focus:ring-2 focus:ring-[#0A84FF]/25"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label={lang === 'pl' ? 'Wyczyść wpis' : 'Clear query'}
-                    className="absolute right-2.5 w-7 h-7 rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Instant Autocomplete Results */}
-            <div className="overflow-y-auto px-3.5 pb-4 space-y-1.5 min-h-[210px] max-h-[46dvh]">
-              {searchQuery.trim().length === 0 ? (
-                <div className="py-10 text-center space-y-1.5">
-                  <p className="text-xs sm:text-sm font-medium text-[#515154] dark:text-[#A1A1AA]">
-                    {lang === 'pl'
-                      ? 'Zacznij pisać nazwisko piłkarza…'
-                      : 'Start typing a footballer name…'}
-                  </p>
-                  <p className="text-[11px] text-[#86868B] dark:text-[#636366]">
-                    {lang === 'pl'
-                      ? 'Działa bez polskich znaków i z literówkami (np. „szczes”, „mbape”)'
-                      : 'Works without accents and handles typos'}
-                  </p>
-                </div>
-              ) : searchResults.length === 0 ? (
-                <div className="py-10 text-center text-xs sm:text-sm text-[#6E6E73] dark:text-[#8E8E93]">
-                  {lang === 'pl'
-                    ? 'Brak pasujących piłkarzy w bazie.'
-                    : 'No matching footballers found.'}
-                </div>
-              ) : (
-                searchResults.map((player, idx) => {
+            {/* Shared Visual Autocomplete Picker */}
+            <div className="p-3.5 pb-4">
+              <PlayerSearchInput
+                lang={lang}
+                value={searchQuery}
+                onValueChange={setSearchQuery}
+                onSelectPlayer={handleSelectPlayer}
+                inputRef={searchInputRef}
+                inputTestId="grid-player-search-input"
+                optionTestIdPrefix="grid-search-option-"
+                accent="blue"
+                dropdownMode="inline"
+                maxResults={8}
+                placeholder={
+                  lang === 'pl'
+                    ? 'Wpisz nazwisko (np. Lewandowski, Mbappé)…'
+                    : 'Type player name (e.g. Lewandowski, Mbappé)…'
+                }
+                emptyQueryHint={
+                  <div className="py-10 text-center space-y-1.5">
+                    <p className="text-xs sm:text-sm font-medium text-[#515154] dark:text-[#A1A1AA]">
+                      {lang === 'pl'
+                        ? 'Zacznij pisać nazwisko piłkarza…'
+                        : 'Start typing a footballer name…'}
+                    </p>
+                    <p className="text-[11px] text-[#86868B] dark:text-[#636366]">
+                      {lang === 'pl'
+                        ? 'Działa bez polskich znaków i z literówkami (np. „szczes”, „mbape”)'
+                        : 'Works without accents and handles typos'}
+                    </p>
+                  </div>
+                }
+                getPlayerMeta={(player) => {
                   const alreadyUsed = usedPlayerIds.has(player.id);
-                  const isHighlighted = idx === highlightedIdx;
-                  return (
-                    <button
-                      key={player.id}
-                      type="button"
-                      disabled={alreadyUsed}
-                      data-testid={`grid-search-option-${player.id}`}
-                      onMouseEnter={() => setHighlightedIdx(idx)}
-                      onClick={() => handleSelectPlayer(player)}
-                      className={`w-full min-h-[50px] px-3 py-2 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors ${
-                        alreadyUsed
-                          ? 'opacity-45 bg-black/[0.025] dark:bg-white/[0.03] cursor-not-allowed'
-                          : isHighlighted
-                          ? 'bg-[#0A84FF]/14 dark:bg-[#0A84FF]/20 border border-[#0A84FF]/35 cursor-pointer'
-                          : 'bg-black/[0.03] dark:bg-white/[0.04] hover:bg-[#0A84FF]/12 border border-transparent cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-lg leading-none shrink-0" aria-hidden="true">
-                          {player.nationality.flag}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {player.name}
-                          </p>
-                          <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                            {player.position} · {player.birthYear} · {player.currentLeague}
-                          </p>
-                        </div>
-                      </div>
-
-                      {alreadyUsed ? (
-                        <span className="px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-bold shrink-0">
-                          {lang === 'pl' ? 'Użyty' : 'Used'}
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-full bg-[#0A84FF]/15 text-[#0071E3] dark:text-[#5AC8FA] text-[11px] font-bold shrink-0">
-                          {lang === 'pl' ? 'Wybierz' : 'Pick'}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
+                  return {
+                    disabled: alreadyUsed,
+                    badgeLabel: alreadyUsed
+                      ? lang === 'pl'
+                        ? 'Użyty'
+                        : 'Used'
+                      : lang === 'pl'
+                      ? 'Wybierz'
+                      : 'Pick',
+                    badgeTone: alreadyUsed ? 'muted' : 'accent',
+                  };
+                }}
+              />
             </div>
           </div>
         )}

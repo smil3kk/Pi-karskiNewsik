@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import { GAME_CLUBS, type GamePlayer } from '../../data/gamesPlayers';
+import { ClubBadge, NationBadge, PlayerAvatar } from './ui';
 import {
   readGamesStats,
   recordGameCompletion,
@@ -311,21 +312,27 @@ export const HigherLowerGame = memo(function HigherLowerGame({
                   aria-hidden="true"
                 />
 
-                <div className="relative z-10 space-y-1.5">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[10.5px] font-bold uppercase tracking-wider">
-                    <span>{playerA.nationality.flag}</span>
-                    <span>
-                      {lang === 'pl'
-                        ? playerA.nationality.namePl
-                        : playerA.nationality.nameEn}
+                <div className="relative z-10 flex items-start gap-3.5">
+                  <PlayerAvatar player={playerA} size="lg" />
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[10.5px] font-bold uppercase tracking-wider">
+                      <NationBadge nationality={playerA.nationality} size="xs" lang={lang} />
+                      <span>
+                        {lang === 'pl'
+                          ? playerA.nationality.namePl
+                          : playerA.nationality.nameEn}
+                      </span>
                     </span>
-                  </span>
-                  <h2 className="font-display font-bold text-2xl sm:text-[26px] text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                    {playerA.name}
-                  </h2>
-                  <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                    {getLastClubLabel(playerA)} · {playerA.birthYear}
-                  </p>
+                    <h2 className="font-display font-bold text-2xl sm:text-[26px] text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight truncate">
+                      {playerA.name}
+                    </h2>
+                    <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] flex items-center gap-1.5 min-w-0">
+                      <ClubBadge clubId={playerA.primaryClub} size="xs" />
+                      <span className="truncate">
+                        {getLastClubLabel(playerA)} · {playerA.birthYear}
+                      </span>
+                    </p>
+                  </div>
                 </div>
 
                 <div className="relative z-10 pt-2">
@@ -391,21 +398,27 @@ export const HigherLowerGame = memo(function HigherLowerGame({
                   aria-hidden="true"
                 />
 
-                <div className="relative z-10 space-y-1.5">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[10.5px] font-bold uppercase tracking-wider">
-                    <span>{playerB.nationality.flag}</span>
-                    <span>
-                      {lang === 'pl'
-                        ? playerB.nationality.namePl
-                        : playerB.nationality.nameEn}
+                <div className="relative z-10 flex items-start gap-3.5">
+                  <PlayerAvatar player={playerB} size="lg" />
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full apple-meta-tag text-[10.5px] font-bold uppercase tracking-wider">
+                      <NationBadge nationality={playerB.nationality} size="xs" lang={lang} />
+                      <span>
+                        {lang === 'pl'
+                          ? playerB.nationality.namePl
+                          : playerB.nationality.nameEn}
+                      </span>
                     </span>
-                  </span>
-                  <h2 className="font-display font-bold text-2xl sm:text-[26px] text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                    {playerB.name}
-                  </h2>
-                  <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93]">
-                    {getLastClubLabel(playerB)} · {playerB.birthYear}
-                  </p>
+                    <h2 className="font-display font-bold text-2xl sm:text-[26px] text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight truncate">
+                      {playerB.name}
+                    </h2>
+                    <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] flex items-center gap-1.5 min-w-0">
+                      <ClubBadge clubId={playerB.primaryClub} size="xs" />
+                      <span className="truncate">
+                        {getLastClubLabel(playerB)} · {playerB.birthYear}
+                      </span>
+                    </p>
+                  </div>
                 </div>
 
                 {phase === 'playing' ? (

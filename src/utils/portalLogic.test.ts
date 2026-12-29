@@ -2405,6 +2405,116 @@ test('Task 22: modular 600+ men footballers DB, 70+ clubs & 55+ nations metadata
   assert.equal(hubSource.includes('data/players'), false);
 });
 
+test('Task 23: unified game visual assets (PlayerAvatar, ClubBadge, NationBadge, TrophyBadge, PlayerSearchInput), memory cache, and lazy isolation', async () => {
+  const [assets, playersMod] = await Promise.all([
+    import('../components/games/ui/visualAssets.ts'),
+    import('../data/gamesPlayers.ts'),
+  ]);
+
+  // 1. Player headshot URL builder + initials + in-memory failed URL cache
+  assert.equal(
+    assets.getPlayerHeadshotUrl(125824),
+    'https://a.espncdn.com/i/headshots/soccer/players/full/125824.png'
+  );
+  assert.equal(assets.getPlayerHeadshotUrl(undefined), null);
+  assert.equal(assets.getPlayerHeadshotUrl(0), null);
+  assert.equal(assets.getPlayerInitials('Robert Lewandowski'), 'RL');
+  assert.equal(assets.getPlayerInitials('Neymar'), 'NE');
+  assert.equal(assets.getPlayerInitials('Vinícius Jr.'), 'VJ');
+
+  const sampleBrokenUrl = 'https://a.espncdn.com/i/headshots/soccer/players/full/999999999.png';
+  assert.equal(assets.hasAssetUrlFailed(sampleBrokenUrl), false);
+  assets.markAssetUrlFailed(sampleBrokenUrl);
+  assert.equal(assets.hasAssetUrlFailed(sampleBrokenUrl), true);
+  assets.FAILED_ASSET_URLS.delete(sampleBrokenUrl);
+
+  // 2. ClubBadge resolver covers all CLUB_METADATA clubs + graceful unknown fallback
+  for (const [clubId, meta] of Object.entries(playersMod.CLUB_METADATA)) {
+    const resolved = assets.resolveGameClubVisual(clubId);
+    assert.equal(resolved.name, meta.name);
+    assert.equal(resolved.shortName, meta.shortName.slice(0, 3).toUpperCase());
+    assert.match(resolved.primaryColor, /^#[0-9A-Fa-f]{6}$/);
+    assert.match(resolved.secondaryColor, /^#[0-9A-Fa-f]{6}$/);
+    if (meta.espnTeamId) {
+      assert.equal(
+        resolved.logoUrl,
+        `https://a.espncdn.com/i/teamlogos/soccer/500/${meta.espnTeamId}.png`
+      );
+    }
+  }
+  const unknownClub = assets.resolveGameClubVisual('custom_historic_fc');
+  assert.equal(unknownClub.shortName.length >= 2 && unknownClub.shortName.length <= 3, true);
+  assert.match(unknownClub.primaryColor, /^#[0-9A-Fa-f]{6}$/);
+
+  // 3. NationBadge resolver maps all 65+ NATION_METADATA entries + UK home nations + flag emojis
+  for (const nat of Object.values(playersMod.NATION_METADATA)) {
+    const resolved = assets.resolveNationVisual(nat);
+    assert.ok(resolved.isoCode, `Expected FlagCDN ISO code for ${nat.code}`);
+    assert.equal(resolved.src1x, `https://flagcdn.com/w80/${resolved.isoCode}.png`);
+    assert.equal(resolved.src2x, `https://flagcdn.com/w160/${resolved.isoCode}.png`);
+  }
+  assert.equal(assets.resolveNationVisual('EN').isoCode, 'gb-eng');
+  assert.equal(assets.resolveNationVisual('WA').isoCode, 'gb-wls');
+  assert.equal(assets.resolveNationVisual('SC').isoCode, 'gb-sct');
+  assert.equal(assets.resolveNationVisual('NI').isoCode, 'gb-nir');
+  assert.equal(assets.resolveNationVisual('🇵🇱').isoCode, 'pl');
+  assert.equal(assets.resolveNationVisual('Polska').isoCode, 'pl');
+
+  // 4. All 5 visual UI components exist, all 9 trophy IDs are rendered, all 6 autocomplete games wire PlayerSearchInput, and homepage stays isolated
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const uiDir = path.join(repoRoot, 'src/components/games/ui');
+  for (const filename of [
+    'PlayerAvatar.tsx',
+    'ClubBadge.tsx',
+    'NationBadge.tsx',
+    'TrophyBadge.tsx',
+    'PlayerSearchInput.tsx',
+    'index.ts',
+  ]) {
+    assert.ok(fs.existsSync(path.join(uiDir, filename)), `Missing ${filename}`);
+  }
+
+  const trophySource = fs.readFileSync(path.join(uiDir, 'TrophyBadge.tsx'), 'utf8');
+  for (const trophyId of Object.keys(playersMod.GAME_TROPHY_LABELS)) {
+    assert.ok(
+      trophySource.includes(`'${trophyId}'`),
+      `TrophyBadge.tsx missing SVG branch for ${trophyId}`
+    );
+  }
+
+  const avatarSource = fs.readFileSync(path.join(uiDir, 'PlayerAvatar.tsx'), 'utf8');
+  assert.ok(avatarSource.includes('loading="lazy"'));
+  assert.ok(avatarSource.includes('decoding="async"'));
+  assert.ok(avatarSource.includes('referrerPolicy="no-referrer"'));
+  assert.ok(avatarSource.includes('silhouette'));
+
+  const autocompleteGames = [
+    'CareerPathGame.tsx',
+    'LegacyGame.tsx',
+    'FutbolGridGame.tsx',
+    'LinkGame.tsx',
+    'SquadSliceGame.tsx',
+    'Top10Game.tsx',
+  ];
+  for (const gameFile of autocompleteGames) {
+    const src = fs.readFileSync(path.join(repoRoot, 'src/components/games', gameFile), 'utf8');
+    assert.ok(
+      src.includes('PlayerSearchInput'),
+      `${gameFile} must wire shared PlayerSearchInput`
+    );
+  }
+
+  // Lazy-chunk isolation: HomeView, App, and GamesHubView never eagerly import games/ui
+  for (const entryFile of [
+    'src/App.tsx',
+    'src/components/HomeView.tsx',
+    'src/components/games/GamesHubView.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(repoRoot, entryFile), 'utf8');
+    assert.equal(src.includes('games/ui'), false, `${entryFile} must not eagerly import games/ui`);
+  }
+});
+
 
 
 
