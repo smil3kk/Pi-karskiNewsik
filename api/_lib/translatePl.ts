@@ -14,10 +14,15 @@ const POLISH_STRONG_WORDS_RE =
   /\b(się|oraz|przez|piłkarz|piłkarza|piłkarze|klub|klubu|mecz|meczu|bramk[aęi]|trener|liga|ligi|sezon|kontrakt|wygrał|przegrał|zremisował|będzie|może|tylko|przed|który|która|które|jego|tego|jest|są|nie|dla|już|także|według|oficjalnie|źródło|więcej|obserwuj|komentarzu|analiza|spotkaniu)\b/gi;
 
 const GENERIC_FILLER_RE =
-  /najwa[żz]niejsze\s+szczeg[oó][łl]y\s+i\s+(?:reakcje|statystyki)/i;
+  /najwa[żz]niejsze\s+szczeg[oó][łl]y(?:\s+i\s+(?:reakcje|statystyki))?(?:\s+znajdziesz\s+w(?:\s+serwisie)?\s+velogoal)?/i;
 
-const FALLBACK_EMPTY_SUMMARY_PL =
-  'Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.';
+const DANGLING_POLISH_END_WORDS = new Set([
+  'i', 'w', 'z', 'na', 'do', 'o', 'po', 'za', 'od', 'dla', 'ze', 'we', 'czy',
+  'ale', 'oraz', 'że', 'ze', 'się', 'sie', 'przez', 'przed', 'nad', 'pod',
+  'przy', 'a', 'u', 'ku', 'bez', 'jak', 'jako', 'który', 'która', 'które',
+  'ktory', 'ktora', 'ktore', 'ten', 'ta', 'to', 'te', 'jego', 'jej', 'ich',
+  'the', 'a', 'an', 'of', 'in', 'on', 'to', 'for', 'with', 'by', 'at', 'as', 'and', 'or',
+]);
 
 /**
  * Fixes literal machine-translation football phrases and strips broken colloquial
@@ -456,6 +461,144 @@ function stripTrailingEllipsis(text: string): string {
   return text.replace(/(?:\.{2,}|…)+\s*$/g, '').replace(/[,;:\-–—\s]+$/g, '').trim();
 }
 
+function trimDanglingEndWords(text: string): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  while (words.length > 2) {
+    const lastNorm = words[words.length - 1]
+      .replace(/[,;:\-–—.!?]+$/g, '')
+      .toLowerCase();
+    if (DANGLING_POLISH_END_WORDS.has(lastNorm)) {
+      words.pop();
+    } else {
+      break;
+    }
+  }
+  return words.join(' ').replace(/[,;:\-–—\s]+$/g, '').trim();
+}
+
+/**
+ * Fits a Polish editorial headline strictly within `maxChars` (default 56) as a complete,
+ * punchy thought — NEVER cutting words in half and NEVER ending with `...` or `…`.
+ */
+export function fitNoEllipsisHeadline(raw: string, maxChars = 56): string {
+  const normalized = stripTrailingEllipsis(normalizePolishFootballPhrases(raw || ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized || maxChars <= 0) return '';
+  if (normalized.length <= maxChars) return normalized;
+
+  const slice = normalized.slice(0, maxChars);
+
+  // 1. Prefer a full sentence ending (`.`, `!`, `?`) within budget
+  const minSentence = Math.floor(maxChars * 0.45);
+  for (let i = slice.length - 1; i >= minSentence; i -= 1) {
+    const ch = slice[i];
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const next = normalized[i + 1];
+      if (!next || /\s/.test(next)) {
+        return stripTrailingEllipsis(slice.slice(0, i + 1));
+      }
+    }
+  }
+
+  // 2. Prefer a clean clause separator (` – `, ` — `, `: `, ` - `, `, `)
+  const minClause = Math.floor(maxChars * 0.45);
+  for (let i = slice.length - 1; i >= minClause; i -= 1) {
+    const ch = slice[i];
+    if (
+      ((ch === '–' || ch === '—' || ch === '-') &&
+        slice[i - 1] === ' ' &&
+        (normalized[i + 1] === ' ' || !normalized[i + 1])) ||
+      ((ch === ':' || ch === ',' || ch === ';') &&
+        (normalized[i + 1] === ' ' || !normalized[i + 1]))
+    ) {
+      const candidate = trimDanglingEndWords(slice.slice(0, i).trim());
+      if (candidate.length >= minClause) return candidate;
+    }
+  }
+
+  // 3. Fall back to the last complete word boundary without dangling prepositions or ellipsis
+  const lastSpace = slice.lastIndexOf(' ');
+  const baseCut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+  return trimDanglingEndWords(stripTrailingEllipsis(baseCut)) || stripTrailingEllipsis(baseCut);
+}
+
+/**
+ * Fits a concrete 1-sentence Polish summary strictly within `maxChars` (default 105),
+ * always ending as a complete sentence with `.` or `!` (or `?`) — ZERO `...` / `…`
+ * and NEVER returning generic filler like `"Najważniejsze szczegóły znajdziesz w VeloGoal"`.
+ */
+export function fitCompleteSentence(
+  raw: string,
+  maxChars = 105,
+  fallbackTitle?: string
+): string {
+  const cleanedRaw = stripTrailingEllipsis(normalizePolishFootballPhrases(raw || ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isGeneric = !cleanedRaw || GENERIC_FILLER_RE.test(cleanedRaw);
+
+  let source = isGeneric ? '' : cleanedRaw;
+  if (!source && fallbackTitle) {
+    const cleanFb = fitNoEllipsisHeadline(fallbackTitle, Math.max(24, maxChars - 1));
+    if (cleanFb) source = cleanFb;
+  }
+  if (!source) {
+    source = 'Kluczowe rozstrzygnięcie dnia w europejskiej piłce nożnej.';
+  }
+
+  const ensureTerminalPunct = (str: string): string => {
+    const clean = stripTrailingEllipsis(str).replace(/[,;:\-–—\s]+$/g, '').trim();
+    if (!clean) return '';
+    if (/[.!?]$/.test(clean)) return clean;
+    return `${clean}.`;
+  };
+
+  if (source.length <= maxChars) {
+    const candidate = ensureTerminalPunct(source);
+    if (candidate.length <= maxChars) return candidate;
+  }
+
+  const budget = Math.max(12, maxChars);
+  const windowSlice = source.slice(0, budget);
+
+  // 1. Prefer the last complete sentence ending within budget
+  const minSentence = Math.floor(budget * 0.38);
+  for (let i = windowSlice.length - 1; i >= minSentence; i -= 1) {
+    const ch = windowSlice[i];
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const next = source[i + 1];
+      if (!next || /\s/.test(next)) {
+        return windowSlice.slice(0, i + 1).trim();
+      }
+    }
+  }
+
+  // 2. Prefer a clean clause break (` – `, ` — `, `; `, `, `) leaving room for `.`
+  const innerSlice = source.slice(0, budget - 1);
+  const minClause = Math.floor(budget * 0.45);
+  for (let i = innerSlice.length - 1; i >= minClause; i -= 1) {
+    const ch = innerSlice[i];
+    if (
+      ((ch === '–' || ch === '—') &&
+        innerSlice[i - 1] === ' ' &&
+        (source[i + 1] === ' ' || !source[i + 1])) ||
+      ((ch === ';' || ch === ',') && (source[i + 1] === ' ' || !source[i + 1]))
+    ) {
+      const candidate = trimDanglingEndWords(innerSlice.slice(0, i).trim());
+      if (candidate.length >= minClause) {
+        return ensureTerminalPunct(candidate);
+      }
+    }
+  }
+
+  // 3. Last complete word boundary without dangling prepositions, terminated cleanly with `.`
+  const lastSpace = innerSlice.lastIndexOf(' ');
+  const cut = lastSpace > 0 ? innerSlice.slice(0, lastSpace) : innerSlice;
+  const trimmed = trimDanglingEndWords(stripTrailingEllipsis(cut)) || stripTrailingEllipsis(cut);
+  return ensureTerminalPunct(trimmed);
+}
+
 function parseGeminiJsonArray(rawText: string): Array<{ title?: unknown; description?: unknown }> | null {
   const trimmed = (rawText || '').trim();
   if (!trimmed) return null;
@@ -498,11 +641,11 @@ async function rewriteViaGemini25Flash(
 ): Promise<Array<{ title: string; description: string }> | null> {
   const prompt = [
     'Jesteś doświadczonym redaktorem sportowym polskiego serwisu piłkarskiego VeloGoal.',
-    'Przepisz poniższe wiadomości na naturalny, dziennikarski język polski dla karuzeli IG/TikTok.',
+    'Przepisz poniższe 5 wiadomości na naturalny, dziennikarski język polski dla luksusowej karuzeli IG/TikTok.',
     'ZWRÓĆ WYŁĄCZNIE poprawną tablicę JSON o dokładnie tej samej liczbie elementów: [{"title":"...","description":"..."}].',
     'ZASADY KRYTYCZNE:',
-    '1. "title": naturalny, dynamiczny polski nagłówek sportowy, MAKSYMALNIE 62 znaki, pełna myśl, ZERO wielokropków ("..." ani "…"), ZERO tagów HTML, ZERO zbędnych wtrąceń typu "Och, wrócił!".',
-    '2. "description": jedno zwięzłe, konkretne polskie zdanie z faktami ze źródła, MAKSYMALNIE 118 znaków, ZERO tagów HTML, ZERO ogólnikowych wypełniaczy typu "Najważniejsze szczegóły i reakcje znajdziesz w serwisie VeloGoal.".',
+    '1. "title": krótki, dynamiczny, kompletny polski nagłówek sportowy — MAKSYMALNIE 56 znaków, pełna myśl, NIGDY nie kończ wielokropkiem ("..." ani "…"), ZERO tagów HTML, ZERO zbędnych wtrąceń typu "Och, wrócił!".',
+    '2. "description": JEDNO zwięzłe, konkretne polskie zdanie z realnymi faktami ze źródła — MAKSYMALNIE 105 znaków, pełne zdanie zakończone kropką lub wykrzyknikiem ("." lub "!"), NIGDY nie kończ wielokropkiem ("..." ani "…"), NIGDY nie używaj ogólników typu "Najważniejsze szczegóły znajdziesz w VeloGoal".',
     '3. Zachowaj dokładne fakty, nazwiska, wyniki i nazwy klubów. Używaj naturalnej polskiej terminologii piłkarskiej (np. "w pierwszym składzie", "poza kadrą na mecz", "skuteczny hat-trick", "po podaniu", "czyste konto", "dublet").',
     '',
     'WEJŚCIE JSON:',
@@ -549,13 +692,15 @@ async function rewriteViaGemini25Flash(
       const entry = parsed[i];
       const rawTitle = typeof entry?.title === 'string' ? entry.title : '';
       const rawDesc = typeof entry?.description === 'string' ? entry.description : '';
-      const cleanTitle = stripTrailingEllipsis(normalizePolishFootballPhrases(rawTitle));
-      const cleanDesc = normalizePolishFootballPhrases(rawDesc);
+      const cleanTitle = fitNoEllipsisHeadline(rawTitle, 56);
+      const cleanDesc = rawDesc && !GENERIC_FILLER_RE.test(rawDesc)
+        ? fitCompleteSentence(rawDesc, 105, cleanTitle)
+        : '';
 
       if (!cleanTitle || cleanTitle.length < 8) return null;
       validated.push({
-        title: cleanTitle.length <= 68 ? cleanTitle : stripTrailingEllipsis(fitCleanText(cleanTitle, 64)),
-        description: cleanDesc ? fitCleanText(cleanDesc, 118) : '',
+        title: cleanTitle,
+        description: cleanDesc,
       });
     }
 
@@ -566,12 +711,13 @@ async function rewriteViaGemini25Flash(
 }
 
 /**
- * High-quality batch Polish news editor specifically for the 7 daily IG/TikTok roundup stories:
+ * High-quality batch Polish news editor specifically for the 5 VIP daily IG/TikTok roundup stories:
  * - When `process.env.GEMINI_API_KEY` is configured, executes a single fast `gemini-2.5-flash`
- *   JSON call (`5500ms` timeout) to craft natural, journalistic Polish headlines (<= 62 chars,
- *   complete thoughts, ZERO `...`) and crisp 1-sentence factual summaries (<= 118 chars).
+ *   JSON call (`5500ms` timeout) to craft natural, journalistic Polish headlines (<= 56 chars,
+ *   complete thoughts, ZERO `...`) and crisp 1-sentence factual summaries (<= 105 chars, complete
+ *   sentence ending with `.` or `!`, ZERO generic filler).
  * - If `GEMINI_API_KEY` is missing or times out, falls back cleanly to Google Translate /
- *   MyMemory + `normalizePolishFootballPhrases`, preserving real summaries and avoiding generic filler.
+ *   MyMemory + `normalizePolishFootballPhrases` + zero-ellipsis complete-sentence fitting.
  */
 export async function rewriteNewsToPolishBatch(
   items: RewriteNewsItemInput[],
@@ -596,22 +742,19 @@ export async function rewriteNewsToPolishBatch(
     const aiOut = await rewriteViaGemini25Flash(cleanItems, apiKey, geminiTimeout);
     if (aiOut && aiOut.length === cleanItems.length) {
       return aiOut.map((row, idx) => {
-        const hasRealDesc = Boolean(row.description && !GENERIC_FILLER_RE.test(row.description));
-        const desc = hasRealDesc
-          ? row.description
-          : cleanItems[idx].description
-            ? fitCleanText(normalizePolishFootballPhrases(cleanItems[idx].description), 118)
-            : FALLBACK_EMPTY_SUMMARY_PL;
+        const title = fitNoEllipsisHeadline(row.title, 56);
+        const rawSourceDesc = row.description || cleanItems[idx].description;
+        const description = fitCompleteSentence(rawSourceDesc, 105, title);
         return {
-          title: row.title,
-          description: desc,
+          title,
+          description,
           usedGemini: true,
         };
       });
     }
   }
 
-  // Fallback: Google Translate / MyMemory + Polish Football Phrase Normalizer
+  // Fallback: Google Translate / MyMemory + Polish Football Phrase Normalizer (ZERO ellipsis)
   const batchInputs: string[] = [];
   for (const item of cleanItems) {
     batchInputs.push(item.title);
@@ -620,13 +763,12 @@ export async function rewriteNewsToPolishBatch(
   const translated = await ensurePolishBatch(batchInputs, { concurrency: 6 });
 
   return cleanItems.map((item, idx) => {
-    const plTitle = normalizePolishFootballPhrases(translated[idx * 2] || item.title);
+    const plTitleRaw = normalizePolishFootballPhrases(translated[idx * 2] || item.title);
     const plDescRaw = normalizePolishFootballPhrases(translated[idx * 2 + 1] || item.description);
-    const description = plDescRaw
-      ? fitCleanText(plDescRaw, 118)
-      : FALLBACK_EMPTY_SUMMARY_PL;
+    const title = fitNoEllipsisHeadline(plTitleRaw || item.title, 56);
+    const description = fitCompleteSentence(plDescRaw, 105, title);
     return {
-      title: plTitle || item.title,
+      title,
       description,
       usedGemini: false,
     };

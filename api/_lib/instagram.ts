@@ -1,5 +1,10 @@
 import { stripAllHtml } from './htmlSanitizer.js';
-import { fitCleanText, truncateWords } from './translatePl.js';
+import {
+  fitCleanText,
+  fitCompleteSentence,
+  fitNoEllipsisHeadline,
+  truncateWords,
+} from './translatePl.js';
 
 const GRAPH_VERSION = (process.env.META_GRAPH_VERSION || 'v23.0').trim() || 'v23.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
@@ -206,58 +211,54 @@ export function buildDaily4OgImageUrls(input: {
 
   const s1 = input.stories[0] || {
     title: 'Najważniejszy temat piłkarski dnia',
-    description: 'Pełne statystyki i wyniki na żywo w serwisie VeloGoal.',
-    club: 'PIŁKA NOŻNA',
+    description: 'Kluczowe fakty i rozstrzygnięcia dnia w europejskiej piłce.',
+    club: 'PIŁKA EUROPEJSKA',
   };
 
-  // Slide 1: Story #1 WOW Cover (full HD photo + articleUrl)
+  // Slide 1: Story #1 HIT DNIA Cover (full-bleed HD photo + articleUrl)
   const slide1Qs = new URLSearchParams();
   slide1Qs.set('mode', 'daily4');
   slide1Qs.set('slide', '1');
   slide1Qs.set('date', dateLabel);
   slide1Qs.set('handle', handle);
-  slide1Qs.set('title', fitCleanText(stripAllHtml(s1.title), 110));
+  const heroTitle = fitNoEllipsisHeadline(stripAllHtml(s1.title), 58);
+  slide1Qs.set('title', heroTitle);
   const heroSub = stripAllHtml(s1.description || s1.subtitle || '');
-  if (heroSub) slide1Qs.set('description', fitCleanText(heroSub, 125));
-  if (s1.club?.trim()) slide1Qs.set('club', truncateWords(stripAllHtml(s1.club), 28));
-  if (s1.accent && /^#[0-9a-f]{6}$/i.test(s1.accent.trim())) {
-    slide1Qs.set('accent', s1.accent.trim());
-  }
+  slide1Qs.set('description', fitCompleteSentence(heroSub, 110, heroTitle));
+  if (s1.club?.trim()) slide1Qs.set('club', truncateWords(stripAllHtml(s1.club), 26));
   const heroImg = sanitizeUrl(s1.img, 450);
   if (heroImg) slide1Qs.set('img', heroImg);
   const heroArticleUrl = sanitizeUrl(s1.articleUrl, 450);
   if (heroArticleUrl) slide1Qs.set('articleUrl', heroArticleUrl);
 
-  // Slides 2 & 3: 3 stacked boxes each (#2-#4 on Slide 2, #5-#7 on Slide 3)
-  const buildBoxSlideUrl = (slideNum: 2 | 3, slice: Daily4StoryInput[]): string => {
+  // Slides 2 & 3: 50/50 split-screen (2 wide panels each: #2/#3 on Slide 2, #4/#5 on Slide 3)
+  const buildSplitSlideUrl = (slideNum: 2 | 3, slice: Daily4StoryInput[]): string => {
     const qs = new URLSearchParams();
     qs.set('mode', 'daily4');
     qs.set('slide', String(slideNum));
     qs.set('date', dateLabel);
     qs.set('handle', handle);
 
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 2; i += 1) {
       const idx = i + 1;
       const st = slice[i];
       if (!st) continue;
-      qs.set(`t${idx}`, fitCleanText(stripAllHtml(st.title), 96));
-      const desc = stripAllHtml(st.description || st.subtitle || st.title || '');
-      qs.set(`d${idx}`, fitCleanText(desc, 122));
-      qs.set(`c${idx}`, truncateWords(stripAllHtml(st.club || 'PIŁKA NOŻNA'), 26));
-      const imgUrl = sanitizeUrl(st.img, 320);
+      const cleanTitle = fitNoEllipsisHeadline(stripAllHtml(st.title), 56);
+      qs.set(`t${idx}`, cleanTitle);
+      const rawDesc = stripAllHtml(st.description || st.subtitle || '');
+      qs.set(`d${idx}`, fitCompleteSentence(rawDesc, 115, cleanTitle));
+      qs.set(`c${idx}`, truncateWords(stripAllHtml(st.club || 'PIŁKA EUROPEJSKA'), 26));
+      const imgUrl = sanitizeUrl(st.img, 360);
       if (imgUrl) qs.set(`i${idx}`, imgUrl);
       // Always include articleUrl alongside img so api/og can upgrade low-res thumbnails via og:image
-      const artUrl = sanitizeUrl(st.articleUrl, 320);
+      const artUrl = sanitizeUrl(st.articleUrl, 360);
       if (artUrl) qs.set(`u${idx}`, artUrl);
-      if (st.accent && /^#[0-9a-f]{6}$/i.test(st.accent.trim())) {
-        qs.set(`a${idx}`, st.accent.trim());
-      }
     }
 
     return `${base}/api/og?${qs.toString()}`;
   };
 
-  // Slide 4: Brand & Profiles promo (velogoal.vercel.app, @velogoal3k, velogoal6)
+  // Slide 4: Clean luxury CTA outro (velogoal.vercel.app, @velogoal3k, velogoal6)
   const slide4Qs = new URLSearchParams();
   slide4Qs.set('mode', 'daily4');
   slide4Qs.set('slide', '4');
@@ -266,8 +267,8 @@ export function buildDaily4OgImageUrls(input: {
 
   return [
     `${base}/api/og?${slide1Qs.toString()}`,
-    buildBoxSlideUrl(2, input.stories.slice(1, 4)),
-    buildBoxSlideUrl(3, input.stories.slice(4, 7)),
+    buildSplitSlideUrl(2, input.stories.slice(1, 3)),
+    buildSplitSlideUrl(3, input.stories.slice(3, 5)),
     `${base}/api/og?${slide4Qs.toString()}`,
   ];
 }
@@ -845,13 +846,13 @@ export function buildRoundupCaption(input: {
     .replace(/[<>]/g, '');
 }
 
-const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣'] as const;
+const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'] as const;
 
 export function buildDaily4Caption(input: {
   dateLabel: string;
   stories: Daily4StoryInput[];
 }): string {
-  const picked = input.stories.slice(0, 7);
+  const picked = input.stories.slice(0, 5);
   const tagSet = new Set<string>([
     '#velogoal',
     '#pilkanozna',
@@ -879,7 +880,7 @@ export function buildDaily4Caption(input: {
 
   const storyLines = picked.map((story, idx) => {
     const num = DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`;
-    return `${num} ${fitCleanText(stripAllHtml(story.title), 115)}`;
+    return `${num} ${fitNoEllipsisHeadline(stripAllHtml(story.title), 72)}`;
   });
 
   return [
@@ -887,7 +888,7 @@ export function buildDaily4Caption(input: {
     '',
     ...storyLines,
     '',
-    'Który news dzisiaj najmocniejszy? Daj numer 1–7 w komentarzu! 👇',
+    'Który temat dzisiaj najmocniejszy? Daj 1–5 w komentarzu! 👇',
     '',
     '👉 Wyniki, składy i gry na żywo: velogoal.vercel.app | TikTok: velogoal6',
     '',

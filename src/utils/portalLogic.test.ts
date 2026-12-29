@@ -8,6 +8,7 @@ import {
   areNearDuplicateStories,
   cleanRssText,
   curateTopNews,
+  curateVipDailyNews,
   detectClubTag,
   isHighQualityArticle,
   isMinorRegionalStory,
@@ -24,6 +25,8 @@ import {
 } from '../../api/_lib/instagram.ts';
 import {
   fitCleanText,
+  fitCompleteSentence,
+  fitNoEllipsisHeadline,
   normalizePolishFootballPhrases,
   truncateWords,
 } from '../../api/_lib/translatePl.ts';
@@ -2145,6 +2148,197 @@ test('The Odds API: median EU bookmaker consensus, vig-free Dutching Double Chan
   assert.equal(getOddsSourceLabel('espn', 'pl'), 'Kurs rynkowy');
   assert.equal(getOddsSourceLabel('baseline', 'pl'), 'Kurs szacowany');
 });
+
+test('curateVipDailyNews strictly rejects Dundee listicles, Socceroos, and Bristol City/Oxford filler while picking ONLY 5 VIP stories', () => {
+  const nowMs = Date.parse('2026-12-29T15:00:00Z');
+
+  const junkListicle = {
+    id: 'junk-dundee',
+    title: '13 rules of being a good football captain (Dundee)',
+    description: 'Opinion feature on leadership in Scottish Premiership.',
+    sourceName: 'The Guardian',
+    imageUrl: 'https://i.guim.co.uk/img/media/dundee.jpg',
+    publishedAt: '2026-12-29T14:30:00Z',
+  };
+  const junkSocceroos = {
+    id: 'junk-socceroos',
+    title: 'Socceroos lose Tony Popovic after Australia friendly setback',
+    description: 'Australia head coach leaves role ahead of A-League break.',
+    sourceName: 'ESPN FC',
+    imageUrl: 'https://a.espncdn.com/photo/socceroos.jpg',
+    publishedAt: '2026-12-29T14:20:00Z',
+  };
+  const junkBristol = {
+    id: 'junk-bristol',
+    title: 'Bristol City talks with Oxford manager Ramsey over Championship vacancy',
+    description: 'Bristol City hold talks with Oxford United boss Ramsey.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/sport/1024/bristol.jpg',
+    publishedAt: '2026-12-29T14:15:00Z',
+  };
+
+  const vipRealMadrid = {
+    id: 'vip-real',
+    title: 'Official: Real Madrid extend Kylian Mbappe contract after hat-trick',
+    description: 'Real Madrid confirmed a landmark new contract for Kylian Mbappe.',
+    sourceName: 'BBC Sport',
+    imageUrl: 'https://ichef.bbci.co.uk/sport/1024/mbappe.jpg',
+    publishedAt: '2026-12-29T13:00:00Z',
+  };
+  const vipBayern = {
+    id: 'vip-bayern',
+    title: 'Bayern Munich confirm Harry Kane injury update ahead of Champions League',
+    description: 'Bayern Munich striker Harry Kane returned to full training.',
+    sourceName: 'Sky Sports',
+    imageUrl: 'https://e0.365dm.com/26/12/1600x900/kane.jpg',
+    publishedAt: '2026-12-29T12:00:00Z',
+  };
+  const vipArsenal = {
+    id: 'vip-arsenal',
+    title: 'Arsenal agree record signing for Bundesliga midfielder before derby',
+    description: 'Arsenal finalized terms in a major Premier League transfer deal.',
+    sourceName: 'Sky Sports',
+    imageUrl: 'https://e0.365dm.com/26/12/1600x900/arsenal.jpg',
+    publishedAt: '2026-12-29T11:30:00Z',
+  };
+  const vipLewandowski = {
+    id: 'vip-lewandowski',
+    title: 'Robert Lewandowski sets new scoring record in Ekstraklasa and Poland camp',
+    description: 'Kapitan reprezentacji Polski przekroczył historyczną barierę bramek.',
+    sourceName: 'Meczyki',
+    imageUrl: 'https://cdn.meczyki.pl/img/lewandowski-hd.jpg',
+    publishedAt: '2026-12-28T06:00:00Z', // 33h ago -> tests 24h -> 48h graceful widening!
+  };
+  const vipBarcelona = {
+    id: 'vip-barcelona',
+    title: 'Barcelona prepare Lamine Yamal contract extension after El Clasico win',
+    description: 'Barcelona reached agreement with Lamine Yamal on a long-term deal.',
+    sourceName: 'ESPN FC',
+    imageUrl: 'https://a.espncdn.com/photo/yamal.jpg',
+    publishedAt: '2026-12-28T04:00:00Z', // 35h ago -> tests 24h -> 48h graceful widening!
+  };
+
+  const selected = curateVipDailyNews(
+    [
+      junkListicle,
+      junkSocceroos,
+      junkBristol,
+      vipRealMadrid,
+      vipBayern,
+      vipArsenal,
+      vipLewandowski,
+      vipBarcelona,
+    ],
+    5,
+    { nowMs }
+  );
+
+  assert.equal(selected.length, 5);
+  const selectedIds = new Set(selected.map((s) => s.id));
+  assert.equal(selectedIds.has('junk-dundee'), false, 'Dundee listicle MUST be rejected');
+  assert.equal(selectedIds.has('junk-socceroos'), false, 'Socceroos MUST be rejected');
+  assert.equal(selectedIds.has('junk-bristol'), false, 'Bristol City / Oxford MUST be rejected');
+
+  for (const expectedId of [
+    'vip-real',
+    'vip-bayern',
+    'vip-arsenal',
+    'vip-lewandowski',
+    'vip-barcelona',
+  ]) {
+    assert.equal(selectedIds.has(expectedId), true, `Expected VIP story ${expectedId} to be selected`);
+  }
+});
+
+test('5-story 50/50 split-screen daily4 OG slides, zero-ellipsis Polish copy, and 1-5 IG caption work cleanly', async () => {
+  // 1. Zero-ellipsis headline (<= 56 chars) & complete sentence summary (<= 105 chars, no generic filler)
+  const longHeadline =
+    'Real Madryt potwierdza wielki transfer gwiazdy Premier League przed startem fazy pucharowej Ligi Mistrzów...';
+  const cleanHl = fitNoEllipsisHeadline(longHeadline, 56);
+  assert.ok(cleanHl.length > 10 && cleanHl.length <= 56);
+  assert.equal(cleanHl.includes('...'), false);
+  assert.equal(cleanHl.includes('…'), false);
+
+  const genericSummary = fitCompleteSentence(
+    'Najważniejsze szczegóły znajdziesz w VeloGoal',
+    105,
+    'Lewandowski z dubletem dla Barcelony'
+  );
+  assert.equal(/najwa[żz]niejsze\s+szczeg[oó][łl]y/i.test(genericSummary), false);
+  assert.equal(/[.!?]$/.test(genericSummary), true);
+  assert.equal(genericSummary.includes('...'), false);
+  assert.equal(genericSummary.includes('…'), false);
+
+  const concreteSummary = fitCompleteSentence(
+    'FC Barcelona potwierdziła przedłużenie kontraktu z Robertem Lewandowskim do 2027 roku. Polak pozostaje liderem ataku zespołu Flicka...',
+    105
+  );
+  assert.ok(concreteSummary.length <= 105);
+  assert.equal(/[.!?]$/.test(concreteSummary), true);
+  assert.equal(concreteSummary.includes('...'), false);
+  assert.equal(concreteSummary.includes('…'), false);
+
+  // 2. buildDaily4OgImageUrls packs 5 stories onto 4 slides (Slide 2: #2 & #3, Slide 3: #4 & #5)
+  const fiveStories = [
+    { title: 'Real Madryt z nową umową Mbappe', description: 'Francuz zostaje na Bernabeu do 2030 roku.', club: 'Real Madrid', img: 'https://ichef.bbci.co.uk/1024/1.jpg', articleUrl: 'https://bbc.co.uk/1' },
+    { title: 'Bayern wraca na fotel lidera', description: 'Harry Kane ustrzelił dublet w Monachium.', club: 'Bayern Munich', img: 'https://e0.365dm.com/1600x900/2.jpg', articleUrl: 'https://skysports.com/2' },
+    { title: 'Arsenal wygrywa derby Londynu', description: 'Saka poprowadził Kanonierów do kompletu punktów.', club: 'Arsenal', img: 'https://i.guim.co.uk/img/3.jpg?width=1200', articleUrl: 'https://theguardian.com/3' },
+    { title: 'Lewandowski z kolejnym rekordem', description: 'Polski napastnik wyprzedził legendę La Ligi.', club: 'Barcelona', img: 'https://a.espncdn.com/4.jpg', articleUrl: 'https://espn.com/4' },
+    { title: 'Zieliński bohaterem Interu', description: 'Pomocnik reprezentacji Polski zaliczył dwie asysty.', club: 'Inter Milan', img: 'https://ichef.bbci.co.uk/1024/5.jpg', articleUrl: 'https://bbc.co.uk/5' },
+  ];
+  const ogUrls = buildDaily4OgImageUrls({
+    dateLabel: '29.12.2026',
+    stories: fiveStories,
+  });
+  assert.equal(ogUrls.length, 4);
+  assert.ok(ogUrls[1].includes('t1=') && ogUrls[1].includes('t2='));
+  assert.equal(ogUrls[1].includes('t3='), false, 'Slide 2 must contain ONLY 2 stories (#2 & #3)');
+  assert.ok(ogUrls[2].includes('t1=') && ogUrls[2].includes('t2='));
+  assert.equal(ogUrls[2].includes('t3='), false, 'Slide 3 must contain ONLY 2 stories (#4 & #5)');
+
+  // 3. Caption lists 1-5 cleanly with 1-5 CTA and plain TikTok name (velogoal6)
+  const cap = buildDaily4Caption({ dateLabel: '29.12.2026', stories: fiveStories });
+  assert.ok(cap.includes('1️⃣') && cap.includes('5️⃣'));
+  assert.equal(cap.includes('6️⃣'), false);
+  assert.equal(cap.includes('7️⃣'), false);
+  assert.ok(cap.includes('Który temat dzisiaj najmocniejszy? Daj 1–5 w komentarzu! 👇'));
+  assert.ok(cap.includes('👉 Wyniki, składy i gry na żywo: velogoal.vercel.app | TikTok: velogoal6'));
+  assert.equal(cap.includes('@velogoal6'), false);
+
+  // 4. Render all 4 slides via api/og handler (including Slide 2 & Slide 3 50/50 split-screen)
+  const invokeOg = async (url: string) => {
+    let statusCode = 0;
+    const headers: Record<string, string> = {};
+    let payload: Buffer | string = '';
+    const res = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      setHeader(name: string, value: string) {
+        headers[name.toLowerCase()] = value;
+      },
+      send(body: Buffer | string) {
+        payload = body;
+      },
+    };
+    await ogHandler({ url, headers: { host: 'velogoal.vercel.app' } }, res);
+    return { statusCode, headers, payload };
+  };
+
+  for (const slideUrl of [
+    '/api/og?mode=daily4&slide=1&title=Real+Madryt+z+nowym+kontraktem+Mbappe&description=Francuz+podpisal+umowe+do+2030+roku.&club=LA+LIGA&date=29.12.2026',
+    '/api/og?mode=daily4&slide=2&t1=Bayern+wygrywa+hit+Bundesligi&d1=Harry+Kane+zdobyl+dwie+bramki+w+pierwszej+polowie.&c1=BAYERN&t2=Arsenal+zwycieza+w+derbach+Londynu&d2=Bukayo+Saka+przesadzil+o+wygranej+Kanonierow.&c2=PREMIER+LEAGUE&date=29.12.2026',
+    '/api/og?mode=daily4&slide=3&t1=Lewandowski+bije+kolejny+rekord&d1=Polak+strzelil+gola+w+trzecim+meczu+z+rzedu.&c1=POLACY&t2=Zielinski+z+asysta+dla+Interu&d2=Inter+pewnie+pokonal+rywala+na+San+Siro.&c2=SERIE+A&date=29.12.2026',
+    '/api/og?mode=daily4&slide=4&date=29.12.2026',
+  ]) {
+    const rendered = await invokeOg(slideUrl);
+    assert.equal(rendered.statusCode, 200, `Expected HTTP 200 for ${slideUrl}`);
+    assert.match(rendered.headers['content-type'] || '', /^image\/(png|jpeg|svg\+xml)/);
+    assert.ok(Buffer.byteLength(rendered.payload) > 1000);
+  }
+});
+
 
 
 

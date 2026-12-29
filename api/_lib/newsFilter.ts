@@ -800,3 +800,249 @@ export function curateTopNews<T extends FilterableNewsItem>(
     ? filteredRanked.slice(0, Math.max(0, options.maxItems))
     : filteredRanked;
 }
+
+// ============================================================================
+// BRUTAL "VIP-ONLY" NEWS QUALITY FILTER FOR IG / TIKTOK 5-STORY DAILY ROUNDUP
+// ============================================================================
+
+const VIP_HARD_BLACKLIST_LISTICLE_RE =
+  /(?:^|[\s:–—-])\d+\s+(?:rules|things|ways|reasons|zasad|rzeczy|powod[oó]w)\b/i;
+
+const VIP_HARD_BLACKLIST_FLUFF_TITLE_RE =
+  /(?:^|\b)(?:how\s+to\s+be|being\s+a\s+good|opinion|long\s+read|q&a|podcast|quiz|na\s+[żz]ywo|clockwatch|updates\s+from|betting|odds|fantasy|fpl|predicted\s+xi)\b|(?:^|\b)(?:comment|analysis|feature|interview)\s*:|(?:^|\b)live\b(?!\s+up\b)/i;
+
+const VIP_HARD_BLACKLIST_FLUFF_BODY_RE =
+  /\b(?:how\s+to\s+be|being\s+a\s+good|long\s+read|q&a|podcast|quiz|na\s+[żz]ywo|clockwatch|updates\s+from|betting|odds|fantasy|fpl|predicted\s+xi)\b/i;
+
+const VIP_HARD_BLACKLIST_MINOR_RE =
+  /\b(?:socceroos|australia|matildas|dundee(?:\s+united)?|hearts|heart\s+of\s+midlothian|hibs|hibernian|aberdeen|motherwell|kilmarnock|scottish\s+premiership|spfl|(?<!european\s)(?<!world\s)championship|league\s+one|league\s+two|bristol\s+city|oxford\s+united|oxford\s+(?:manager|boss|fc)|plymouth(?:\s+argyle)?|millwall|preston(?:\s+north\s+end)?|hull\s+city|stoke(?:\s+city)?|qpr|queens\s+park\s+rangers|coventry(?:\s+city)?|swansea(?:\s+city)?|cardiff(?:\s+city)?|norwich(?:\s+city)?|sheffield\s+wednesday|blackburn(?:\s+rovers)?|derby\s+county|wrexham|non-league|fa\s+trophy|efl\s+trophy|a-league)\b/i;
+
+const VIP_TIER_A_RE =
+  /\b(?:real\s+madrid|real\s+madryt|realu\s+madryt|los\s+blancos|fc\s+barcelona|barcelona|barcelony|barcelonie|bar[cç]a|atl[eé]tico(?:\s+madrid|\s+madryt)?|bayern(?:\s+munich|\s+monachium|u)?|borussia\s+dortmund|dortmund(?:u)?|bvb|bayer\s+leverkusen|leverkusen|man(?:chester)?\s+city|arsenal(?:u)?|liverpool(?:u)?|chelsea|man(?:chester)?\s+(?:utd|united)|tottenham(?:u)?|spurs|newcastle(?:\s+united)?|aston\s+vill[ai]|inter\s+milan|inter\s+mediolan|interu(?:\s+mediolan)?|nerazzurri|ac\s+milan|milan(?:u)?|rossoneri|juventus(?:u)?|juve|napoli|as\s+roma|\broma\b|romy|psg|paris\s+saint[\s-]+germain|ajax(?:u)?|benfic[ai]|benfiki|fc\s+porto|\bporto\b|champions\s+league|lig[ai]\s+mistrz[oó]w|ucl|europa\s+league|lig[ai]\s+europy|uel|world\s+cup|mundial|mistrzostw[aie]\s+[śs]wiata|mistrzostw[aie]\s+europy|euro\s*20\d{2})\b/i;
+
+const VIP_TIER_B_RE =
+  /\b(?:reprezentacj[aieę]\s+polski|kadra\s+polski|ekstraklas[ayieę]|lech\s+pozna[nń]|lecha\s+pozna[nń]|legia(?:\s+warszawa)?|legii|rak[oó]w(?:\s+cz[eę]stochowa)?|rakowa|jagielloni[aieę]|lewandowsk(?:i|iego|im)|szcz[eę]sn(?:y|ego)|zieli[nń]sk(?:i|iego)|zalewsk(?:i|iego)|szyma[nń]sk(?:i|iego)|matty\s+cash|kiwior(?:a)?|krzysztof\s+pi[aą]t(?:ek|ka)|(?<!\bw\s)(?<!\bna\s)pi[aą]tk(?:a|iem|owi)|milik(?:a)?|moder(?:a)?|skorupsk(?:i|iego)|frankowsk(?:i|iego)|urba[nń]sk(?:i|iego))\b/i;
+
+const VIP_TIER_C_RE =
+  /\b(?:mbapp[eé]|haaland(?:a)?|yamal(?:a)?|vin[ií]cius(?:a)?|vini\s+jr|bellingham(?:a)?|messi(?:ego)?|cristiano\s+ronaldo|ronaldo|salah(?:a)?|cole\s+palmer|\bpalmer(?:a)?|saka|wirtz(?:a)?|musial[aey]|rodri(?:ego)?|harry\s+kane|\bkane(?:'s|a)?|pedri(?:ego)?|raphinh[aie]|griezmann(?:a)?|neymar(?:a)?|benzem[ay]|modri[cć](?:ia|a)?|courtois)\b/i;
+
+const VIP_EVENT_IMPACT_RE =
+  /\b(?:official|oficjalnie|here\s+we\s+go|transfer(?:y|u|ów|ow)?|signing|signs|signed|contract|kontrakt(?:u|em)?|sacked|zwolniony|zwolnienie|injury|injured|kontuzj[aieę]|uraz|hat[- ]?trick(?:a|iem)?|derby|derb[oó]w|record|rekord(?:u|em)?)\b/i;
+
+function isCrestOrPlaceholderPhoto(url: string): boolean {
+  return /\/teamlogos\/|\/crest|\/badge|\/logo|spacer|pixel|1x1|blank\.gif|default[-_]?avatar/i.test(
+    url
+  );
+}
+
+function isGuardianImageUrl(url: string): boolean {
+  return /guim\.co\.uk/i.test(url);
+}
+
+/**
+ * Instant-reject check for the daily 5-story VIP IG/TikTok roundup.
+ * Rejects opinion/listicle fluff, live blogs, betting/FPL, and minor/non-target teams & leagues.
+ */
+export function isVipBlacklistedStory(item: FilterableNewsItem): boolean {
+  if (!isStrictlyMensFootball(item) || !isHighQualityArticle(item)) {
+    return true;
+  }
+
+  const title = cleanRssText(item.title || '', true);
+  const desc = cleanRssText(getItemDescription(item));
+  const category = stripAllHtml(item.category || '');
+  const urlTokens = getItemUrl(item).replace(/[-_/?.=&+%]+/g, ' ');
+
+  if (VIP_HARD_BLACKLIST_LISTICLE_RE.test(title)) return true;
+  if (VIP_HARD_BLACKLIST_FLUFF_TITLE_RE.test(title)) return true;
+  if (category && VIP_HARD_BLACKLIST_FLUFF_TITLE_RE.test(category)) return true;
+  if (desc && (VIP_HARD_BLACKLIST_LISTICLE_RE.test(desc) || VIP_HARD_BLACKLIST_FLUFF_BODY_RE.test(desc))) {
+    return true;
+  }
+
+  const combined = `${title} ${desc} ${category} ${urlTokens}`;
+  if (VIP_HARD_BLACKLIST_MINOR_RE.test(combined)) return true;
+
+  return false;
+}
+
+/**
+ * Computes VIP editorial score for the daily 5-story IG/TikTok roundup.
+ * Returns `null` if the story is blacklisted or matches ZERO VIP Tier A/B/C signals.
+ */
+export function computeVipDailyScore(
+  item: FilterableNewsItem,
+  nowMs = Date.now()
+): number | null {
+  if (isVipBlacklistedStory(item)) return null;
+
+  const title = cleanRssText(item.title || '', true);
+  const desc = cleanRssText(getItemDescription(item));
+  const category = stripAllHtml(item.category || '');
+  const combined = `${title} ${desc} ${category}`;
+
+  let tierScore = 0;
+  if (VIP_TIER_A_RE.test(combined)) tierScore += 50;
+  if (VIP_TIER_B_RE.test(combined)) tierScore += 45;
+  if (VIP_TIER_C_RE.test(combined)) tierScore += 40;
+
+  // MUST match at least one major Tier A / B / C signal to enter the VIP Top 5
+  if (tierScore === 0) return null;
+
+  let score = tierScore;
+
+  // Event Impact Bonus (+25 pts)
+  if (VIP_EVENT_IMPACT_RE.test(combined)) {
+    score += 25;
+  }
+
+  // Photo Quality Bonus (+20 pts for crisp non-watermarked HD photo; +14 for Guardian overlay)
+  const imgUrl = getItemImageUrl(item);
+  if (hasValidPhotoUrl(imgUrl) && !isCrestOrPlaceholderPhoto(imgUrl)) {
+    score += isGuardianImageUrl(imgUrl) ? 14 : 20;
+  }
+
+  // Freshness tie-breaker (24h preferred over 48h, older penalized)
+  const ts = getItemTimestampMs(item);
+  if (ts > 0) {
+    const ageHours = Math.max(0, (nowMs - ts) / 3_600_000);
+    if (ageHours <= 6) score += 15;
+    else if (ageHours <= 12) score += 10;
+    else if (ageHours <= 24) score += 5;
+    else if (ageHours <= 48) score += 0;
+    else score -= 18;
+  } else {
+    score += 5;
+  }
+
+  if (item.sourceName && TRUSTED_PRIMARY_SOURCE_RE.test(item.sourceName)) {
+    score += 4;
+  }
+
+  return score;
+}
+
+/**
+ * Dedicated brutal VIP-ONLY curator for the 5-story daily IG/TikTok carousel.
+ * - Rejects ALL opinion/listicle fluff, live blogs, betting/FPL, and minor-league teams.
+ * - Requires at least one Tier A (European giants / UCL / UEL / WC / Euro),
+ *   Tier B (Polish football & Polish stars), or Tier C (global superstars) signal.
+ * - Deduplicates near-duplicate reports keeping the best non-watermarked HD photo version.
+ * - Prioritizes last 24h VIP stories, gracefully widening to 48h (and older VIPs)
+ *   BEFORE ever touching minor-league filler (minor-league filler NEVER enters).
+ */
+export function curateVipDailyNews<T extends FilterableNewsItem>(
+  items: T[],
+  count = 5,
+  options?: { nowMs?: number }
+): T[] {
+  const limit = Math.max(0, count);
+  if (limit === 0 || !Array.isArray(items) || items.length === 0) return [];
+
+  const nowMs = options?.nowMs ?? Date.now();
+
+  // 1. Strict VIP eligibility gate (hard blacklist + at least one Tier A/B/C signal)
+  const vipEligible = items.filter((item) => computeVipDailyScore(item, nowMs) !== null);
+  if (vipEligible.length === 0) return [];
+
+  // 2. Deduplicate near-duplicates, keeping highest-quality non-watermarked photo version
+  const clusters: T[] = [];
+  for (const candidate of vipEligible) {
+    const dupIndex = clusters.findIndex((existing) =>
+      areNearDuplicateStories(existing, candidate)
+    );
+    if (dupIndex === -1) {
+      clusters.push(candidate);
+      continue;
+    }
+
+    const existing = clusters[dupIndex];
+    const existingImg = getItemImageUrl(existing);
+    const candidateImg = getItemImageUrl(candidate);
+    const existingPhotoPref =
+      hasValidPhotoUrl(existingImg) && !isCrestOrPlaceholderPhoto(existingImg)
+        ? isGuardianImageUrl(existingImg)
+          ? 2
+          : 4
+        : 0;
+    const candidatePhotoPref =
+      hasValidPhotoUrl(candidateImg) && !isCrestOrPlaceholderPhoto(candidateImg)
+        ? isGuardianImageUrl(candidateImg)
+          ? 2
+          : 4
+        : 0;
+
+    const existingTotal =
+      computeArticleQualityScore(existing) +
+      existingPhotoPref +
+      (getItemTimestampMs(existing) >= getItemTimestampMs(candidate) ? 1 : 0);
+    const candidateTotal =
+      computeArticleQualityScore(candidate) +
+      candidatePhotoPref +
+      (getItemTimestampMs(candidate) > getItemTimestampMs(existing) ? 1 : 0);
+
+    if (candidateTotal > existingTotal) {
+      clusters[dupIndex] = candidate;
+    }
+  }
+
+  // 3. Score & sort VIP clusters
+  const scored = clusters
+    .map((item) => ({
+      item,
+      score: computeVipDailyScore(item, nowMs) ?? 0,
+      ts: getItemTimestampMs(item),
+      clubKey: normalizeHeadlineForDedupe(
+        detectClubTag(cleanRssText(item.title || '', true), cleanRssText(getItemDescription(item)))
+      ),
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.ts - a.ts;
+    });
+
+  // 4. Graceful time-window buckets: 24h -> 48h -> older VIP (NEVER minor-league filler)
+  const DAY_MS = 24 * 3_600_000;
+  const bucket24h = scored.filter((e) => e.ts === 0 || nowMs - e.ts <= DAY_MS);
+  const bucket48h = scored.filter((e) => e.ts > 0 && nowMs - e.ts > DAY_MS && nowMs - e.ts <= 2 * DAY_MS);
+  const bucketOlder = scored.filter((e) => e.ts > 0 && nowMs - e.ts > 2 * DAY_MS);
+
+  const chosen: T[] = [];
+  const chosenSet = new Set<T>();
+  const usedClubs = new Set<string>();
+
+  const pickFromBucket = (bucket: typeof scored, enforceUniqueClub: boolean) => {
+    for (const entry of bucket) {
+      if (chosen.length >= limit) break;
+      if (chosenSet.has(entry.item)) continue;
+      if (
+        enforceUniqueClub &&
+        entry.clubKey &&
+        entry.clubKey !== 'pilka europejska' &&
+        usedClubs.has(entry.clubKey)
+      ) {
+        continue;
+      }
+      chosen.push(entry.item);
+      chosenSet.add(entry.item);
+      if (entry.clubKey && entry.clubKey !== 'pilka europejska') {
+        usedClubs.add(entry.clubKey);
+      }
+    }
+  };
+
+  // Pass 1 (24h window): distinct clubs first, then same club if needed
+  pickFromBucket(bucket24h, true);
+  if (chosen.length < limit) pickFromBucket(bucket24h, false);
+
+  // Pass 2 (widen to 48h window if < 5 VIP stories in last 24h)
+  if (chosen.length < limit) pickFromBucket(bucket48h, true);
+  if (chosen.length < limit) pickFromBucket(bucket48h, false);
+
+  // Pass 3 (widen to older VIP stories before ever falling short)
+  if (chosen.length < limit) pickFromBucket(bucketOlder, true);
+  if (chosen.length < limit) pickFromBucket(bucketOlder, false);
+
+  return chosen.slice(0, limit);
+}
+

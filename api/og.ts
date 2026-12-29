@@ -6,10 +6,25 @@ import {
   MIN_HERO_PHOTO_WIDTH,
   resolveBestPhotoDataUri,
 } from './_lib/photoResolver.js';
-import { fitCleanText, truncateWords } from './_lib/translatePl.js';
+import {
+  fitCleanText,
+  fitCompleteSentence,
+  fitNoEllipsisHeadline,
+  truncateWords,
+} from './_lib/translatePl.js';
 
 function cleanOgText(raw: string, maxChars: number): string {
   return fitCleanText(stripAllHtml(raw || ''), maxChars).replace(/[<>]/g, '').trim();
+}
+
+function cleanOgHeadline(raw: string, maxChars: number): string {
+  return fitNoEllipsisHeadline(stripAllHtml(raw || ''), maxChars).replace(/[<>]/g, '').trim();
+}
+
+function cleanOgSentence(raw: string, maxChars: number, fallbackTitle?: string): string {
+  return fitCompleteSentence(stripAllHtml(raw || ''), maxChars, fallbackTitle)
+    .replace(/[<>]/g, '')
+    .trim();
 }
 
 const WIDTH = 1080;
@@ -1750,13 +1765,21 @@ function buildMatchStoryFallbackSvg(p: MatchStoryParams): string {
 }
 
 // ============================================================================
-// FLAGSHIP 4-SLIDE DAILY ROUNDUP ENGINE (mode=daily4, 1080x1350px 4:5)
+// FLAGSHIP 4-SLIDE LUXURY 50/50 SPLIT-SCREEN EDITORIAL ENGINE (mode=daily4, 1080x1350px 4:5)
 // ============================================================================
 
-const DAILY4_BG = '#080B12';
-const DAILY4_THUMB_TIMEOUT_MS = 2500;
-const DAILY4_THUMB_WIDTH = 210;
-const DAILY4_THUMB_HEIGHT = 240;
+const DAILY4_BG = '#070A10';
+const DAILY4_EMERALD = '#10B981';
+const DAILY4_EMERALD_TEXT = '#34D399';
+const DAILY4_SPLIT_TOP_H = 78;
+const DAILY4_SPLIT_BOTTOM_H = 62;
+const DAILY4_SPLIT_MARGIN = 16;
+const DAILY4_SPLIT_GAP = 16;
+const DAILY4_SPLIT_PANEL_WIDTH = WIDTH - DAILY4_SPLIT_MARGIN * 2; // 1048px
+const DAILY4_SPLIT_PANEL_HEIGHT = Math.floor(
+  (HEIGHT - DAILY4_SPLIT_TOP_H - DAILY4_SPLIT_BOTTOM_H - DAILY4_SPLIT_MARGIN * 2 - DAILY4_SPLIT_GAP) / 2
+); // 581px
+const DAILY4_SPLIT_PHOTO_TIMEOUT_MS = 3200;
 
 type Daily4SlideNum = 1 | 2 | 3 | 4;
 
@@ -1773,6 +1796,7 @@ interface Daily4BoxItemResolved extends Daily4BoxItemInput {
   numberLabel: string;
   accentHex: string;
   imageDataUri: string | null;
+  isGuardianSource: boolean;
 }
 
 interface Daily4RenderParams {
@@ -1786,8 +1810,13 @@ interface Daily4RenderParams {
   heroBadge: string;
   heroAccentHex: string;
   heroImageDataUri: string | null;
-  // Slides 2 & 3 (3 stacked boxes: #2-#4 or #5-#7)
+  heroIsGuardian: boolean;
+  // Slides 2 & 3 (50/50 split: #2/#3 on Slide 2, #4/#5 on Slide 3)
   items: Daily4BoxItemResolved[];
+}
+
+function isGuardianMediaUrl(img?: string, articleUrl?: string): boolean {
+  return /guim\.co\.uk|theguardian\.com/i.test(`${img || ''} ${articleUrl || ''}`);
 }
 
 function svgEl(
@@ -1904,10 +1933,9 @@ function buildArrowDownCircleIcon(size = 28): VNode {
 
 function getDaily4HeroHeadlineSize(text: string): number {
   const len = text.trim().length;
-  if (len <= 40) return 64;
-  if (len <= 64) return 54;
-  if (len <= 88) return 46;
-  return 40;
+  if (len <= 32) return 62;
+  if (len <= 44) return 56;
+  return 52;
 }
 
 function resolveDaily4Accent(
@@ -2065,73 +2093,265 @@ function extractDaily4BoxItemsForSlide(
   searchParams: URLSearchParams,
   slide: 2 | 3
 ): Daily4BoxItemInput[] {
-  // 1. Indexed query params (t1,d1,c1,i1 ... t3,d3,c3,i3) take direct precedence
+  // 1. Indexed query params (t1,d1,c1,i1,u1 & t2,d2,c2,i2,u2) take direct precedence
   const indexed = parseDaily4IndexedItems(searchParams);
   if (indexed.length > 0) {
-    return indexed.slice(0, 3);
+    return indexed.slice(0, 2);
   }
 
   // 2. Encoded JSON array (`items` / `stories` / `data`)
   const fromJson = parseDaily4JsonItems(searchParams);
   if (fromJson.length > 0) {
-    if (fromJson.length >= 7) {
-      return slide === 2 ? fromJson.slice(1, 4) : fromJson.slice(4, 7);
+    if (fromJson.length >= 5) {
+      return slide === 2 ? fromJson.slice(1, 3) : fromJson.slice(3, 5);
     }
-    if (fromJson.length === 6) {
-      return slide === 2 ? fromJson.slice(0, 3) : fromJson.slice(3, 6);
+    if (fromJson.length === 4) {
+      return slide === 2 ? fromJson.slice(0, 2) : fromJson.slice(2, 4);
     }
-    return fromJson.slice(0, 3);
+    return fromJson.slice(0, 2);
   }
 
   // 3. Clean graceful fallback if endpoint is opened directly without query params
-  const fallbackStart = slide === 2 ? 2 : 5;
-  return [0, 1, 2].map((offset) => ({
-    title: `Najważniejszy temat dnia #${fallbackStart + offset} w serwisie VeloGoal`,
-    description: `Pełne statystyki, składy i aktualizacje na żywo czekają na ${SITE_DOMAIN}.`,
-    club: 'VELOGOAL',
+  const fallbackStart = slide === 2 ? 2 : 4;
+  return [0, 1].map((offset) => ({
+    title: `Kluczowy temat piłkarski #${fallbackStart + offset} w Europie`,
+    description: `Najważniejsze fakty, wyniki i składy znajdziesz w dzisiejszym wydaniu VeloGoal.`,
+    club: 'PIŁKA EUROPEJSKA',
   }));
 }
 
-function buildDaily4BottomBar(handle: string, swipeLabel: string): VNode {
+function buildLuxuryIcon(
+  kind: 'globe' | 'instagram' | 'tiktok' | 'arrowDown',
+  size = 30
+): VNode {
+  const stroke = DAILY4_EMERALD_TEXT;
+  if (kind === 'globe') {
+    return svgEl('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+      svgEl('circle', { cx: 12, cy: 12, r: 9.5, stroke, strokeWidth: 1.9 }),
+      svgEl('path', {
+        d: 'M12 2.5C9.5 5.2 8.2 8.5 8.2 12C8.2 15.5 9.5 18.8 12 21.5C14.5 18.8 15.8 15.5 15.8 12C15.8 8.5 14.5 5.2 12 2.5Z',
+        stroke,
+        strokeWidth: 1.7,
+      }),
+      svgEl('path', { d: 'M3.2 9.2H20.8M3.2 14.8H20.8', stroke, strokeWidth: 1.7 }),
+    ]);
+  }
+  if (kind === 'instagram') {
+    return svgEl('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+      svgEl('rect', { x: 3, y: 3, width: 18, height: 18, rx: 5.5, stroke, strokeWidth: 1.9 }),
+      svgEl('circle', { cx: 12, cy: 12, r: 4.2, stroke, strokeWidth: 1.9 }),
+      svgEl('circle', { cx: 17.4, cy: 6.6, r: 1.2, fill: stroke }),
+    ]);
+  }
+  if (kind === 'tiktok') {
+    return svgEl('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+      svgEl('path', {
+        d: 'M9 18V6.2L19 4V15.8',
+        stroke,
+        strokeWidth: 2,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }),
+      svgEl('circle', { cx: 6.5, cy: 18, r: 2.6, stroke, strokeWidth: 1.9 }),
+      svgEl('circle', { cx: 16.5, cy: 16, r: 2.6, stroke, strokeWidth: 1.9 }),
+    ]);
+  }
+  return svgEl('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+    svgEl('circle', {
+      cx: 12,
+      cy: 12,
+      r: 10,
+      fill: 'rgba(16, 185, 129, 0.16)',
+      stroke: DAILY4_EMERALD,
+      strokeWidth: 1.6,
+    }),
+    svgEl('path', {
+      d: 'M12 7.5V16.2M8.4 12.8L12 16.4L15.6 12.8',
+      stroke: '#FFFFFF',
+      strokeWidth: 2.1,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+    }),
+  ]);
+}
+
+function resolveDaily4Kicker(club?: string, title?: string): string {
+  const cleanClub = cleanOgHeadline(club || '', 26).toUpperCase();
+  if (
+    cleanClub &&
+    cleanClub !== 'PIŁKA NOŻNA' &&
+    cleanClub !== 'PIŁKA EUROPEJSKA' &&
+    cleanClub !== 'VELOGOAL'
+  ) {
+    return cleanClub;
+  }
+  const combined = `${club || ''} ${title || ''}`;
+  if (/\b(transfer|oficjalnie|kontrakt|podpisał|dołącza|signing|here\s+we\s+go)\b/i.test(combined)) {
+    return 'TRANSFERY';
+  }
+  if (/\b(liga\s+mistrz[oó]w|champions\s+league|ucl)\b/i.test(combined)) {
+    return 'LIGA MISTRZÓW';
+  }
+  if (/\b(lewandowsk|szcz[eę]sn|zieli[nń]sk|ekstraklas|polsk[aie]|lech|legia|rak[oó]w)\b/i.test(combined)) {
+    return 'POLACY';
+  }
+  if (/\b(premier\s+league|arsenal|liverpool|chelsea|manchester|tottenham|newcastle)\b/i.test(combined)) {
+    return 'PREMIER LEAGUE';
+  }
+  if (/\b(la\s+liga|real\s+madryt|real\s+madrid|barcelon|atl[eé]tico)\b/i.test(combined)) {
+    return 'LA LIGA';
+  }
+  if (/\b(bundeslig|bayern|dortmund|leverkusen)\b/i.test(combined)) {
+    return 'BUNDESLIGA';
+  }
+  if (/\b(serie\s+a|inter|milan|juventus|napoli|roma)\b/i.test(combined)) {
+    return 'SERIE A';
+  }
+  return cleanClub || 'PIŁKA EUROPEJSKA';
+}
+
+function buildDaily4CompactHeader(subtitle: string, dateLabel: string, counter: string): VNode {
   return el(
     'div',
     {
-      position: 'relative',
+      width: WIDTH,
+      height: DAILY4_SPLIT_TOP_H,
       display: 'flex',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      margin: '0 60px 50px 60px',
-      padding: '17px 26px',
-      borderRadius: 22,
-      backgroundColor: 'rgba(12, 17, 29, 0.88)',
-      border: '1.5px solid rgba(255, 255, 255, 0.14)',
+      padding: '0 32px',
+      backgroundColor: DAILY4_BG,
+      borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+      flexShrink: 0,
     },
     [
       el(
         'div',
-        {
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-        },
+        { display: 'flex', flexDirection: 'row', alignItems: 'center' },
         [
           el('div', {
-            width: 10,
-            height: 10,
+            width: 8,
+            height: 8,
             borderRadius: 999,
-            backgroundColor: '#0A84FF',
-            marginRight: 14,
+            backgroundColor: DAILY4_EMERALD,
+            marginRight: 12,
             display: 'flex',
           }),
           el(
             'div',
             {
               display: 'flex',
-              fontSize: 25,
+              fontSize: 22,
               fontWeight: 800,
-              letterSpacing: -0.2,
+              letterSpacing: 3.2,
               color: '#FFFFFF',
+            },
+            'VELOGOAL'
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 20,
+              fontWeight: 800,
+              color: DAILY4_EMERALD,
+              margin: '0 12px',
+            },
+            '•'
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 17,
+              fontWeight: 700,
+              letterSpacing: 2.2,
+              color: 'rgba(255, 255, 255, 0.74)',
+            },
+            subtitle
+          ),
+        ]
+      ),
+      el(
+        'div',
+        { display: 'flex', flexDirection: 'row', alignItems: 'center' },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: 1,
+              color: 'rgba(255, 255, 255, 0.58)',
+            },
+            dateLabel
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 17,
+              fontWeight: 700,
+              color: 'rgba(255, 255, 255, 0.26)',
+              margin: '0 10px',
+            },
+            '•'
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 18,
+              fontWeight: 800,
+              letterSpacing: 0.8,
+              color: DAILY4_EMERALD_TEXT,
+            },
+            counter
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+function buildDaily4CompactFooter(handle: string, swipeLabel: string): VNode {
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: DAILY4_SPLIT_BOTTOM_H,
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: '0 32px',
+      backgroundColor: DAILY4_BG,
+      borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+      flexShrink: 0,
+    },
+    [
+      el(
+        'div',
+        { display: 'flex', flexDirection: 'row', alignItems: 'center' },
+        [
+          el('div', {
+            width: 6,
+            height: 6,
+            borderRadius: 999,
+            backgroundColor: DAILY4_EMERALD,
+            marginRight: 10,
+            display: 'flex',
+          }),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 20,
+              fontWeight: 700,
+              letterSpacing: 0.2,
+              color: 'rgba(255, 255, 255, 0.84)',
             },
             handle
           ),
@@ -2141,15 +2361,10 @@ function buildDaily4BottomBar(handle: string, swipeLabel: string): VNode {
         'div',
         {
           display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          padding: '10px 22px',
-          borderRadius: 999,
-          backgroundColor: 'rgba(255, 255, 255, 0.10)',
-          border: '1px solid rgba(255, 255, 255, 0.18)',
-          fontSize: 20,
+          fontSize: 19,
           fontWeight: 700,
-          color: '#F8FAFC',
+          letterSpacing: 0.3,
+          color: DAILY4_EMERALD_TEXT,
         },
         swipeLabel
       ),
@@ -2158,623 +2373,26 @@ function buildDaily4BottomBar(handle: string, swipeLabel: string): VNode {
 }
 
 /**
- * DAILY4 SLIDE 1 — GŁÓWNY NEWS DNIA "WOW" (Full-bleed HD photo + crisp bottom hero block)
+ * DAILY4 SLIDE 1 — #1 HIT DNIA, FULL-BLEED LUXURY MAGAZINE COVER (1080x1350px)
  */
 function buildDaily4Slide1VNode(params: Daily4RenderParams): VNode {
-  const accent = params.heroAccentHex;
-  const headline = cleanOgText(params.heroTitle, 110);
+  const headline = cleanOgHeadline(params.heroTitle, 58);
   const headlineFontSize = getDaily4HeroHeadlineSize(headline);
-  const subline = cleanOgText(params.heroSub, 125);
-  const subFontSize = subline.length > 95 ? 25 : 27;
-  const clubLabel = cleanOgText(params.heroClub || 'PIŁKA NOŻNA', 28).toUpperCase();
-  const badgeText = cleanOgText(
-    params.heroBadge.replace(/^🔥\s*/u, '') || 'TEMAT DNIA',
-    22
-  ).toUpperCase();
+  const subline = cleanOgSentence(params.heroSub, 110, headline);
+  const kicker = resolveDaily4Kicker(params.heroClub, headline);
 
-  return el(
-    'div',
-    {
-      width: WIDTH,
-      height: HEIGHT,
-      display: 'flex',
-      flexDirection: 'column',
-      justifyContent: 'space-between',
-      position: 'relative',
-      overflow: 'hidden',
-      backgroundColor: DAILY4_BG,
-      backgroundImage: `radial-gradient(circle at 22% 16%, ${hexToRgba(accent, 0.36)} 0%, rgba(8,11,18,0) 58%), linear-gradient(165deg, #10192E 0%, #080B12 54%, #05070C 100%)`,
-      color: '#FFFFFF',
-      fontFamily: 'sans-serif',
-    },
-    [
-      // Full-bleed HD photo of Story #1 (faces/heads protected with 50% 20%)
-      params.heroImageDataUri
-        ? el(
-            'img',
-            {
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: WIDTH,
-              height: HEIGHT,
-              objectFit: 'cover',
-              objectPosition: '50% 20%',
-            },
-            undefined,
-            { src: params.heroImageDataUri, width: WIDTH, height: HEIGHT }
-          )
-        : null,
-      // Rich multi-stop dark bottom gradient vignette
-      el('div', {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        width: WIDTH,
-        height: HEIGHT,
-        display: 'flex',
-        backgroundImage: params.heroImageDataUri
-          ? 'linear-gradient(180deg, rgba(8,11,18,0.68) 0%, rgba(8,11,18,0.12) 24%, rgba(8,11,18,0.22) 44%, rgba(8,11,18,0.84) 66%, rgba(8,11,18,0.97) 84%, rgba(8,11,18,1) 100%)'
-          : 'linear-gradient(180deg, rgba(8,11,18,0.34) 0%, rgba(8,11,18,0.72) 60%, rgba(8,11,18,0.98) 100%)',
-      }),
-      // Subtle club ambient glow in lower-left editorial zone
-      el('div', {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        width: WIDTH,
-        height: HEIGHT,
-        display: 'flex',
-        backgroundImage: `radial-gradient(circle at 12% 84%, ${hexToRgba(accent, 0.22)} 0%, rgba(8,11,18,0) 46%)`,
-      }),
-      // Subtle editorial outer frame
-      el('div', {
-        position: 'absolute',
-        top: 26,
-        left: 26,
-        right: 26,
-        bottom: 26,
-        borderRadius: 32,
-        border: '1.5px solid rgba(255,255,255,0.12)',
-        display: 'flex',
-      }),
-      // Top bar: VELOGOAL + SERWIS PIŁKARSKI | glowing TEMAT DNIA pill + 1/4 counter
-      el(
-        'div',
-        {
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '62px 60px 0 60px',
-        },
-        [
-          el(
-            'div',
-            { display: 'flex', flexDirection: 'row', alignItems: 'center' },
-            [
-              el('div', {
-                width: 10,
-                height: 46,
-                borderRadius: 5,
-                backgroundColor: accent,
-                marginRight: 16,
-                display: 'flex',
-              }),
-              el('div', { display: 'flex', flexDirection: 'column' }, [
-                el(
-                  'div',
-                  {
-                    display: 'flex',
-                    fontSize: 36,
-                    fontWeight: 800,
-                    letterSpacing: 3,
-                    color: '#FFFFFF',
-                    lineHeight: 1.05,
-                  },
-                  'VELOGOAL'
-                ),
-                el(
-                  'div',
-                  {
-                    display: 'flex',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    letterSpacing: 2.6,
-                    color: 'rgba(255,255,255,0.72)',
-                    marginTop: 4,
-                  },
-                  'SERWIS PIŁKARSKI'
-                ),
-              ]),
-            ]
-          ),
-          el(
-            'div',
-            { display: 'flex', flexDirection: 'row', alignItems: 'center' },
-            [
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  padding: '10px 22px',
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(255, 115, 29, 0.24)',
-                  border: '2px solid rgba(255, 159, 10, 0.85)',
-                  boxShadow: '0 0 28px rgba(255, 138, 0, 0.42)',
-                  marginRight: 12,
-                },
-                [
-                  el(
-                    'div',
-                    {
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginRight: 8,
-                    },
-                    [buildFlameIcon(20)]
-                  ),
-                  el(
-                    'div',
-                    {
-                      display: 'flex',
-                      fontSize: 18,
-                      fontWeight: 800,
-                      letterSpacing: 1.5,
-                      color: '#FFF7ED',
-                    },
-                    badgeText
-                  ),
-                ]
-              ),
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '10px 18px',
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(8, 11, 18, 0.78)',
-                  border: '1.5px solid rgba(255,255,255,0.22)',
-                  fontSize: 20,
-                  fontWeight: 800,
-                  color: '#FFFFFF',
-                },
-                '1/4'
-              ),
-            ]
-          ),
-        ]
-      ),
-      // Bottom hero editorial block
-      el(
-        'div',
-        {
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'flex-end',
-          padding: '0 60px',
-          marginTop: 'auto',
-          marginBottom: 32,
-        },
-        [
-          // Club/league pill + today's Polish date
-          el(
-            'div',
-            {
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              marginBottom: 22,
-            },
-            [
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  padding: '9px 20px',
-                  borderRadius: 999,
-                  backgroundColor: hexToRgba(accent, 0.22),
-                  border: `1.5px solid ${hexToRgba(accent, 0.72)}`,
-                  marginRight: 14,
-                },
-                [
-                  el('div', {
-                    width: 8,
-                    height: 8,
-                    borderRadius: 999,
-                    backgroundColor: accent,
-                    marginRight: 10,
-                    display: 'flex',
-                  }),
-                  el(
-                    'div',
-                    {
-                      display: 'flex',
-                      fontSize: 19,
-                      fontWeight: 800,
-                      letterSpacing: 1.6,
-                      color: '#FFFFFF',
-                    },
-                    clubLabel
-                  ),
-                ]
-              ),
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: '9px 18px',
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                  border: '1.5px solid rgba(255, 255, 255, 0.16)',
-                  fontSize: 19,
-                  fontWeight: 700,
-                  letterSpacing: 1,
-                  color: 'rgba(255, 255, 255, 0.86)',
-                },
-                params.dateLabel
-              ),
-            ]
-          ),
-          // Bold, punchy Polish headline (<=40 -> 64px, 41-68 -> 54px, >68 -> 46px)
-          el(
-            'div',
-            {
-              display: 'flex',
-              fontSize: headlineFontSize,
-              fontWeight: 800,
-              lineHeight: 1.14,
-              letterSpacing: -1.1,
-              color: '#FFFFFF',
-              marginBottom: 22,
-            },
-            headline
-          ),
-          // Subtle club accent bar
-          el('div', {
-            width: 112,
-            height: 6,
-            borderRadius: 4,
-            backgroundColor: accent,
-            marginBottom: subline ? 20 : 4,
-            display: 'flex',
-          }),
-          // 1 crisp punchy Polish sub-line (max 125 chars, clean boundary)
-          subline
-            ? el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: subFontSize,
-                  fontWeight: 500,
-                  lineHeight: 1.38,
-                  color: 'rgba(255, 255, 255, 0.86)',
-                },
-                subline
-              )
-            : null,
-        ]
-      ),
-      buildDaily4BottomBar(params.handle, 'Przesuń po 6 kolejnych newsów →'),
-    ]
-  );
-}
-
-function buildDaily4ThumbnailBox(item: Daily4BoxItemResolved): VNode {
-  const accent = item.accentHex;
-  const monogram = buildClubMonogram(item.club);
-  const shortClub = cleanOgText(item.club || 'VELOGOAL', 16).toUpperCase();
-
-  return el(
-    'div',
-    {
-      width: DAILY4_THUMB_WIDTH,
-      height: DAILY4_THUMB_HEIGHT,
-      borderRadius: 16,
-      overflow: 'hidden',
-      position: 'relative',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexShrink: 0,
-      backgroundColor: '#0E1422',
-      backgroundImage: `radial-gradient(circle at 26% 24%, ${hexToRgba(accent, 0.42)} 0%, rgba(14,20,34,0) 68%), linear-gradient(155deg, #162038 0%, #0C1220 58%, #080B12 100%)`,
-      border: `1.5px solid ${hexToRgba(accent, item.imageDataUri ? 0.34 : 0.56)}`,
-    },
-    [
-      item.imageDataUri
-        ? el(
-            'img',
-            {
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: DAILY4_THUMB_WIDTH,
-              height: DAILY4_THUMB_HEIGHT,
-              objectFit: 'cover',
-              objectPosition: '50% 20%',
-            },
-            undefined,
-            {
-              src: item.imageDataUri,
-              width: DAILY4_THUMB_WIDTH,
-              height: DAILY4_THUMB_HEIGHT,
-            }
-          )
-        : null,
-      // Subtle top/bottom vignette over photo so numbered pill always stays crisp
-      item.imageDataUri
-        ? el('div', {
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: DAILY4_THUMB_WIDTH,
-            height: DAILY4_THUMB_HEIGHT,
-            display: 'flex',
-            backgroundImage:
-              'linear-gradient(180deg, rgba(8,11,18,0.46) 0%, rgba(8,11,18,0.04) 40%, rgba(8,11,18,0.34) 100%)',
-          })
-        : null,
-      // Clean club-accent badge fallback when photo is unavailable
-      !item.imageDataUri
-        ? el(
-            'div',
-            {
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '100%',
-              height: '100%',
-              padding: '28px 14px 18px 14px',
-            },
-            [
-              el('div', {
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 5,
-                backgroundColor: accent,
-                display: 'flex',
-              }),
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: 52,
-                  fontWeight: 800,
-                  letterSpacing: 1.5,
-                  color: '#FFFFFF',
-                  lineHeight: 1,
-                  marginTop: 14,
-                  marginBottom: 12,
-                },
-                monogram
-              ),
-              el('div', {
-                width: 44,
-                height: 4,
-                borderRadius: 999,
-                backgroundColor: accent,
-                marginBottom: 12,
-                display: 'flex',
-              }),
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  letterSpacing: 1.4,
-                  color: 'rgba(255,255,255,0.78)',
-                  textAlign: 'center',
-                },
-                shortClub
-              ),
-            ]
-          )
-        : null,
-      // Subtle numbered pill (02, 03, 04 / 05, 06, 07)
-      el(
-        'div',
-        {
-          position: 'absolute',
-          top: 12,
-          left: 12,
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          padding: '6px 13px',
-          borderRadius: 999,
-          backgroundColor: 'rgba(8, 11, 18, 0.84)',
-          border: `1.5px solid ${hexToRgba(accent, 0.72)}`,
-        },
-        [
-          el('div', {
-            width: 7,
-            height: 7,
-            borderRadius: 999,
-            backgroundColor: accent,
-            marginRight: 7,
-            display: 'flex',
-          }),
-          el(
-            'div',
-            {
-              display: 'flex',
-              fontSize: 19,
-              fontWeight: 800,
-              letterSpacing: 0.6,
-              color: '#FFFFFF',
-              lineHeight: 1,
-            },
-            item.numberLabel
-          ),
-        ]
-      ),
-    ]
-  );
-}
-
-function buildDaily4BoxCard(item: Daily4BoxItemResolved): VNode {
-  const accent = item.accentHex;
-  const tagLabel = cleanOgText(item.club || 'PIŁKA NOŻNA', 26).toUpperCase();
-  const headline = cleanOgText(item.title, 96);
-  const headlineSize =
-    headline.length <= 46 ? 30 : headline.length <= 66 ? 27 : headline.length <= 82 ? 24 : 22;
-  const summary = cleanOgText(item.description, 122);
-  const summarySize = summary.length <= 88 ? 22 : summary.length <= 108 ? 20 : 19;
-
-  return el(
-    'div',
-    {
-      display: 'flex',
-      flexDirection: 'row',
-      alignItems: 'stretch',
-      width: '100%',
-      height: 304,
-      borderRadius: 24,
-      overflow: 'hidden',
-      backgroundColor: 'rgba(15, 20, 34, 0.88)',
-      border: '1.5px solid rgba(255, 255, 255, 0.12)',
-      position: 'relative',
-    },
-    [
-      // Left 4px club-color accent bar
-      el('div', {
-        width: 4,
-        height: '100%',
-        backgroundColor: accent,
-        flexShrink: 0,
-        display: 'flex',
-      }),
-      // Subtle ambient club tint at left edge inside card
-      el('div', {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        width: 280,
-        height: '100%',
-        display: 'flex',
-        backgroundImage: `linear-gradient(90deg, ${hexToRgba(accent, 0.11)} 0%, rgba(15,20,34,0) 100%)`,
-      }),
-      // Card content row: left portrait thumbnail + right editorial text column
-      el(
-        'div',
-        {
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          flex: 1,
-          minWidth: 0,
-          padding: '28px 30px 28px 26px',
-        },
-        [
-          buildDaily4ThumbnailBox(item),
-          el(
-            'div',
-            {
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              flex: 1,
-              minWidth: 0,
-              marginLeft: 26,
-            },
-            [
-              // Uppercase club/category tag in club accent color
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginBottom: 11,
-                },
-                [
-                  el('div', {
-                    width: 8,
-                    height: 8,
-                    borderRadius: 999,
-                    backgroundColor: accent,
-                    marginRight: 9,
-                    flexShrink: 0,
-                    display: 'flex',
-                  }),
-                  el(
-                    'div',
-                    {
-                      display: 'flex',
-                      fontSize: 16,
-                      fontWeight: 800,
-                      letterSpacing: 2,
-                      color: accent,
-                    },
-                    tagLabel
-                  ),
-                ]
-              ),
-              // Bold Polish headline (28-30px, max 2 clean lines)
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: headlineSize,
-                  fontWeight: 800,
-                  lineHeight: 1.22,
-                  letterSpacing: -0.4,
-                  color: '#FFFFFF',
-                  marginBottom: 13,
-                },
-                headline
-              ),
-              // Crisp 2-line Polish summary (21-22px, rgba(255,255,255,0.78))
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: summarySize,
-                  fontWeight: 500,
-                  lineHeight: 1.38,
-                  color: 'rgba(255, 255, 255, 0.78)',
-                },
-                summary
-              ),
-            ]
-          ),
-        ]
-      ),
-    ]
-  );
-}
-
-/**
- * DAILY4 SLIDES 2 & 3 — 3 NEWSY W 3 CZYSTYCH BOKSACH (#2-#4 on Slide 2, #5-#7 on Slide 3)
- */
-function buildDaily4BoxesSlideVNode(
-  params: Daily4RenderParams,
-  slideNum: 2 | 3
-): VNode {
-  const subtitleText =
-    slideNum === 2 ? 'NAJWAŻNIEJSZE NEWSY DNIA' : 'CO JESZCZE DZIŚ W PIŁCE?';
-  const counterLabel = slideNum === 2 ? '2/4' : '3/4';
-  const swipeLabel =
-    slideNum === 2 ? 'Przesuń po kolejne 3 newsy →' : 'Przesuń na koniec →';
-  const headerAccent = slideNum === 2 ? '#0A84FF' : '#30D158';
+  const heroImgStyle: Record<string, string | number> = {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    objectFit: 'cover',
+    objectPosition: '50% 20%',
+  };
+  if (params.heroIsGuardian) {
+    heroImgStyle.transform = 'scale(1.08)';
+  }
 
   return el(
     'div',
@@ -2788,25 +2406,32 @@ function buildDaily4BoxesSlideVNode(
       overflow: 'hidden',
       backgroundColor: DAILY4_BG,
       backgroundImage:
-        slideNum === 2
-          ? 'radial-gradient(circle at 18% 12%, rgba(10, 132, 255, 0.20) 0%, rgba(8,11,18,0) 50%), radial-gradient(circle at 86% 84%, rgba(56, 189, 248, 0.12) 0%, rgba(8,11,18,0) 48%), linear-gradient(170deg, #0D1426 0%, #080B12 52%, #05070C 100%)'
-          : 'radial-gradient(circle at 82% 12%, rgba(48, 209, 88, 0.18) 0%, rgba(8,11,18,0) 50%), radial-gradient(circle at 16% 84%, rgba(10, 132, 255, 0.16) 0%, rgba(8,11,18,0) 48%), linear-gradient(170deg, #0D1526 0%, #080B12 52%, #05070C 100%)',
+        'radial-gradient(circle at 20% 18%, rgba(16, 185, 129, 0.14) 0%, rgba(7,10,16,0) 54%), linear-gradient(165deg, #0E1522 0%, #070A10 56%, #04060A 100%)',
       color: '#FFFFFF',
       fontFamily: 'sans-serif',
     },
     [
-      // Outer subtle editorial frame
+      // Full-bleed edge-to-edge HD photo
+      params.heroImageDataUri
+        ? el('img', heroImgStyle, undefined, {
+            src: params.heroImageDataUri,
+            width: WIDTH,
+            height: HEIGHT,
+          })
+        : null,
+      // Rich cinematic multi-stop dark bottom gradient + subtle top bar vignette
       el('div', {
         position: 'absolute',
-        top: 26,
-        left: 26,
-        right: 26,
-        bottom: 26,
-        borderRadius: 32,
-        border: '1.5px solid rgba(255,255,255,0.10)',
+        top: 0,
+        left: 0,
+        width: WIDTH,
+        height: HEIGHT,
         display: 'flex',
+        backgroundImage: params.heroImageDataUri
+          ? 'linear-gradient(180deg, rgba(7,10,16,0.74) 0%, rgba(7,10,16,0.18) 18%, rgba(7,10,16,0.04) 36%, rgba(7,10,16,0.52) 58%, rgba(7,10,16,0.92) 79%, rgba(7,10,16,0.99) 100%)'
+          : 'linear-gradient(180deg, rgba(7,10,16,0.28) 0%, rgba(7,10,16,0.72) 60%, rgba(7,10,16,0.99) 100%)',
       }),
-      // Header bar: VELOGOAL + subtitle on left | date + 2/4 or 3/4 pill on right
+      // Top overlay: VELOGOAL wordmark on left | minimal HIT DNIA • 1/4 pill + date on right
       el(
         'div',
         {
@@ -2815,7 +2440,7 @@ function buildDaily4BoxesSlideVNode(
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '58px 60px 0 60px',
+          padding: '46px 52px 0 52px',
         },
         [
           el(
@@ -2823,39 +2448,25 @@ function buildDaily4BoxesSlideVNode(
             { display: 'flex', flexDirection: 'row', alignItems: 'center' },
             [
               el('div', {
-                width: 10,
-                height: 48,
-                borderRadius: 5,
-                backgroundColor: headerAccent,
-                marginRight: 16,
+                width: 4,
+                height: 34,
+                borderRadius: 2,
+                backgroundColor: DAILY4_EMERALD,
+                marginRight: 14,
                 display: 'flex',
               }),
-              el('div', { display: 'flex', flexDirection: 'column' }, [
-                el(
-                  'div',
-                  {
-                    display: 'flex',
-                    fontSize: 34,
-                    fontWeight: 800,
-                    letterSpacing: 3,
-                    color: '#FFFFFF',
-                    lineHeight: 1.05,
-                  },
-                  'VELOGOAL'
-                ),
-                el(
-                  'div',
-                  {
-                    display: 'flex',
-                    fontSize: 16,
-                    fontWeight: 800,
-                    letterSpacing: 2.1,
-                    color: headerAccent,
-                    marginTop: 5,
-                  },
-                  subtitleText
-                ),
-              ]),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 32,
+                  fontWeight: 800,
+                  letterSpacing: 4,
+                  color: '#FFFFFF',
+                  lineHeight: 1,
+                },
+                'VELOGOAL'
+              ),
             ]
           ),
           el(
@@ -2866,146 +2477,179 @@ function buildDaily4BoxesSlideVNode(
                 'div',
                 {
                   display: 'flex',
+                  flexDirection: 'row',
                   alignItems: 'center',
-                  padding: '9px 16px',
+                  padding: '9px 18px',
                   borderRadius: 999,
-                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                  border: '1px solid rgba(255, 255, 255, 0.14)',
-                  fontSize: 17,
-                  fontWeight: 700,
-                  color: 'rgba(255, 255, 255, 0.72)',
-                  marginRight: 12,
+                  backgroundColor: 'rgba(7, 10, 16, 0.78)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                  marginRight: 10,
                 },
-                params.dateLabel
+                [
+                  el('div', {
+                    width: 8,
+                    height: 8,
+                    borderRadius: 999,
+                    backgroundColor: DAILY4_EMERALD,
+                    marginRight: 9,
+                    display: 'flex',
+                  }),
+                  el(
+                    'div',
+                    {
+                      display: 'flex',
+                      fontSize: 17,
+                      fontWeight: 800,
+                      letterSpacing: 1.8,
+                      color: '#FFFFFF',
+                    },
+                    'HIT DNIA • 1/4'
+                  ),
+                ]
               ),
               el(
                 'div',
                 {
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '10px 20px',
+                  padding: '9px 16px',
                   borderRadius: 999,
-                  backgroundColor: hexToRgba(headerAccent, 0.20),
-                  border: `1.5px solid ${hexToRgba(headerAccent, 0.65)}`,
-                  fontSize: 20,
-                  fontWeight: 800,
-                  color: '#FFFFFF',
+                  backgroundColor: 'rgba(7, 10, 16, 0.68)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  fontSize: 17,
+                  fontWeight: 700,
+                  letterSpacing: 0.8,
+                  color: 'rgba(255, 255, 255, 0.80)',
                 },
-                counterLabel
+                params.dateLabel
               ),
             ]
           ),
         ]
       ),
-      // Body: 3 stacked, evenly spaced frosted dark glass cards
+      // Bottom hero typography block
       el(
         'div',
         {
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
-          justifyContent: 'center',
-          flex: 1,
-          padding: '26px 60px',
-          gap: 24,
+          justifyContent: 'flex-end',
+          padding: '0 52px',
+          marginTop: 'auto',
+          marginBottom: 32,
         },
-        params.items.slice(0, 3).map((item) => buildDaily4BoxCard(item))
+        [
+          // Small uppercase league/topic kicker in crisp emerald
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              marginBottom: 18,
+            },
+            [
+              el('div', {
+                width: 28,
+                height: 3,
+                borderRadius: 2,
+                backgroundColor: DAILY4_EMERALD,
+                marginRight: 12,
+                display: 'flex',
+              }),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 19,
+                  fontWeight: 800,
+                  letterSpacing: 3.2,
+                  color: DAILY4_EMERALD_TEXT,
+                },
+                kicker
+              ),
+            ]
+          ),
+          // Giant punchy Polish headline (52-62px, lineHeight 1.08, ZERO ellipsis)
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: headlineFontSize,
+              fontWeight: 800,
+              lineHeight: 1.08,
+              letterSpacing: -1.3,
+              color: '#FFFFFF',
+              marginBottom: 20,
+            },
+            headline
+          ),
+          // Crisp factual Polish sub-line (24px, max 110 chars, complete sentence)
+          subline
+            ? el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 24,
+                  fontWeight: 500,
+                  lineHeight: 1.38,
+                  color: 'rgba(255, 255, 255, 0.85)',
+                },
+                subline
+              )
+            : null,
+        ]
       ),
-      buildDaily4BottomBar(params.handle, swipeLabel),
-    ]
-  );
-}
-
-function buildDaily4PromoCard(opts: {
-  icon: VNode;
-  accentHex: string;
-  label: string;
-  value: string;
-}): VNode {
-  return el(
-    'div',
-    {
-      display: 'flex',
-      flexDirection: 'row',
-      alignItems: 'stretch',
-      width: '100%',
-      borderRadius: 24,
-      backgroundColor: 'rgba(15, 21, 36, 0.88)',
-      border: `1.5px solid ${hexToRgba(opts.accentHex, 0.34)}`,
-      position: 'relative',
-      overflow: 'hidden',
-    },
-    [
-      // Left 5px brand accent strip
-      el('div', {
-        width: 5,
-        backgroundColor: opts.accentHex,
-        flexShrink: 0,
-        display: 'flex',
-      }),
-      // Inner padded row
+      // Minimal bottom bar: @velogoal3k on left + Przesuń → on right
       el(
         'div',
         {
+          position: 'relative',
           display: 'flex',
           flexDirection: 'row',
           alignItems: 'center',
-          flex: 1,
-          minWidth: 0,
-          padding: '26px 32px 26px 28px',
+          justifyContent: 'space-between',
+          margin: '0 52px 38px 52px',
+          paddingTop: 20,
+          borderTop: '1px solid rgba(255, 255, 255, 0.14)',
         },
         [
-          // Icon glass tile
           el(
             'div',
-            {
-              width: 72,
-              height: 72,
-              borderRadius: 20,
-              backgroundColor: hexToRgba(opts.accentHex, 0.15),
-              border: `1.5px solid ${hexToRgba(opts.accentHex, 0.45)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              marginRight: 26,
-            },
-            [opts.icon]
-          ),
-          // Label + high-contrast handle/domain
-          el(
-            'div',
-            {
-              display: 'flex',
-              flexDirection: 'column',
-              flex: 1,
-              minWidth: 0,
-            },
+            { display: 'flex', flexDirection: 'row', alignItems: 'center' },
             [
+              el('div', {
+                width: 7,
+                height: 7,
+                borderRadius: 999,
+                backgroundColor: DAILY4_EMERALD,
+                marginRight: 10,
+                display: 'flex',
+              }),
               el(
                 'div',
                 {
                   display: 'flex',
-                  fontSize: 20,
-                  fontWeight: 600,
-                  color: 'rgba(226, 232, 240, 0.82)',
-                  marginBottom: 6,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  letterSpacing: 0.2,
+                  color: 'rgba(255, 255, 255, 0.88)',
                 },
-                opts.label
-              ),
-              el(
-                'div',
-                {
-                  display: 'flex',
-                  fontSize: 34,
-                  fontWeight: 800,
-                  letterSpacing: -0.4,
-                  color: '#FFFFFF',
-                },
-                opts.value
+                params.handle
               ),
             ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 21,
+              fontWeight: 700,
+              letterSpacing: 0.4,
+              color: DAILY4_EMERALD_TEXT,
+            },
+            'Przesuń →'
           ),
         ]
       ),
@@ -3014,7 +2658,320 @@ function buildDaily4PromoCard(opts: {
 }
 
 /**
- * DAILY4 SLIDE 4 — WZMIANKA O STRONIE I PROFILACH + CTA (4/4)
+ * Single wide 50/50 split-screen cinematic panel (1048x581px) for Slides 2 & 3.
+ */
+function buildDaily4SplitPanel(item: Daily4BoxItemResolved): VNode {
+  const kicker = resolveDaily4Kicker(item.club, item.title);
+  const headline = cleanOgHeadline(item.title, 56);
+  const headlineSize = headline.length <= 40 ? 40 : 36;
+  const summary = cleanOgSentence(item.description, 115, headline);
+  const monogram = buildClubMonogram(item.club);
+
+  const panelImgStyle: Record<string, string | number> = {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: DAILY4_SPLIT_PANEL_WIDTH,
+    height: DAILY4_SPLIT_PANEL_HEIGHT,
+    objectFit: 'cover',
+    objectPosition: '50% 22%',
+  };
+  if (item.isGuardianSource) {
+    panelImgStyle.transform = 'scale(1.08)';
+  }
+
+  return el(
+    'div',
+    {
+      width: DAILY4_SPLIT_PANEL_WIDTH,
+      height: DAILY4_SPLIT_PANEL_HEIGHT,
+      borderRadius: 20,
+      overflow: 'hidden',
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      backgroundColor: '#0C111B',
+      backgroundImage:
+        'radial-gradient(circle at 82% 24%, rgba(16, 185, 129, 0.14) 0%, rgba(12,17,27,0) 56%), linear-gradient(155deg, #131B2B 0%, #0A0E17 58%, #070A10 100%)',
+      border: '1px solid rgba(255, 255, 255, 0.12)',
+      flexShrink: 0,
+    },
+    [
+      // Wide full-length HD photo filling the entire 50/50 panel
+      item.imageDataUri
+        ? el('img', panelImgStyle, undefined, {
+            src: item.imageDataUri,
+            width: DAILY4_SPLIT_PANEL_WIDTH,
+            height: DAILY4_SPLIT_PANEL_HEIGHT,
+          })
+        : el(
+            'div',
+            {
+              position: 'absolute',
+              top: 32,
+              right: 40,
+              display: 'flex',
+              fontSize: 120,
+              fontWeight: 900,
+              letterSpacing: 4,
+              color: 'rgba(255, 255, 255, 0.05)',
+              lineHeight: 1,
+            },
+            monogram
+          ),
+      // Rich smooth bottom dark scrim gradient (transparent 0-38% -> 0.78 @ 68% -> 0.96 @ 100%)
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: DAILY4_SPLIT_PANEL_WIDTH,
+        height: DAILY4_SPLIT_PANEL_HEIGHT,
+        display: 'flex',
+        backgroundImage: item.imageDataUri
+          ? 'linear-gradient(180deg, rgba(7,10,16,0.34) 0%, rgba(7,10,16,0.0) 20%, rgba(7,10,16,0.0) 38%, rgba(7,10,16,0.78) 68%, rgba(7,10,16,0.96) 100%)'
+          : 'linear-gradient(180deg, rgba(7,10,16,0.12) 0%, rgba(7,10,16,0.68) 68%, rgba(7,10,16,0.96) 100%)',
+      }),
+      // Top-left floating frosted number pill (02 / 03 / 04 / 05) + clean uppercase category kicker
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'center',
+          padding: '22px 26px 0 26px',
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              padding: '8px 16px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(7, 10, 16, 0.80)',
+              border: '1px solid rgba(255, 255, 255, 0.20)',
+              marginRight: 10,
+            },
+            [
+              el('div', {
+                width: 7,
+                height: 7,
+                borderRadius: 999,
+                backgroundColor: DAILY4_EMERALD,
+                marginRight: 8,
+                display: 'flex',
+              }),
+              el(
+                'div',
+                {
+                  display: 'flex',
+                  fontSize: 19,
+                  fontWeight: 800,
+                  letterSpacing: 1,
+                  color: '#FFFFFF',
+                  lineHeight: 1,
+                },
+                item.numberLabel
+              ),
+            ]
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              alignItems: 'center',
+              padding: '8px 16px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(7, 10, 16, 0.72)',
+              border: '1px solid rgba(16, 185, 129, 0.45)',
+              fontSize: 15,
+              fontWeight: 800,
+              letterSpacing: 2.2,
+              color: DAILY4_EMERALD_TEXT,
+              lineHeight: 1,
+            },
+            kicker
+          ),
+        ]
+      ),
+      // Full-width bottom editorial text block
+      el(
+        'div',
+        {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '0 36px 28px 36px',
+          marginTop: 'auto',
+        },
+        [
+          // Bold crisp white Polish headline (36-40px, max 2 lines, ZERO ellipsis)
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: headlineSize,
+              fontWeight: 800,
+              lineHeight: 1.12,
+              letterSpacing: -0.6,
+              color: '#FFFFFF',
+              marginBottom: 10,
+            },
+            headline
+          ),
+          // 1 punchy factual Polish sentence below (22px, max 115 chars, complete sentence)
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 22,
+              fontWeight: 500,
+              lineHeight: 1.35,
+              color: 'rgba(255, 255, 255, 0.84)',
+            },
+            summary
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY4 SLIDES 2 & 3 — 50/50 HORIZONTAL SPLIT-SCREEN (#2/#3 on Slide 2, #4/#5 on Slide 3)
+ */
+function buildDaily4SplitSlideVNode(
+  params: Daily4RenderParams,
+  slideNum: 2 | 3
+): VNode {
+  const headerSubtitle = slideNum === 2 ? 'NAJWAŻNIEJSZE DZIŚ' : 'CO JESZCZE DZIŚ?';
+  const counterLabel = slideNum === 2 ? '2/4' : '3/4';
+  const swipeLabel =
+    slideNum === 2 ? 'Przesuń po kolejne 2 hity →' : 'Przesuń na koniec →';
+
+  return el(
+    'div',
+    {
+      width: WIDTH,
+      height: HEIGHT,
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: DAILY4_BG,
+      color: '#FFFFFF',
+      fontFamily: 'sans-serif',
+    },
+    [
+      buildDaily4CompactHeader(headerSubtitle, params.dateLabel, counterLabel),
+      // 1210px middle canvas split 50/50 into 2 equal full-width cinematic panels
+      el(
+        'div',
+        {
+          width: WIDTH,
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          padding: `${DAILY4_SPLIT_MARGIN}px`,
+          gap: DAILY4_SPLIT_GAP,
+        },
+        params.items.slice(0, 2).map((item) => buildDaily4SplitPanel(item))
+      ),
+      buildDaily4CompactFooter(params.handle, swipeLabel),
+    ]
+  );
+}
+
+function buildDaily4LuxuryRow(opts: {
+  icon: VNode;
+  label: string;
+  value: string;
+}): VNode {
+  return el(
+    'div',
+    {
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'center',
+      width: '100%',
+      padding: '24px 30px',
+      borderRadius: 20,
+      backgroundColor: 'rgba(15, 20, 30, 0.86)',
+      border: '1px solid rgba(255, 255, 255, 0.12)',
+      position: 'relative',
+      overflow: 'hidden',
+    },
+    [
+      el('div', {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 0,
+        width: 4,
+        backgroundColor: DAILY4_EMERALD,
+        display: 'flex',
+      }),
+      el(
+        'div',
+        {
+          width: 64,
+          height: 64,
+          borderRadius: 16,
+          backgroundColor: 'rgba(16, 185, 129, 0.12)',
+          border: '1px solid rgba(16, 185, 129, 0.34)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          marginRight: 24,
+        },
+        [opts.icon]
+      ),
+      el(
+        'div',
+        {
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minWidth: 0,
+        },
+        [
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 18,
+              fontWeight: 600,
+              letterSpacing: 0.4,
+              color: 'rgba(226, 232, 240, 0.68)',
+              marginBottom: 4,
+            },
+            opts.label
+          ),
+          el(
+            'div',
+            {
+              display: 'flex',
+              fontSize: 33,
+              fontWeight: 800,
+              letterSpacing: -0.4,
+              color: '#FFFFFF',
+            },
+            opts.value
+          ),
+        ]
+      ),
+    ]
+  );
+}
+
+/**
+ * DAILY4 SLIDE 4 — CLEAN LUXURY CTA OUTRO (4/4, obsidian + emerald + platinum)
  */
 function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
   return el(
@@ -3029,69 +2986,13 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
       overflow: 'hidden',
       backgroundColor: DAILY4_BG,
       backgroundImage:
-        'radial-gradient(circle at 22% 18%, rgba(10, 132, 255, 0.30) 0%, rgba(8,11,18,0) 54%), radial-gradient(circle at 82% 82%, rgba(16, 185, 129, 0.24) 0%, rgba(8,11,18,0) 52%), linear-gradient(168deg, #0E172E 0%, #080B12 50%, #05070C 100%)',
+        'radial-gradient(circle at 50% 18%, rgba(16, 185, 129, 0.16) 0%, rgba(7,10,16,0) 52%), linear-gradient(170deg, #0D1420 0%, #070A10 52%, #05070C 100%)',
       color: '#FFFFFF',
       fontFamily: 'sans-serif',
     },
     [
-      // Subtle editorial outer frame
-      el('div', {
-        position: 'absolute',
-        top: 26,
-        left: 26,
-        right: 26,
-        bottom: 26,
-        borderRadius: 32,
-        border: '1.5px solid rgba(255,255,255,0.12)',
-        display: 'flex',
-      }),
-      // Top bar: date pill on left, 4/4 pill on right
-      el(
-        'div',
-        {
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '60px 64px 0 64px',
-        },
-        [
-          el(
-            'div',
-            {
-              display: 'flex',
-              alignItems: 'center',
-              padding: '9px 18px',
-              borderRadius: 999,
-              backgroundColor: 'rgba(255, 255, 255, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.14)',
-              fontSize: 18,
-              fontWeight: 700,
-              letterSpacing: 1,
-              color: 'rgba(255, 255, 255, 0.72)',
-            },
-            `PODSUMOWANIE DNIA · ${params.dateLabel}`
-          ),
-          el(
-            'div',
-            {
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '10px 20px',
-              borderRadius: 999,
-              backgroundColor: 'rgba(10, 132, 255, 0.22)',
-              border: '1.5px solid rgba(10, 132, 255, 0.68)',
-              fontSize: 20,
-              fontWeight: 800,
-              color: '#FFFFFF',
-            },
-            '4/4'
-          ),
-        ]
-      ),
-      // Center editorial block
+      buildDaily4CompactHeader('PODSUMOWANIE DNIA', params.dateLabel, '4/4'),
+      // Center luxury editorial CTA block
       el(
         'div',
         {
@@ -3101,17 +3002,17 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
           alignItems: 'center',
           justifyContent: 'center',
           flex: 1,
-          padding: '20px 64px',
+          padding: '24px 64px',
         },
         [
-          // Crisp VELOGOAL brand mark + SERWIS PIŁKARSKI NA ŻYWO
+          // Brand lockup
           el(
             'div',
             {
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              marginBottom: 34,
+              marginBottom: 38,
             },
             [
               el(
@@ -3124,10 +3025,10 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
                 },
                 [
                   el('div', {
-                    width: 10,
-                    height: 40,
-                    borderRadius: 5,
-                    backgroundImage: 'linear-gradient(180deg, #0A84FF 0%, #10B981 100%)',
+                    width: 6,
+                    height: 36,
+                    borderRadius: 3,
+                    backgroundColor: DAILY4_EMERALD,
                     marginRight: 16,
                     display: 'flex',
                   }),
@@ -3137,7 +3038,7 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
                       display: 'flex',
                       fontSize: 44,
                       fontWeight: 900,
-                      letterSpacing: 4,
+                      letterSpacing: 5,
                       color: '#FFFFFF',
                     },
                     'VELOGOAL'
@@ -3148,31 +3049,31 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
                 'div',
                 {
                   display: 'flex',
-                  fontSize: 17,
+                  fontSize: 16,
                   fontWeight: 800,
-                  letterSpacing: 3,
-                  color: '#34D399',
+                  letterSpacing: 3.4,
+                  color: DAILY4_EMERALD_TEXT,
                 },
                 'SERWIS PIŁKARSKI NA ŻYWO'
               ),
             ]
           ),
-          // Engaging Polish discussion headline
+          // Bold headline
           el(
             'div',
             {
               display: 'flex',
               fontSize: 54,
               fontWeight: 800,
-              lineHeight: 1.15,
-              letterSpacing: -1,
+              lineHeight: 1.12,
+              letterSpacing: -1.1,
               color: '#FFFFFF',
               textAlign: 'center',
               marginBottom: 18,
             },
             'Który temat dzisiaj najmocniejszy?'
           ),
-          // Subtitle with downward cue icon
+          // Subtitle with sleek downward icon
           el(
             'div',
             {
@@ -3180,7 +3081,7 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              marginBottom: 38,
+              marginBottom: 42,
             },
             [
               el(
@@ -3189,123 +3090,104 @@ function buildDaily4Slide4VNode(params: Daily4RenderParams): VNode {
                   display: 'flex',
                   fontSize: 27,
                   fontWeight: 600,
-                  color: '#CBD5E1',
+                  color: 'rgba(255, 255, 255, 0.80)',
                   marginRight: 12,
                 },
-                'Napisz numer (1–7) w komentarzu'
+                'Napisz numer 1–5 w komentarzu'
               ),
               el(
                 'div',
-                {
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                },
-                [buildArrowDownCircleIcon(30)]
+                { display: 'flex', alignItems: 'center', justifyContent: 'center' },
+                [buildLuxuryIcon('arrowDown', 30)]
               ),
             ]
           ),
-          // 3 stacked high-contrast glass promo cards
+          // 3 sleek dark glass rows (velogoal.vercel.app, @velogoal3k, velogoal6)
           el(
             'div',
             {
               display: 'flex',
               flexDirection: 'column',
               width: WIDTH - 128,
-              gap: 20,
+              gap: 18,
             },
             [
-              buildDaily4PromoCard({
-                icon: buildGlobeIcon(34),
-                accentHex: '#0A84FF',
-                label: 'Strona na żywo (wyniki, składy, statystyki, gry)',
+              buildDaily4LuxuryRow({
+                icon: buildLuxuryIcon('globe', 30),
+                label: 'Strona na żywo · wyniki, składy, statystyki i gry',
                 value: SITE_DOMAIN,
               }),
-              buildDaily4PromoCard({
-                icon: buildInstagramIcon(34),
-                accentHex: '#EC4899',
-                label: 'Instagram (codzienne podsumowania)',
+              buildDaily4LuxuryRow({
+                icon: buildLuxuryIcon('instagram', 30),
+                label: 'Instagram · codzienne podsumowania dnia',
                 value: INSTAGRAM_HANDLE,
               }),
-              buildDaily4PromoCard({
-                icon: buildMusicIcon(34),
-                accentHex: '#10B981',
-                label: 'TikTok (krótkie newsy i hity)',
+              buildDaily4LuxuryRow({
+                icon: buildLuxuryIcon('tiktok', 30),
+                label: 'TikTok · szybkie hity i newsy dnia',
                 value: TIKTOK_NAME,
               }),
             ]
           ),
         ]
       ),
-      // Subtle footer pill
+      // Clean bottom strip
       el(
         'div',
         {
-          position: 'relative',
+          width: WIDTH,
+          height: DAILY4_SPLIT_BOTTOM_H,
           display: 'flex',
-          flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: '0 64px 56px 64px',
+          padding: '0 32px',
+          backgroundColor: DAILY4_BG,
+          borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+          fontSize: 19,
+          fontWeight: 600,
+          letterSpacing: 0.4,
+          color: 'rgba(255, 255, 255, 0.72)',
+          flexShrink: 0,
         },
-        [
-          el(
-            'div',
-            {
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '15px 34px',
-              borderRadius: 999,
-              backgroundColor: 'rgba(255, 255, 255, 0.08)',
-              border: '1.5px solid rgba(255, 255, 255, 0.16)',
-              fontSize: 22,
-              fontWeight: 700,
-              color: '#F1F5F9',
-            },
-            'Zapisz post na później i obserwuj po więcej!'
-          ),
-        ]
+        'Zapisz post na później i obserwuj po więcej'
       ),
     ]
   );
 }
 
 function buildDaily4VNode(params: Daily4RenderParams): VNode {
-  if (params.slide === 2) return buildDaily4BoxesSlideVNode(params, 2);
-  if (params.slide === 3) return buildDaily4BoxesSlideVNode(params, 3);
+  if (params.slide === 2) return buildDaily4SplitSlideVNode(params, 2);
+  if (params.slide === 3) return buildDaily4SplitSlideVNode(params, 3);
   if (params.slide === 4) return buildDaily4Slide4VNode(params);
   return buildDaily4Slide1VNode(params);
 }
 
 function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
-  const accent = params.slide === 1 ? params.heroAccentHex : '#0A84FF';
   const counterLabel = `${params.slide}/4`;
 
   if (params.slide === 2 || params.slide === 3) {
     const heading =
-      params.slide === 2 ? 'NAJWAŻNIEJSZE NEWSY DNIA' : 'CO JESZCZE DZIŚ W PIŁCE?';
-    const cardsSvg = params.items
-      .slice(0, 3)
+      params.slide === 2 ? 'NAJWAŻNIEJSZE DZIŚ' : 'CO JESZCZE DZIŚ?';
+    const panelsSvg = params.items
+      .slice(0, 2)
       .map((item, idx) => {
-        const y = 210 + idx * 320;
-        const cleanClub = cleanOgText(item.club || 'PIŁKA NOŻNA', 26).toUpperCase();
-        const titleLines = wrapTextLines(cleanOgText(item.title, 96), 36, 3);
-        const descLines = wrapTextLines(cleanOgText(item.description, 122), 48, 2);
+        const y = DAILY4_SPLIT_TOP_H + DAILY4_SPLIT_MARGIN + idx * (DAILY4_SPLIT_PANEL_HEIGHT + DAILY4_SPLIT_GAP);
+        const kicker = resolveDaily4Kicker(item.club, item.title);
+        const titleLines = wrapTextLines(cleanOgHeadline(item.title, 56), 34, 2);
+        const descLines = wrapTextLines(cleanOgSentence(item.description, 115, item.title), 54, 2);
         return `
-  <rect x="60" y="${y}" width="${WIDTH - 120}" height="292" rx="24" fill="rgba(15,20,34,0.9)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
-  <rect x="60" y="${y}" width="6" height="292" rx="3" fill="${item.accentHex}"/>
-  <text x="96" y="${y + 52}" fill="${item.accentHex}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(`${item.numberLabel} · ${cleanClub}`)}</text>
+  <rect x="${DAILY4_SPLIT_MARGIN}" y="${y}" width="${DAILY4_SPLIT_PANEL_WIDTH}" height="${DAILY4_SPLIT_PANEL_HEIGHT}" rx="20" fill="#0C111B" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <text x="52" y="${y + 58}" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(`${item.numberLabel} • ${kicker}`)}</text>
   ${titleLines
     .map(
       (line, li) =>
-        `<text x="96" y="${y + 104 + li * 40}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="800">${escapeXml(line)}</text>`
+        `<text x="52" y="${y + 410 + li * 46}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="800">${escapeXml(line)}</text>`
     )
     .join('\n')}
   ${descLines
     .map(
       (line, li) =>
-        `<text x="96" y="${y + 196 + li * 34}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="500">${escapeXml(line)}</text>`
+        `<text x="52" y="${y + 512 + li * 30}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="500">${escapeXml(line)}</text>`
     )
     .join('\n')}`;
       })
@@ -3313,49 +3195,49 @@ function buildDaily4FallbackSvg(params: Daily4RenderParams): string {
 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
   <rect width="${WIDTH}" height="${HEIGHT}" fill="${DAILY4_BG}"/>
-  <rect x="26" y="26" width="${WIDTH - 52}" height="${HEIGHT - 52}" rx="32" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-  <text x="64" y="106" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="800">VELOGOAL</text>
-  <text x="64" y="140" fill="${accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="800">${escapeXml(heading)}</text>
-  <text x="1016" y="112" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${counterLabel}</text>
-  ${cardsSvg}
-  <text x="64" y="1264" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800">${escapeXml(params.handle)}</text>
-  <text x="1016" y="1264" text-anchor="end" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700">${escapeXml(SITE_DOMAIN)}</text>
+  <text x="32" y="48" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">VELOGOAL • ${escapeXml(heading)}</text>
+  <text x="1048" y="48" text-anchor="end" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="800">${escapeXml(`${params.dateLabel} • ${counterLabel}`)}</text>
+  ${panelsSvg}
+  <text x="32" y="1328" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700">${escapeXml(params.handle)}</text>
+  <text x="1048" y="1328" text-anchor="end" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700">${escapeXml(params.slide === 2 ? 'Przesuń po kolejne 2 hity →' : 'Przesuń na koniec →')}</text>
 </svg>`;
   }
 
   const headline =
     params.slide === 4
       ? 'Który temat dzisiaj najmocniejszy?'
-      : cleanOgText(params.heroTitle, 110);
+      : cleanOgHeadline(params.heroTitle, 58);
   const sub =
     params.slide === 4
-      ? `Napisz numer (1–7) w komentarzu · ${SITE_DOMAIN} · ${INSTAGRAM_HANDLE} · ${TIKTOK_NAME}`
-      : cleanOgText(params.heroSub, 125);
-  const heroClubClean = cleanOgText(params.heroClub || 'PIŁKA NOŻNA', 28).toUpperCase();
-  const titleLines = wrapTextLines(headline, 24, 4);
-  const subLines = wrapTextLines(sub, 42, 3);
-  const subY = 560 + titleLines.length * 70 + 42;
+      ? `Napisz numer 1–5 w komentarzu · ${SITE_DOMAIN} · ${INSTAGRAM_HANDLE} · ${TIKTOK_NAME}`
+      : cleanOgSentence(params.heroSub, 110, headline);
+  const kicker =
+    params.slide === 4
+      ? 'SERWIS PIŁKARSKI NA ŻYWO'
+      : resolveDaily4Kicker(params.heroClub, headline);
+  const titleLines = wrapTextLines(headline, 24, 3);
+  const subLines = wrapTextLines(sub, 44, 3);
+  const subY = 820 + titleLines.length * 68 + 26;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
   <rect width="${WIDTH}" height="${HEIGHT}" fill="${DAILY4_BG}"/>
-  <rect x="26" y="26" width="${WIDTH - 52}" height="${HEIGHT - 52}" rx="32" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-  <text x="64" y="108" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="36" font-weight="800">VELOGOAL</text>
-  <text x="1016" y="108" text-anchor="end" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${counterLabel}</text>
-  <text x="64" y="486" fill="${accent}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(params.slide === 4 ? 'SERWIS PIŁKARSKI NA ŻYWO' : `${heroClubClean} · ${params.dateLabel}`)}</text>
+  <text x="52" y="72" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="32" font-weight="800">VELOGOAL</text>
+  <text x="1028" y="72" text-anchor="end" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(`${params.dateLabel} • ${counterLabel}`)}</text>
+  <text x="52" y="756" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="800">${escapeXml(kicker)}</text>
   ${titleLines
     .map(
       (line, idx) =>
-        `<text x="64" y="${560 + idx * 70}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="52" font-weight="800">${escapeXml(line)}</text>`
+        `<text x="52" y="${820 + idx * 68}" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="56" font-weight="800">${escapeXml(line)}</text>`
     )
     .join('\n')}
   ${subLines
     .map(
       (line, idx) =>
-        `<text x="64" y="${subY + idx * 42}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="26" font-weight="500">${escapeXml(line)}</text>`
+        `<text x="52" y="${subY + idx * 36}" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="500">${escapeXml(line)}</text>`
     )
     .join('\n')}
-  <text x="64" y="1264" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="800">${escapeXml(params.handle)}</text>
-  <text x="1016" y="1264" text-anchor="end" fill="#94A3B8" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700">${escapeXml(SITE_DOMAIN)}</text>
+  <text x="52" y="1300" fill="#FFFFFF" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700">${escapeXml(params.handle)}</text>
+  <text x="1028" y="1300" text-anchor="end" fill="${DAILY4_EMERALD_TEXT}" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="700">${escapeXml(params.slide === 4 ? SITE_DOMAIN : 'Przesuń →')}</text>
 </svg>`;
 }
 
@@ -5960,7 +5842,7 @@ export default async function handler(
       }
     }
 
-    // Flagship 4-slide "Podsumowanie 7 Newsów" Daily Roundup Engine (1080x1350px 4:5)
+    // Flagship 4-slide "Podsumowanie 5 VIP Newsów" 50/50 Split-Screen Engine (1080x1350px 4:5)
     if (rawMode === 'daily4') {
       const dailySlide = parseDaily4SlideNum(searchParams.get('slide') || '1');
       const dateLabel = cleanOgText(
@@ -5981,14 +5863,14 @@ export default async function handler(
       // Slide 1 hero params (accept direct params, t1/d1/c1/i1, or items[0])
       const jsonItemsForHero = dailySlide === 1 ? parseDaily4JsonItems(searchParams) : [];
       const firstJsonItem = jsonItemsForHero[0];
-      const heroTitle = cleanOgText(
+      const heroTitle = cleanOgHeadline(
         searchParams.get('title') ||
           searchParams.get('t1') ||
           firstJsonItem?.title ||
           'Najważniejszy temat piłkarski dnia',
-        110
+        58
       );
-      const heroSub = cleanOgText(
+      const heroSub = cleanOgSentence(
         searchParams.get('description') ||
           searchParams.get('subtitle') ||
           searchParams.get('sub') ||
@@ -5996,25 +5878,22 @@ export default async function handler(
           searchParams.get('d1') ||
           firstJsonItem?.description ||
           '',
-        125
+        110,
+        heroTitle
       );
-      const heroClub = cleanOgText(
+      const heroClub = cleanOgHeadline(
         searchParams.get('club') ||
           searchParams.get('tag') ||
           searchParams.get('c1') ||
           firstJsonItem?.club ||
-          'PIŁKA NOŻNA',
-        28
+          'PIŁKA EUROPEJSKA',
+        26
       );
-      const heroBadge = cleanOgText(
-        searchParams.get('badge') || 'TEMAT DNIA',
+      const heroBadge = cleanOgHeadline(
+        searchParams.get('badge') || 'HIT DNIA',
         22
       );
-      const heroAccentHex = resolveDaily4Accent(
-        heroClub,
-        heroTitle,
-        searchParams.get('accent') || searchParams.get('a1') || firstJsonItem?.accent
-      );
+      const heroAccentHex = DAILY4_EMERALD;
       const heroRawImg =
         searchParams.get('img') || searchParams.get('i1') || firstJsonItem?.img || '';
       const heroRawArticleUrl =
@@ -6023,6 +5902,7 @@ export default async function handler(
         searchParams.get('u1') ||
         firstJsonItem?.articleUrl ||
         '';
+      const heroIsGuardian = isGuardianMediaUrl(heroRawImg, heroRawArticleUrl);
 
       let heroImageDataUri: string | null = null;
       if (dailySlide === 1 && (heroRawImg || heroRawArticleUrl)) {
@@ -6039,41 +5919,43 @@ export default async function handler(
         );
       }
 
-      // Slides 2 & 3: resolve 3 crisp thumbnails in parallel (minWidth >= 360px, with og:image fallback)
+      // Slides 2 & 3: resolve 2 wide HD split-screen photos in parallel (#2/#3 on Slide 2, #4/#5 on Slide 3)
       let resolvedBoxItems: Daily4BoxItemResolved[] = [];
       if (dailySlide === 2 || dailySlide === 3) {
         const rawBoxItems = extractDaily4BoxItemsForSlide(searchParams, dailySlide);
-        const startNumber = dailySlide === 2 ? 2 : 5;
+        const startNumber = dailySlide === 2 ? 2 : 4;
         resolvedBoxItems = await Promise.all(
-          rawBoxItems.map(async (item, idx) => {
+          rawBoxItems.slice(0, 2).map(async (item, idx) => {
             const numberLabel = String(startNumber + idx).padStart(2, '0');
+            const cleanTitle = cleanOgHeadline(item.title, 56);
             const cleanItem: Daily4BoxItemInput = {
               ...item,
-              title: cleanOgText(item.title, 96),
-              description: cleanOgText(item.description, 122),
-              club: cleanOgText(item.club || 'PIŁKA NOŻNA', 26),
+              title: cleanTitle,
+              description: cleanOgSentence(item.description, 115, cleanTitle),
+              club: cleanOgHeadline(item.club || 'PIŁKA EUROPEJSKA', 26),
             };
-            const accentHex = resolveDaily4Accent(cleanItem.club, cleanItem.title, cleanItem.accent);
+            const isGuardianSource = isGuardianMediaUrl(cleanItem.img, cleanItem.articleUrl);
             const imageDataUri =
               cleanItem.img || cleanItem.articleUrl
                 ? await withTimeout(
                     resolveBestPhotoDataUri(cleanItem.img, cleanItem.articleUrl, {
                       sharpModule,
                       variant: 'cover',
-                      width: DAILY4_THUMB_WIDTH * 2,
-                      height: DAILY4_THUMB_HEIGHT * 2,
+                      width: DAILY4_SPLIT_PANEL_WIDTH,
+                      height: DAILY4_SPLIT_PANEL_HEIGHT,
                       minWidth: MIN_BOX_THUMB_WIDTH,
-                      timeoutMs: DAILY4_THUMB_TIMEOUT_MS,
+                      timeoutMs: DAILY4_SPLIT_PHOTO_TIMEOUT_MS,
                     }),
-                    DAILY4_THUMB_TIMEOUT_MS + 600,
+                    DAILY4_SPLIT_PHOTO_TIMEOUT_MS + 700,
                     null
                   )
                 : null;
             return {
               ...cleanItem,
               numberLabel,
-              accentHex,
+              accentHex: DAILY4_EMERALD,
               imageDataUri,
+              isGuardianSource,
             };
           })
         );
@@ -6089,6 +5971,7 @@ export default async function handler(
         heroBadge,
         heroAccentHex,
         heroImageDataUri,
+        heroIsGuardian,
         items: resolvedBoxItems,
       };
 

@@ -1301,7 +1301,50 @@ interface Daily4SlotDraft {
   dirty?: boolean;
 }
 
-const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣'] as const;
+const DAILY4_NUM_EMOJIS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'] as const;
+
+function stripEllipsisLocal(text: string): string {
+  return text.replace(/(?:\.{2,}|…)+\s*$/g, '').replace(/[,;:\-–—\s]+$/g, '').trim();
+}
+
+function fitNoEllipsisLocal(text: string, maxChars: number): string {
+  const cleaned = stripEllipsisLocal(text.replace(/\s+/g, ' ').trim());
+  if (!cleaned || maxChars <= 0) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+  const slice = cleaned.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+  return stripEllipsisLocal(cut);
+}
+
+function fitCompleteSentenceLocal(text: string, maxChars: number, fallbackTitle?: string): string {
+  const cleaned = stripEllipsisLocal(text.replace(/\s+/g, ' ').trim());
+  const source =
+    cleaned && !/najwa[żz]niejsze\s+szczeg[oó][łl]y/i.test(cleaned)
+      ? cleaned
+      : fitNoEllipsisLocal(fallbackTitle || '', Math.max(24, maxChars - 1)) ||
+        'Kluczowe rozstrzygnięcie dnia w europejskiej piłce nożnej.';
+  const ensureEnd = (s: string) => {
+    const c = stripEllipsisLocal(s);
+    if (!c) return '';
+    return /[.!?]$/.test(c) ? c : `${c}.`;
+  };
+  if (source.length <= maxChars) {
+    const out = ensureEnd(source);
+    if (out.length <= maxChars) return out;
+  }
+  const slice = source.slice(0, maxChars);
+  const minSentence = Math.floor(maxChars * 0.4);
+  for (let i = slice.length - 1; i >= minSentence; i -= 1) {
+    const ch = slice[i];
+    if ((ch === '.' || ch === '!' || ch === '?') && (!source[i + 1] || /\s/.test(source[i + 1]))) {
+      return slice.slice(0, i + 1).trim();
+    }
+  }
+  const inner = source.slice(0, Math.max(12, maxChars - 1));
+  const lastSpace = inner.lastIndexOf(' ');
+  return ensureEnd(lastSpace > 0 ? inner.slice(0, lastSpace) : inner);
+}
 
 function getTodayPolishDateLocal(): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -1337,30 +1380,27 @@ function buildDaily4OgUrlLocal(
   if (slide === 1) {
     const s1 = slots[0];
     if (s1) {
-      qs.set('title', fitCleanTextLocal(s1.title, 110));
-      qs.set('description', fitCleanTextLocal(s1.description, 125));
-      qs.set('club', truncateWords(s1.clubName || 'PIŁKA NOŻNA', 28));
-      if (/^#[0-9a-f]{6}$/i.test(s1.accentHex)) qs.set('accent', s1.accentHex);
+      const cleanTitle = fitNoEllipsisLocal(s1.title, 58);
+      qs.set('title', cleanTitle);
+      qs.set('description', fitCompleteSentenceLocal(s1.description, 110, cleanTitle));
+      qs.set('club', truncateWords(s1.clubName || 'PIŁKA EUROPEJSKA', 26));
       const img = sanitizeUrl(s1.imageUrl, 450);
       if (img) qs.set('img', img);
       const artUrl = sanitizeUrl(s1.articleUrl, 450);
       if (artUrl) qs.set('articleUrl', artUrl);
     }
   } else if (slide === 2 || slide === 3) {
-    const slice = slide === 2 ? slots.slice(1, 4) : slots.slice(4, 7);
+    const slice = slide === 2 ? slots.slice(1, 3) : slots.slice(3, 5);
     slice.forEach((st, i) => {
       const idx = i + 1;
-      qs.set(`t${idx}`, fitCleanTextLocal(st.title, 74));
-      qs.set(`d${idx}`, fitCleanTextLocal(st.description || st.title, 116));
-      qs.set(`c${idx}`, truncateWords(st.clubName || 'PIŁKA NOŻNA', 26));
-      if (/^#[0-9a-f]{6}$/i.test(st.accentHex)) qs.set(`a${idx}`, st.accentHex);
+      const cleanTitle = fitNoEllipsisLocal(st.title, 56);
+      qs.set(`t${idx}`, cleanTitle);
+      qs.set(`d${idx}`, fitCompleteSentenceLocal(st.description, 115, cleanTitle));
+      qs.set(`c${idx}`, truncateWords(st.clubName || 'PIŁKA EUROPEJSKA', 26));
       const img = sanitizeUrl(st.imageUrl, 360);
-      if (img) {
-        qs.set(`i${idx}`, img);
-      } else {
-        const artUrl = sanitizeUrl(st.articleUrl, 360);
-        if (artUrl) qs.set(`u${idx}`, artUrl);
-      }
+      if (img) qs.set(`i${idx}`, img);
+      const artUrl = sanitizeUrl(st.articleUrl, 360);
+      if (artUrl) qs.set(`u${idx}`, artUrl);
     });
   }
 
@@ -1372,7 +1412,7 @@ function buildDaily4CaptionLocal(
   dateLabel: string,
   mode: ExportMode
 ): string {
-  const picked = slots.slice(0, 7);
+  const picked = slots.slice(0, 5);
   const tagSet = new Set<string>([
     '#velogoal',
     '#pilkanozna',
@@ -1396,10 +1436,10 @@ function buildDaily4CaptionLocal(
     `⚽ PIŁKARSKIE PODSUMOWANIE DNIA (${dateLabel})`,
     '',
     ...picked.map(
-      (st, idx) => `${DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`} ${fitCleanTextLocal(st.title, 115)}`
+      (st, idx) => `${DAILY4_NUM_EMOJIS[idx] || `${idx + 1}.`} ${fitNoEllipsisLocal(st.title, 72)}`
     ),
     '',
-    'Który news dzisiaj najmocniejszy? Daj numer 1–7 w komentarzu! 👇',
+    'Który temat dzisiaj najmocniejszy? Daj 1–5 w komentarzu! 👇',
     '',
     mode === 'tiktok'
       ? `👉 Szukaj nas na TikToku: ${TIKTOK_NAME}`
@@ -1411,11 +1451,11 @@ function buildDaily4CaptionLocal(
   return mode === 'tiktok' ? sanitizeTikTokCaption(raw) : raw;
 }
 
-function pickInitialSevenRoundupSlots(pool: DailyPostItem[]): Daily4SlotDraft[] {
+function pickInitialFiveRoundupSlots(pool: DailyPostItem[]): Daily4SlotDraft[] {
   const chosen: DailyPostItem[] = [];
   const seenIds = new Set<string>();
 
-  // Ensure Story #1 has a valid photo URL for the WOW cover
+  // Ensure Story #1 has a valid photo URL for the full-bleed Hit #1 cover
   const heroWithPhoto = pool.find((item) => /^https?:\/\//i.test(item.imageUrl.trim()));
   if (heroWithPhoto) {
     chosen.push(heroWithPhoto);
@@ -1423,22 +1463,25 @@ function pickInitialSevenRoundupSlots(pool: DailyPostItem[]): Daily4SlotDraft[] 
   }
 
   for (const item of pool) {
-    if (chosen.length >= 7) break;
+    if (chosen.length >= 5) break;
     if (seenIds.has(item.id)) continue;
     chosen.push(item);
     seenIds.add(item.id);
   }
 
-  return chosen.slice(0, 7).map((item) => ({
-    sourceId: item.id,
-    title: item.title,
-    description: fitCleanTextLocal(item.subtitle || item.description || item.title, 125),
-    clubName: item.clubName,
-    imageUrl: item.imageUrl,
-    articleUrl: item.articleUrl,
-    accentHex: item.accentHex,
-    dirty: false,
-  }));
+  return chosen.slice(0, 5).map((item) => {
+    const cleanTitle = fitNoEllipsisLocal(item.title, 56);
+    return {
+      sourceId: item.id,
+      title: cleanTitle,
+      description: fitCompleteSentenceLocal(item.subtitle || item.description, 105, cleanTitle),
+      clubName: item.clubName,
+      imageUrl: item.imageUrl,
+      articleUrl: item.articleUrl,
+      accentHex: item.accentHex,
+      dirty: false,
+    };
+  });
 }
 
 async function fetchSlideAsPngBlob(ogUrl: string): Promise<Blob | null> {
@@ -1501,11 +1544,11 @@ function Daily4RoundupSection({
   const [activeSlide, setActiveSlide] = useState<Daily4SlideTab>(1);
   const [showEditor, setShowEditor] = useState(false);
   const [slots, setSlots] = useState<Daily4SlotDraft[]>(() =>
-    pickInitialSevenRoundupSlots(pool)
+    pickInitialFiveRoundupSlots(pool)
   );
   const [debouncedSlots, setDebouncedSlots] = useState<Daily4SlotDraft[]>(slots);
   const [caption, setCaption] = useState(() =>
-    buildDaily4CaptionLocal(pickInitialSevenRoundupSlots(pool), dateLabel, mode)
+    buildDaily4CaptionLocal(pickInitialFiveRoundupSlots(pool), dateLabel, mode)
   );
   const [captionDirty, setCaptionDirty] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -1517,12 +1560,12 @@ function Daily4RoundupSection({
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
-  // Populate initial 7 slots once pool arrives, and sync auto-translations for unedited slots
+  // Populate initial 5 VIP slots once pool arrives, and sync auto-translations for unedited slots
   useEffect(() => {
     if (pool.length === 0) return;
     setSlots((prev) => {
-      if (prev.length < 7) {
-        return pickInitialSevenRoundupSlots(pool);
+      if (prev.length < 5) {
+        return pickInitialFiveRoundupSlots(pool);
       }
       const byId = new Map(pool.map((p) => [p.id, p]));
       let changed = false;
@@ -1530,15 +1573,17 @@ function Daily4RoundupSection({
         if (slot.dirty) return slot;
         const fresh = byId.get(slot.sourceId);
         if (!fresh) return slot;
-        const nextDesc = fitCleanTextLocal(
-          fresh.subtitle || fresh.description || fresh.title,
-          125
+        const nextTitle = fitNoEllipsisLocal(fresh.title, 56);
+        const nextDesc = fitCompleteSentenceLocal(
+          fresh.subtitle || fresh.description,
+          105,
+          nextTitle
         );
-        if (fresh.title !== slot.title || nextDesc !== slot.description) {
+        if (nextTitle !== slot.title || nextDesc !== slot.description) {
           changed = true;
           return {
             ...slot,
-            title: fresh.title,
+            title: nextTitle,
             description: nextDesc,
             clubName: fresh.clubName,
             imageUrl: fresh.imageUrl,
@@ -1580,15 +1625,17 @@ function Daily4RoundupSection({
   const handleSwapSlot = (slotIdx: number, newSourceId: string) => {
     const picked = pool.find((p) => p.id === newSourceId);
     if (!picked) return;
+    const cleanTitle = fitNoEllipsisLocal(picked.title, 56);
     setSlots((prev) =>
       prev.map((slot, idx) =>
         idx === slotIdx
           ? {
               sourceId: picked.id,
-              title: picked.title,
-              description: fitCleanTextLocal(
-                picked.subtitle || picked.description || picked.title,
-                125
+              title: cleanTitle,
+              description: fitCompleteSentenceLocal(
+                picked.subtitle || picked.description,
+                105,
+                cleanTitle
               ),
               clubName: picked.clubName,
               imageUrl: picked.imageUrl,
@@ -1620,8 +1667,8 @@ function Daily4RoundupSection({
       setCopied(true);
       onNotify?.(
         mode === 'tiktok'
-          ? 'Skopiowano opis 7 newsów (TikTok)'
-          : 'Skopiowano opis 7 newsów (IG)',
+          ? 'Skopiowano opis 5 newsów (TikTok)'
+          : 'Skopiowano opis 5 newsów (IG)',
         'sapphire'
       );
       window.setTimeout(() => setCopied(false), 1800);
@@ -1699,9 +1746,9 @@ function Daily4RoundupSection({
   };
 
   const slideTabs: Array<{ id: Daily4SlideTab; label: string }> = [
-    { id: 1, label: 'Slajd 1: WOW' },
-    { id: 2, label: 'Slajd 2: Boxy 2–4' },
-    { id: 3, label: 'Slajd 3: Boxy 5–7' },
+    { id: 1, label: 'Slajd 1: Hit #1' },
+    { id: 2, label: 'Slajd 2: #2 & #3 (50/50)' },
+    { id: 3, label: 'Slajd 3: #4 & #5 (50/50)' },
     { id: 4, label: 'Slajd 4: Promo' },
   ];
 
@@ -1714,8 +1761,8 @@ function Daily4RoundupSection({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#0A84FF]/20 border border-[#0A84FF]/40 text-[10px] font-bold uppercase tracking-wider text-[#64D2FF]">
-              4 slajdy · 7 newsów · PL
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+              4 slajdy · 5 VIP newsów · 50/50
             </span>
             {isPublished && (
               <span
@@ -1730,10 +1777,10 @@ function Daily4RoundupSection({
             </span>
           </div>
           <h3 className="mt-1 text-sm sm:text-base font-bold text-white">
-            Podsumowanie Dnia (4 Slajdy / 7 Newsów)
+            Podsumowanie Dnia (4 Slajdy / 5 VIP Newsów)
           </h3>
           <p className="text-xs text-slate-400">
-            Slajd 1 WOW + 3 boxy (2–4) + 3 boxy (5–7) + promo ({SITE_DOMAIN} · {INSTAGRAM_HANDLE} ·{' '}
+            Slajd 1 Hit #1 + Slajd 2 (#2 &amp; #3 · 50/50) + Slajd 3 (#4 &amp; #5 · 50/50) + promo ({SITE_DOMAIN} · {INSTAGRAM_HANDLE} ·{' '}
             {TIKTOK_NAME})
           </p>
         </div>
@@ -1744,7 +1791,7 @@ function Daily4RoundupSection({
           onClick={() => setShowEditor((prev) => !prev)}
           className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.10] text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
         >
-          <span>{showEditor ? 'Ukryj edytor 7 newsów' : 'Edytuj / podmień 7 newsów'}</span>
+          <span>{showEditor ? 'Ukryj edytor 5 newsów' : 'Edytuj / podmień 5 newsów'}</span>
           {showEditor ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
       </div>
@@ -1771,7 +1818,7 @@ function Daily4RoundupSection({
             ))}
           </div>
 
-          <div className="relative w-full max-w-[320px] rounded-xl overflow-hidden border border-white/[0.14] bg-[#080B12] aspect-[4/5] flex items-center justify-center">
+          <div className="relative w-full max-w-[320px] rounded-xl overflow-hidden border border-white/[0.14] bg-[#070A10] aspect-[4/5] flex items-center justify-center">
             {!previewError ? (
               <img
                 src={activePreviewUrl}
@@ -1790,24 +1837,24 @@ function Daily4RoundupSection({
             )}
             {previewLoading && !previewError && (
               <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-[#5AC8FA]" />
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
               </div>
             )}
           </div>
         </div>
 
-        {/* Right: Compact 7-News Summary + Caption + 1-Click Publish/Download/Share */}
+        {/* Right: Compact 5-News Summary + Caption + 1-Click Publish/Download/Share */}
         <div className="md:col-span-7 flex flex-col gap-3 min-w-0">
-          {/* Compact 7-story overview chips */}
+          {/* Compact 5-story overview chips */}
           <div className="rounded-xl bg-black/30 border border-white/[0.08] p-3 space-y-1.5">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Wybrane 7 newsów ({slots.length}/7)
+              Wybrane 5 VIP newsów ({slots.length}/5)
             </div>
             {slots.length > 0 ? (
               <ol className="space-y-1 text-xs text-slate-200">
                 {slots.map((st, idx) => (
                   <li key={`${st.sourceId}-${idx}`} className="flex items-start gap-2 min-w-0">
-                    <span className="font-mono-num text-[11px] font-bold text-[#5AC8FA] shrink-0 mt-0.5">
+                    <span className="font-mono-num text-[11px] font-bold text-emerald-400 shrink-0 mt-0.5">
                       0{idx + 1}
                     </span>
                     <span className="truncate">{st.title}</span>
@@ -1816,7 +1863,7 @@ function Daily4RoundupSection({
               </ol>
             ) : (
               <p className="text-xs text-slate-400">
-                Automat dobierze 7 najlepszych newsów po kliknięciu publikacji.
+                Automat dobierze 5 topowych newsów VIP po kliknięciu publikacji.
               </p>
             )}
           </div>
@@ -1930,14 +1977,14 @@ function Daily4RoundupSection({
         </div>
       </div>
 
-      {/* Optional Inline Editor to Swap or Edit Any of the 7 Stories */}
+      {/* Optional Inline Editor to Swap or Edit Any of the 5 VIP Stories */}
       {showEditor && slots.length > 0 && (
         <div
           data-testid="daily4-stories-editor"
           className="rounded-xl bg-black/30 border border-white/[0.09] p-3.5 space-y-3"
         >
           <div className="text-xs font-bold text-white">
-            Edytuj lub podmień dowolny z 7 newsów (podgląd aktualizuje się automatycznie)
+            Edytuj lub podmień dowolny z 5 newsów VIP (podgląd aktualizuje się automatycznie)
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {slots.map((slot, idx) => (
@@ -1946,8 +1993,8 @@ function Daily4RoundupSection({
                 className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-[#64D2FF]">
-                    #{idx + 1} · {idx === 0 ? 'Slajd 1 (WOW)' : idx <= 3 ? 'Slajd 2' : 'Slajd 3'}
+                  <span className="text-[11px] font-bold text-emerald-400">
+                    #{idx + 1} · {idx === 0 ? 'Slajd 1 (Hit #1)' : idx <= 2 ? 'Slajd 2 (50/50)' : 'Slajd 3 (50/50)'}
                   </span>
                   <span className="text-[10px] text-slate-400 truncate max-w-[140px]">
                     {slot.clubName}
@@ -3026,12 +3073,12 @@ export function AdminStudioModal({
 
       setRoundupStatus({
         state: 'publishing',
-        message: 'Generowanie 4 slajdów (7 newsów) po polsku i wysyłanie karuzeli do Meta...',
+        message: 'Generowanie 4 slajdów (5 VIP newsów, 50/50) po polsku i wysyłanie karuzeli do Meta...',
       });
 
       try {
-        const hasSevenStories = customSlots.length === 7;
-        const payload = hasSevenStories
+        const hasFiveStories = customSlots.length === 5;
+        const payload = hasFiveStories
           ? {
               stories: customSlots.map((s) => ({
                 title: s.title,
@@ -3095,15 +3142,15 @@ export function AdminStudioModal({
         }
 
         const successMsg = data.igMediaId
-          ? `Opublikowano 4-slajdowe Podsumowanie Dnia (7 newsów)! (ID: ${data.igMediaId})`
-          : 'Opublikowano 4-slajdowe Podsumowanie Dnia (7 newsów)!';
+          ? `Opublikowano 4-slajdowe Podsumowanie Dnia (5 VIP newsów)! (ID: ${data.igMediaId})`
+          : 'Opublikowano 4-slajdowe Podsumowanie Dnia (5 VIP newsów)!';
         setRoundupStatus({
           state: 'success',
           message: successMsg,
           titles: Array.isArray(data.titles) ? data.titles : undefined,
         });
         handleMarkPublished(lockKey);
-        onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (4 slajdy / 7 newsów)!', 'sapphire');
+        onNotify?.('Opublikowano Podsumowanie Dnia na Instagramie (4 slajdy / 5 VIP newsów)!', 'sapphire');
       } catch (err) {
         const msg =
           err instanceof Error
