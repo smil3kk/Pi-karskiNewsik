@@ -2,6 +2,7 @@ export { PlayerAvatar, type PlayerAvatarPlayer, type PlayerAvatarProps, type Pla
 export { ClubBadge, type ClubBadgeProps, type ClubBadgeSize } from './ClubBadge';
 export { NationBadge, type NationBadgeProps, type NationBadgeSize } from './NationBadge';
 export { TrophyBadge, type TrophyBadgeProps, type TrophyBadgeSize } from './TrophyBadge';
+export { ConfettiBurst } from './ConfettiBurst';
 export {
   PlayerSearchInput,
   type CustomPlayerSearchItem,

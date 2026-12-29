@@ -45,7 +45,7 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
-import { PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
+import { ConfettiBurst, PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
 
 type SquadSliceMode = 'daily' | 'random';
 
@@ -1203,6 +1203,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
 
   return (
     <div className="space-y-4 sm:space-y-5" data-testid="squadslice-game">
+      <ConfettiBurst active={isWon} />
       {/* Header Card: Mode Toggle, Iconic Match Context, Progress & 5 Lives */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
         <div

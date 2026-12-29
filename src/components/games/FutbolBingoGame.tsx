@@ -30,6 +30,7 @@ import {
   type BingoSession,
   type FilledBingoSquare,
 } from './futbolBingoEngine';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface FutbolBingoGameProps {
   lang: Language;
@@ -342,6 +343,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
 
   return (
     <div className="space-y-5" data-testid="futbol-bingo-game">
+      <ConfettiBurst active={hasBingo} />
       {/* Header & Mode Switcher */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

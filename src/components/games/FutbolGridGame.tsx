@@ -29,10 +29,13 @@ import {
 } from '../../data/gamesPlayers';
 import {
   ClubBadge,
+  ConfettiBurst,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
   TrophyBadge,
+  resolveGameClubVisual,
+  resolveNationVisual,
 } from './ui';
 import {
   recordGameCompletion,
@@ -103,6 +106,19 @@ function createUnlimitedSeed(): string {
   return `unlimited:${Date.now().toString(36)}:${rand}:grid`;
 }
 
+function getCriterionAmbientHex(criterion: GridCriterion): string {
+  if (criterion.type === 'club') {
+    return resolveGameClubVisual(criterion.value).primaryColor;
+  }
+  if (criterion.type === 'nationality') {
+    return resolveNationVisual(criterion.value).primaryColor;
+  }
+  if (criterion.value === 'ucl' || criterion.value === 'euro' || criterion.value === 'bundesliga') {
+    return '#38BDF8';
+  }
+  return '#FFB340';
+}
+
 export const FutbolGridGame = memo(function FutbolGridGame({
   lang,
   todayKey,
@@ -140,6 +156,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     nonce: number;
   } | null>(null);
   const [showSampleAnswers, setShowSampleAnswers] = useState<boolean>(false);
+  const [newlySolvedIndices, setNewlySolvedIndices] = useState<Set<number>>(
+    () => new Set()
+  );
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -348,6 +367,11 @@ export const FutbolGridGame = memo(function FutbolGridGame({
           next[cellIdx] = filled;
           return next;
         });
+        setNewlySolvedIndices((prev) => {
+          const next = new Set(prev);
+          next.add(cellIdx);
+          return next;
+        });
       } else {
         triggerHaptic(24);
         setWrongFlashCell({ idx: cellIdx, nonce: Date.now() });
@@ -371,6 +395,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       setSelectedCellIdx(null);
       setShowSampleAnswers(false);
       setWrongFlashCell(null);
+      setNewlySolvedIndices(new Set());
 
       if (nextMode === 'daily') {
         const saved = readPersistedDailyGrid(todayKey);
@@ -403,6 +428,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     setShowSampleAnswers(false);
     setWrongFlashCell(null);
     setSelectedCellIdx(null);
+    setNewlySolvedIndices(new Set());
   }, []);
 
   const handleToggleBudget = useCallback(
@@ -588,14 +614,20 @@ export const FutbolGridGame = memo(function FutbolGridGame({
         </div>
       </section>
 
+      {/* Victory Confetti Burst on 9/9 win */}
+      <ConfettiBurst active={solvedCount === 9} />
+
+      {/* Scoped compositor-only CSS flip/pop animation respecting prefers-reduced-motion */}
+      <style>{`@keyframes vg-grid-flip-pop{0%{opacity:0;transform:perspective(560px) rotateY(-82deg) scale(.84)}58%{opacity:1;transform:perspective(560px) rotateY(10deg) scale(1.04)}100%{opacity:1;transform:perspective(560px) rotateY(0deg) scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-grid-tile-pop{animation:vg-grid-flip-pop .48s cubic-bezier(.22,1,.36,1) both}}`}</style>
+
       {/* 3×3 Interactive Obsidian Grid */}
       <section
         aria-label={lang === 'pl' ? 'Plansza 3 na 3' : '3 by 3 puzzle board'}
         className="max-w-2xl mx-auto"
       >
-        <div className="grid grid-cols-[minmax(74px,0.88fr)_repeat(3,minmax(0,1fr))] sm:grid-cols-[124px_repeat(3,minmax(0,1fr))] gap-2 sm:gap-2.5">
+        <div className="grid grid-cols-[minmax(74px,0.88fr)_repeat(3,minmax(0,1fr))] sm:grid-cols-[124px_repeat(3,minmax(0,1fr))] gap-1.5 sm:gap-2.5">
           {/* Top-left corner emblem */}
-          <div className="rounded-[18px] bg-black/[0.03] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] flex flex-col items-center justify-center p-2 text-center select-none">
+          <div className="rounded-[18px] bg-gradient-to-br from-[#0A84FF]/10 via-black/[0.03] to-transparent dark:from-[#0A84FF]/14 dark:via-white/[0.03] dark:to-transparent border border-black/[0.06] dark:border-white/[0.08] flex flex-col items-center justify-center p-2 text-center select-none">
             <span className="font-display font-extrabold text-xs sm:text-sm tracking-tight text-[#0A84FF]">
               3×3
             </span>
@@ -608,31 +640,39 @@ export const FutbolGridGame = memo(function FutbolGridGame({
             </span>
           </div>
 
-          {/* 3 Column Criteria Headers */}
+          {/* 3 Column Criteria Headers with Subtle Ambient Glow */}
           {board.cols.map((col, colIdx) => {
-            const renderCriterionBadge = (criterion: GridCriterion) => {
-              if (criterion.type === 'club') {
-                return <ClubBadge clubId={criterion.value} size="md" />;
-              }
-              if (criterion.type === 'nationality') {
-                return <NationBadge nationality={criterion.value} size="md" lang={lang} />;
-              }
-              return (
-                <TrophyBadge
-                  trophyId={criterion.value as GameTrophyId}
-                  size="md"
-                  lang={lang}
-                />
-              );
-            };
+            const ambientHex = getCriterionAmbientHex(col);
             return (
               <div
                 key={col.id}
                 data-testid={`grid-col-header-${colIdx}`}
-                className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[70px] sm:min-h-[82px]"
+                className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[72px] sm:min-h-[86px]"
+                style={{
+                  borderColor: `${ambientHex}3A`,
+                }}
               >
-                {renderCriterionBadge(col)}
-                <span className="text-[11px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background: `radial-gradient(circle at 50% 26%, ${ambientHex}30 0%, ${ambientHex}0C 52%, transparent 78%)`,
+                  }}
+                />
+                <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
+                  {col.type === 'club' ? (
+                    <ClubBadge clubId={col.value} size="md" />
+                  ) : col.type === 'nationality' ? (
+                    <NationBadge nationality={col.value} size="md" lang={lang} />
+                  ) : (
+                    <TrophyBadge
+                      trophyId={col.value as GameTrophyId}
+                      size="md"
+                      lang={lang}
+                    />
+                  )}
+                </span>
+                <span className="relative z-10 text-[10.5px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
                   {lang === 'pl' ? col.labelPl : col.labelEn}
                 </span>
               </div>
@@ -640,128 +680,190 @@ export const FutbolGridGame = memo(function FutbolGridGame({
           })}
 
           {/* 3 Rows: [Row Header] + [3 Playable Cells] */}
-          {board.rows.map((row, r) => (
-            <div key={row.id} className="contents">
-              {/* Row Criterion Header */}
-              <div
-                data-testid={`grid-row-header-${r}`}
-                className="rounded-[18px] glass-card px-2 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[90px] sm:min-h-[112px]"
-              >
-                {row.type === 'club' ? (
-                  <ClubBadge clubId={row.value} size="md" />
-                ) : row.type === 'nationality' ? (
-                  <NationBadge nationality={row.value} size="md" lang={lang} />
-                ) : (
-                  <TrophyBadge
-                    trophyId={row.value as GameTrophyId}
-                    size="md"
-                    lang={lang}
+          {board.rows.map((row, r) => {
+            const rowAmbientHex = getCriterionAmbientHex(row);
+            return (
+              <div key={row.id} className="contents">
+                {/* Row Criterion Header with Subtle Ambient Glow */}
+                <div
+                  data-testid={`grid-row-header-${r}`}
+                  className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2.5 sm:px-3 sm:py-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[96px] sm:min-h-[118px]"
+                  style={{
+                    borderColor: `${rowAmbientHex}3A`,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background: `radial-gradient(circle at 50% 30%, ${rowAmbientHex}30 0%, ${rowAmbientHex}0C 54%, transparent 78%)`,
+                    }}
                   />
-                )}
-                <span className="text-[11px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
-                  {lang === 'pl' ? row.labelPl : row.labelEn}
-                </span>
-              </div>
-
-              {/* Row's 3 Playable Cells */}
-              {board.cols.map((col, c) => {
-                const cellIdx = r * 3 + c;
-                const filled = cells[cellIdx];
-                const isShaking = wrongFlashCell?.idx === cellIdx;
-                const sampleAnswers =
-                  isGameOver && !filled && showSampleAnswers
-                    ? getSampleAnswersForCell(
-                        board.cellCandidates[cellIdx] ?? [],
-                        usedPlayerIds,
-                        2
-                      )
-                    : [];
-
-                const rowLabel = lang === 'pl' ? row.labelPl : row.labelEn;
-                const colLabel = lang === 'pl' ? col.labelPl : col.labelEn;
-
-                return (
-                  <motion.button
-                    key={`${row.id}::${col.id}`}
-                    type="button"
-                    data-testid={`grid-cell-${cellIdx}`}
-                    disabled={isGameOver || filled !== null}
-                    onClick={() => handleOpenCell(cellIdx)}
-                    animate={
-                      isShaking
-                        ? { x: [0, -7, 7, -5, 5, -2, 2, 0] }
-                        : { x: 0 }
-                    }
-                    transition={{ duration: 0.42, ease: 'easeInOut' }}
-                    aria-label={
-                      filled
-                        ? `${rowLabel} × ${colLabel}: ${filled.playerName} (${filled.rarityPct}%)`
-                        : `${rowLabel} × ${colLabel}`
-                    }
-                    className={`relative rounded-[18px] min-h-[90px] sm:min-h-[112px] p-2 sm:p-2.5 flex flex-col items-center justify-center text-center transition-all select-none focus-visible:outline-[#0A84FF] ${
-                      filled
-                        ? 'bg-[#30D158]/14 dark:bg-[#30D158]/15 border border-[#30D158]/45 shadow-[0_0_24px_-12px_rgba(48,209,88,0.85),inset_0_1px_0_rgba(255,255,255,0.16)] cursor-default'
-                        : isShaking
-                        ? 'bg-[#FF375F]/18 border border-[#FF375F]/65 shadow-[0_0_20px_-8px_rgba(255,55,95,0.8)] cursor-pointer'
-                        : isGameOver
-                        ? 'bg-black/[0.03] dark:bg-[#10131C]/65 border border-black/[0.06] dark:border-white/[0.07] cursor-default'
-                        : 'glass-card hover:border-[#0A84FF]/55 hover:bg-[#0A84FF]/[0.06] dark:hover:bg-[#0A84FF]/[0.10] active:scale-[0.96] cursor-pointer group'
-                    }`}
-                  >
-                    {filled ? (
-                      <div className="flex flex-col items-center justify-center gap-1 w-full min-w-0">
-                        <PlayerAvatar
-                          player={
-                            GAMES_PLAYERS_BY_ID[filled.playerId] ?? {
-                              name: filled.playerName,
-                            }
-                          }
-                          size="xs"
-                        />
-                        <span className="font-display font-bold text-[11.5px] sm:text-[13px] leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] max-w-full truncate px-0.5">
-                          {filled.displaySurname}
-                        </span>
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#30D158]/20 border border-[#30D158]/35 text-[9.5px] sm:text-[10px] font-bold font-mono-num text-[#15803D] dark:text-[#4ADE80] whitespace-nowrap">
-                          {lang === 'pl'
-                            ? `Rzadkość: ${filled.rarityPct}%`
-                            : `Rarity: ${filled.rarityPct}%`}
-                        </span>
-                      </div>
-                    ) : isShaking ? (
-                      <div className="flex flex-col items-center justify-center gap-1">
-                        <X className="w-5 h-5 text-[#FF375F]" strokeWidth={2.5} aria-hidden="true" />
-                        <span className="text-[10.5px] sm:text-xs font-bold text-[#D70039] dark:text-[#FF6482]">
-                          {lang === 'pl' ? '-1 próba' : '-1 try'}
-                        </span>
-                      </div>
-                    ) : sampleAnswers.length > 0 ? (
-                      <div className="flex flex-col items-center justify-center gap-1 w-full px-0.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
-                          {lang === 'pl' ? 'Przykłady' : 'Examples'}
-                        </span>
-                        {sampleAnswers.map((p) => (
-                          <span
-                            key={p.id}
-                            className="text-[10.5px] sm:text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#E5E5EA] leading-tight truncate max-w-full"
-                          >
-                            {p.nationality.flag} {getCompactPlayerSurname(p.name)}
-                          </span>
-                        ))}
-                      </div>
-                    ) : isGameOver ? (
-                      <span className="text-xs font-medium text-[#86868B] dark:text-[#636366]">
-                        —
-                      </span>
+                  <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
+                    {row.type === 'club' ? (
+                      <ClubBadge clubId={row.value} size="md" />
+                    ) : row.type === 'nationality' ? (
+                      <NationBadge nationality={row.value} size="md" lang={lang} />
                     ) : (
-                      <span className="w-8 h-8 rounded-full bg-black/[0.045] dark:bg-white/[0.06] group-hover:bg-[#0A84FF]/18 flex items-center justify-center text-[#86868B] dark:text-[#8E8E93] group-hover:text-[#0A84FF] transition-colors">
-                        <Plus className="w-4 h-4" strokeWidth={2.2} aria-hidden="true" />
-                      </span>
+                      <TrophyBadge
+                        trophyId={row.value as GameTrophyId}
+                        size="md"
+                        lang={lang}
+                      />
                     )}
-                  </motion.button>
-                );
-              })}
-            </div>
-          ))}
+                  </span>
+                  <span className="relative z-10 text-[10.5px] sm:text-xs font-bold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
+                    {lang === 'pl' ? row.labelPl : row.labelEn}
+                  </span>
+                </div>
+
+                {/* Row's 3 Playable Collector Cells */}
+                {board.cols.map((col, c) => {
+                  const cellIdx = r * 3 + c;
+                  const filled = cells[cellIdx];
+                  const isShaking = wrongFlashCell?.idx === cellIdx;
+                  const isRarePick = Boolean(filled && filled.rarityPct <= 15);
+                  const isMidRarity = Boolean(
+                    filled && filled.rarityPct > 15 && filled.rarityPct <= 35
+                  );
+                  const isNewlySolved = newlySolvedIndices.has(cellIdx);
+                  const filledPlayer = filled
+                    ? GAMES_PLAYERS_BY_ID[filled.playerId] ?? {
+                        name: filled.playerName,
+                      }
+                    : null;
+                  const sampleAnswers =
+                    isGameOver && !filled && showSampleAnswers
+                      ? getSampleAnswersForCell(
+                          board.cellCandidates[cellIdx] ?? [],
+                          usedPlayerIds,
+                          2
+                        )
+                      : [];
+
+                  const rowLabel = lang === 'pl' ? row.labelPl : row.labelEn;
+                  const colLabel = lang === 'pl' ? col.labelPl : col.labelEn;
+
+                  return (
+                    <motion.button
+                      key={`${row.id}::${col.id}`}
+                      type="button"
+                      data-testid={`grid-cell-${cellIdx}`}
+                      disabled={isGameOver || filled !== null}
+                      onClick={() => handleOpenCell(cellIdx)}
+                      animate={
+                        isShaking
+                          ? { x: [0, -7, 7, -5, 5, -2, 2, 0] }
+                          : { x: 0 }
+                      }
+                      transition={{ duration: 0.42, ease: 'easeInOut' }}
+                      aria-label={
+                        filled
+                          ? `${rowLabel} × ${colLabel}: ${filled.playerName} (${filled.rarityPct}%)`
+                          : `${rowLabel} × ${colLabel}`
+                      }
+                      className={`relative overflow-hidden rounded-[18px] min-h-[96px] sm:min-h-[118px] p-1.5 sm:p-2.5 flex flex-col items-center justify-center text-center transition-all select-none focus-visible:outline-[#0A84FF] ${
+                        filled
+                          ? isRarePick
+                            ? 'bg-gradient-to-b from-cyan-500/18 via-emerald-500/14 to-slate-900/12 dark:from-cyan-500/20 dark:via-emerald-500/16 dark:to-[#0C1220]/90 border border-cyan-400/55 shadow-[0_0_26px_-10px_rgba(56,189,248,0.85),inset_0_1px_0_rgba(255,255,255,0.22)] cursor-default'
+                            : 'bg-gradient-to-b from-[#30D158]/18 via-[#30D158]/10 to-slate-900/8 dark:from-[#30D158]/20 dark:via-[#16A34A]/12 dark:to-[#0B1218]/90 border border-[#30D158]/48 shadow-[0_0_24px_-12px_rgba(48,209,88,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] cursor-default'
+                          : isShaking
+                          ? 'bg-[#FF375F]/18 border border-[#FF375F]/65 shadow-[0_0_20px_-8px_rgba(255,55,95,0.8)] cursor-pointer'
+                          : isGameOver
+                          ? 'bg-black/[0.03] dark:bg-[#10131C]/65 border border-black/[0.06] dark:border-white/[0.07] cursor-default'
+                          : 'glass-card hover:border-[#0A84FF]/55 hover:bg-[#0A84FF]/[0.06] dark:hover:bg-[#0A84FF]/[0.10] active:scale-[0.96] cursor-pointer group'
+                      }`}
+                    >
+                      {filled && filledPlayer ? (
+                        <div
+                          key={filled.playerId}
+                          className={`flex flex-col items-center justify-center gap-1 w-full min-w-0 ${
+                            isNewlySolved ? 'vg-grid-tile-pop' : ''
+                          }`}
+                        >
+                          {/* Collector Portrait + Crisp Flag Dot */}
+                          <div className="relative inline-flex items-center justify-center">
+                            <PlayerAvatar
+                              player={filledPlayer}
+                              size="xs"
+                              className={`sm:w-10 sm:h-10 ring-2 ${
+                                isRarePick
+                                  ? 'ring-cyan-400/75 shadow-[0_0_14px_-3px_rgba(56,189,248,0.85)]'
+                                  : 'ring-[#30D158]/60 shadow-[0_0_12px_-3px_rgba(48,209,88,0.65)]'
+                              }`}
+                            />
+                            <span className="absolute -bottom-0.5 -right-1 rounded-full ring-[1.5px] ring-white dark:ring-[#0B111C] shadow-sm">
+                              <NationBadge
+                                nationality={
+                                  'nationality' in filledPlayer && filledPlayer.nationality
+                                    ? filledPlayer.nationality
+                                    : filled.flag
+                                }
+                                size="xs"
+                                lang={lang}
+                                className="w-3.5 h-3.5"
+                              />
+                            </span>
+                          </div>
+
+                          {/* Bold Surname */}
+                          <span className="font-display font-extrabold text-[11px] sm:text-[13px] leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] max-w-full truncate px-0.5 mt-0.5">
+                            {filled.displaySurname}
+                          </span>
+
+                          {/* Glowing Rarity Collector Pill */}
+                          <span
+                            className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full border text-[8.5px] sm:text-[10px] font-extrabold font-mono-num leading-none whitespace-nowrap max-w-full truncate ${
+                              isRarePick
+                                ? 'bg-gradient-to-r from-cyan-500/25 via-sky-500/25 to-violet-500/25 border-cyan-400/60 text-cyan-800 dark:text-cyan-200 shadow-[0_0_12px_-3px_rgba(56,189,248,0.9)]'
+                                : isMidRarity
+                                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-800 dark:text-emerald-200 shadow-[0_0_10px_-4px_rgba(52,211,153,0.75)]'
+                                  : 'bg-[#30D158]/18 border-[#30D158]/35 text-[#15803D] dark:text-[#4ADE80]'
+                            }`}
+                          >
+                            {isRarePick
+                              ? `💎 ${filled.rarityPct}% ${lang === 'pl' ? 'Rzadki!' : 'Rare!'}`
+                              : isMidRarity
+                                ? `✨ ${filled.rarityPct}%`
+                                : `${filled.rarityPct}%`}
+                          </span>
+                        </div>
+                      ) : isShaking ? (
+                        <div className="flex flex-col items-center justify-center gap-1">
+                          <X className="w-5 h-5 text-[#FF375F]" strokeWidth={2.5} aria-hidden="true" />
+                          <span className="text-[10.5px] sm:text-xs font-bold text-[#D70039] dark:text-[#FF6482]">
+                            {lang === 'pl' ? '-1 próba' : '-1 try'}
+                          </span>
+                        </div>
+                      ) : sampleAnswers.length > 0 ? (
+                        <div className="flex flex-col items-center justify-center gap-1 w-full px-0.5">
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
+                            {lang === 'pl' ? 'Przykłady' : 'Examples'}
+                          </span>
+                          {sampleAnswers.map((p) => (
+                            <span
+                              key={p.id}
+                              className="text-[10.5px] sm:text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#E5E5EA] leading-tight truncate max-w-full"
+                            >
+                              {p.nationality.flag} {getCompactPlayerSurname(p.name)}
+                            </span>
+                          ))}
+                        </div>
+                      ) : isGameOver ? (
+                        <span className="text-xs font-medium text-[#86868B] dark:text-[#636366]">
+                          —
+                        </span>
+                      ) : (
+                        <span className="w-8 h-8 rounded-full bg-black/[0.045] dark:bg-white/[0.06] group-hover:bg-[#0A84FF]/18 flex items-center justify-center text-[#86868B] dark:text-[#8E8E93] group-hover:text-[#0A84FF] transition-colors">
+                          <Plus className="w-4 h-4" strokeWidth={2.2} aria-hidden="true" />
+                        </span>
+                      )}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -897,11 +999,29 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                 </p>
                 <h1
                   id={dialogTitleId}
-                  className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] truncate mt-0.5"
+                  className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] mt-1 flex flex-wrap items-center gap-1.5"
                 >
-                  {activeRow.badge} {lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}{' '}
-                  <span className="text-[#86868B] dark:text-[#636366] mx-1">×</span>{' '}
-                  {activeCol.badge} {lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}
+                  <span className="inline-flex items-center gap-1 min-w-0">
+                    {activeRow.type === 'club' ? (
+                      <ClubBadge clubId={activeRow.value} size="xs" />
+                    ) : activeRow.type === 'nationality' ? (
+                      <NationBadge nationality={activeRow.value} size="xs" lang={lang} />
+                    ) : (
+                      <TrophyBadge trophyId={activeRow.value as GameTrophyId} size="xs" lang={lang} />
+                    )}
+                    <span className="truncate">{lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}</span>
+                  </span>
+                  <span className="text-[#86868B] dark:text-[#636366]">×</span>
+                  <span className="inline-flex items-center gap-1 min-w-0">
+                    {activeCol.type === 'club' ? (
+                      <ClubBadge clubId={activeCol.value} size="xs" />
+                    ) : activeCol.type === 'nationality' ? (
+                      <NationBadge nationality={activeCol.value} size="xs" lang={lang} />
+                    ) : (
+                      <TrophyBadge trophyId={activeCol.value as GameTrophyId} size="xs" lang={lang} />
+                    )}
+                    <span className="truncate">{lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}</span>
+                  </span>
                 </h1>
               </div>
 

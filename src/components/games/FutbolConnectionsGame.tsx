@@ -20,9 +20,20 @@ import {
   getDailyConnectionsPuzzle,
   getGuessEmojiRow,
   getInitialShuffledTiles,
+  type ConnectionsDifficulty,
   type ConnectionsGroup,
   type ConnectionsPuzzle,
 } from '../../data/connectionsPuzzles';
+import {
+  GAMES_PLAYERS,
+  normalizePlayerQuery,
+  type GamePlayer,
+} from '../../data/gamesPlayers';
+import {
+  ConfettiBurst,
+  PlayerAvatar,
+  type PlayerAvatarPlayer,
+} from './ui';
 import {
   recordGameCompletion,
   shareGameResult,
@@ -51,6 +62,53 @@ interface PersistedDailyConnectionsState {
 
 const DAILY_CONNECTIONS_STORAGE_KEY = 'vg_games_connections_daily_v1';
 const MAX_LIVES = 4;
+
+// Precomputed normalized-name lookup for crisp ESPN portraits & club-tinted kits on every Connections tile
+const CONNECTIONS_PLAYER_LOOKUP: Map<string, GamePlayer> = (() => {
+  const map = new Map<string, GamePlayer>();
+  for (const player of GAMES_PLAYERS) {
+    const norm = normalizePlayerQuery(player.name);
+    if (norm && !map.has(norm)) map.set(norm, player);
+    if (player.aliases) {
+      for (const alias of player.aliases) {
+        const normAlias = normalizePlayerQuery(alias);
+        if (normAlias && !map.has(normAlias)) map.set(normAlias, player);
+      }
+    }
+  }
+  return map;
+})();
+
+function resolveConnectionsPlayerAvatar(name: string): PlayerAvatarPlayer {
+  const norm = normalizePlayerQuery(name);
+  return CONNECTIONS_PLAYER_LOOKUP.get(norm) ?? { name };
+}
+
+const METALLIC_BANNER_CLASSES: Record<
+  ConnectionsDifficulty,
+  { card: string; chip: string; glow: string }
+> = {
+  yellow: {
+    card: 'bg-gradient-to-br from-[#FDE047]/30 via-[#F59E0B]/22 to-[#B45309]/18 dark:from-[#F59E0B]/32 dark:via-[#D97706]/24 dark:to-[#451A03]/75 border-[#FBBF24]/55 text-[#78350F] dark:text-[#FEF08A] shadow-[0_12px_30px_-14px_rgba(245,158,11,0.65),inset_0_1px_0_rgba(255,255,255,0.35)]',
+    chip: 'bg-white/45 dark:bg-black/35 border-[#F59E0B]/35 text-[#78350F] dark:text-[#FEF3C7]',
+    glow: 'from-amber-300/35 via-yellow-200/10 to-transparent',
+  },
+  green: {
+    card: 'bg-gradient-to-br from-[#4ADE80]/28 via-[#10B981]/22 to-[#047857]/18 dark:from-[#10B981]/32 dark:via-[#059669]/24 dark:to-[#022C22]/75 border-[#34D399]/55 text-[#065F46] dark:text-[#A7F3D0] shadow-[0_12px_30px_-14px_rgba(16,185,129,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/45 dark:bg-black/35 border-[#10B981]/35 text-[#065F46] dark:text-[#D1FAE5]',
+    glow: 'from-emerald-300/35 via-teal-200/10 to-transparent',
+  },
+  blue: {
+    card: 'bg-gradient-to-br from-[#60A5FA]/28 via-[#0A84FF]/22 to-[#1D4ED8]/18 dark:from-[#0A84FF]/34 dark:via-[#2563EB]/24 dark:to-[#0C1D42]/80 border-[#60A5FA]/55 text-[#1E3A8A] dark:text-[#BAE6FD] shadow-[0_12px_30px_-14px_rgba(10,132,255,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/45 dark:bg-black/35 border-[#38BDF8]/35 text-[#1E3A8A] dark:text-[#E0F2FE]',
+    glow: 'from-sky-300/35 via-blue-200/10 to-transparent',
+  },
+  purple: {
+    card: 'bg-gradient-to-br from-[#D8B4FE]/30 via-[#A855F7]/22 to-[#6B21A8]/18 dark:from-[#A855F7]/34 dark:via-[#9333EA]/24 dark:to-[#2E1065]/80 border-[#C084FC]/55 text-[#581C87] dark:text-[#F3E8FF] shadow-[0_12px_30px_-14px_rgba(168,85,247,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/45 dark:bg-black/35 border-[#C084FC]/35 text-[#581C87] dark:text-[#F3E8FF]',
+    glow: 'from-fuchsia-300/35 via-purple-200/10 to-transparent',
+  },
+};
 
 function createUnlimitedSeed(): string {
   const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
@@ -579,12 +637,16 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
         </div>
       </section>
 
+      {/* Victory Confetti Burst on 4/4 win */}
+      <ConfettiBurst active={isWon} />
+
       {/* Main 4×4 Board Stage */}
       <section className="max-w-2xl mx-auto space-y-2.5">
-        {/* Solved (and End-of-Game Revealed) Group Banners */}
+        {/* Solved (and End-of-Game Revealed) Metallic Group Banners with 4 Mini Portraits */}
         <AnimatePresence initial={false}>
           {displayBanners.map(({ group, missed }) => {
             const meta = DIFFICULTY_META[group.difficulty];
+            const metallic = METALLIC_BANNER_CLASSES[group.difficulty];
             return (
               <motion.div
                 key={group.id}
@@ -593,11 +655,21 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                 data-testid={`connections-solved-banner-${group.difficulty}`}
-                className={`rounded-[18px] border px-4 py-3.5 text-center space-y-1 shadow-sm ${
-                  meta.bannerClass
+                className={`relative overflow-hidden rounded-[20px] border px-3.5 py-3.5 sm:px-4 sm:py-4 text-center space-y-2 ${
+                  metallic.card
                 } ${missed ? 'opacity-85 border-dashed' : ''}`}
               >
-                <div className="flex items-center justify-center gap-2 flex-wrap">
+                {/* Metallic specular sheen */}
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b ${metallic.glow}`}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                />
+
+                <div className="relative z-10 flex items-center justify-center gap-2 flex-wrap">
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${meta.pillClass}`}
                   >
@@ -605,25 +677,44 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                     <span>{lang === 'pl' ? meta.labelPl : meta.labelEn}</span>
                   </span>
                   {missed && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-[10px] font-bold uppercase tracking-wider">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/15 dark:bg-white/15 text-[10px] font-bold uppercase tracking-wider">
                       {lang === 'pl' ? 'Nieodgadnięte' : 'Missed'}
                     </span>
                   )}
                 </div>
 
-                <h2 className="font-display font-bold text-sm sm:text-base tracking-tight leading-snug">
+                <h2 className="relative z-10 font-display font-extrabold text-sm sm:text-base tracking-tight leading-snug">
                   {lang === 'pl' ? group.titlePl : group.titleEn}
                 </h2>
 
-                <p className="text-xs sm:text-[13px] font-semibold opacity-90 leading-relaxed">
-                  {group.players.join(' · ')}
-                </p>
+                {/* All 4 Mini Portraits inside the Metallic Solved Banner */}
+                <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
+                  {group.players.map((playerName) => {
+                    const { main } = splitTileDisplayName(playerName);
+                    return (
+                      <div
+                        key={playerName}
+                        title={playerName}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 min-w-0 backdrop-blur-sm ${metallic.chip}`}
+                      >
+                        <PlayerAvatar
+                          player={resolveConnectionsPlayerAvatar(playerName)}
+                          size="xs"
+                          className="w-6 h-6 sm:w-7 sm:h-7 ring-1 ring-white/45 shrink-0"
+                        />
+                        <span className="font-display font-bold text-[11px] sm:text-xs leading-tight truncate">
+                          {main}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </motion.div>
             );
           })}
         </AnimatePresence>
 
-        {/* Remaining Unsolved 4-Column Tile Grid */}
+        {/* Remaining Unsolved 4-Column Portrait Tile Grid (crisp 375px mobile fit) */}
         {!isGameOver && remainingTiles.length > 0 && (
           <div
             data-testid="connections-tile-grid"
@@ -633,6 +724,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               const isSelected = selectedPlayers.includes(playerName);
               const isShaking = Boolean(shakeState?.players.has(playerName));
               const { top, main } = splitTileDisplayName(playerName);
+              const avatarPlayer = resolveConnectionsPlayerAvatar(playerName);
 
               return (
                 <motion.button
@@ -648,28 +740,39 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                       : { x: 0 }
                   }
                   transition={{ duration: 0.42, ease: 'easeInOut' }}
-                  className={`min-h-[68px] sm:min-h-[78px] px-1.5 py-2 sm:px-2.5 rounded-[14px] sm:rounded-[16px] flex flex-col items-center justify-center text-center select-none transition-colors cursor-pointer active:scale-[0.96] focus-visible:outline-[#0A84FF] ${
+                  className={`min-h-[82px] sm:min-h-[96px] px-1 py-2 sm:px-2 sm:py-2.5 rounded-[14px] sm:rounded-[16px] flex flex-col items-center justify-center gap-1 sm:gap-1.5 text-center select-none transition-colors cursor-pointer active:scale-[0.96] focus-visible:outline-[#0A84FF] ${
                     isShaking
                       ? 'bg-[#FF375F]/20 border border-[#FF375F]/60 text-[#D70039] dark:text-[#FF8DA1]'
                       : isSelected
-                      ? 'bg-[#0A84FF] border border-[#5AC8FA]/60 text-white shadow-[0_10px_24px_-10px_rgba(10,132,255,0.85),inset_0_1px_0_rgba(255,255,255,0.3)]'
+                      ? 'bg-[#0A84FF] border border-[#5AC8FA]/70 text-white shadow-[0_10px_24px_-10px_rgba(10,132,255,0.85),inset_0_1px_0_rgba(255,255,255,0.3)]'
                       : 'glass-card hover:border-black/20 dark:hover:border-white/22 text-[#1D1D1F] dark:text-[#F5F5F7]'
                   }`}
                 >
-                  {top && (
-                    <span
-                      className={`text-[9.5px] sm:text-[11px] font-medium leading-tight max-w-full truncate ${
-                        isSelected
-                          ? 'text-white/80'
-                          : 'text-[#6E6E73] dark:text-[#A1A1AA]'
-                      }`}
-                    >
-                      {top}
+                  <PlayerAvatar
+                    player={avatarPlayer}
+                    size="xs"
+                    className={
+                      isSelected
+                        ? 'ring-2 ring-white/85 shadow-md'
+                        : 'ring-1 ring-black/10 dark:ring-white/18'
+                    }
+                  />
+                  <div className="w-full min-w-0 flex flex-col items-center">
+                    {top && (
+                      <span
+                        className={`hidden sm:block text-[10px] font-medium leading-tight max-w-full truncate ${
+                          isSelected
+                            ? 'text-white/80'
+                            : 'text-[#6E6E73] dark:text-[#A1A1AA]'
+                        }`}
+                      >
+                        {top}
+                      </span>
+                    )}
+                    <span className="font-display font-extrabold text-[10.5px] sm:text-[13px] leading-[1.12] break-words w-full line-clamp-2 px-0.5">
+                      {main}
                     </span>
-                  )}
-                  <span className="font-display font-bold text-[11px] sm:text-[13.5px] leading-[1.15] break-words w-full">
-                    {main}
-                  </span>
+                  </div>
                 </motion.button>
               );
             })}

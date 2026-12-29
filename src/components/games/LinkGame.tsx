@@ -41,6 +41,7 @@ import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
 import {
   ClubBadge,
+  ConfettiBurst,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
@@ -1051,6 +1052,7 @@ export const LinkGame = memo(function LinkGame({
 
   return (
     <div className="space-y-5" data-testid="link-game">
+      <ConfettiBurst active={isWon} />
       {/* Top Apple Sports Obsidian Header + Mode Switcher */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
         <div

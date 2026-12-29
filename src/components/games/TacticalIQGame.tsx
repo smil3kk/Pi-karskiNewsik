@@ -43,6 +43,7 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 type TacticalMode = 'daily' | 'unlimited';
 
@@ -1493,6 +1494,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
 
   return (
     <div className="space-y-4 sm:space-y-5" data-testid="tactical-iq-game">
+      <ConfettiBurst active={isFinished && correctCount >= 3} />
       {/* Compact Header Card: Title, Exclusive Badge, Mode Toggle & 5-Round Progress */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
         <div

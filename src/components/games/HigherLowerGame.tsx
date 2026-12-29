@@ -30,6 +30,7 @@ import {
   type HigherLowerChoice,
   type HigherLowerMetric,
 } from './higherLowerEngine';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface HigherLowerGameProps {
   lang: Language;
@@ -213,6 +214,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
 
   return (
     <div className="space-y-5" data-testid="higher-lower-game">
+      <ConfettiBurst active={phase === 'gameover' && score >= 1} />
       {/* Top Header & Goals / Caps Switcher */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

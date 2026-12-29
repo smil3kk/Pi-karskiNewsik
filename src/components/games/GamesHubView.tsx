@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -24,7 +24,6 @@ import {
   Sparkles,
   Star,
   Timer,
-  Trophy,
   Users,
   Zap,
 } from 'lucide-react';
@@ -48,6 +47,8 @@ import {
   type GameId,
   type GamesStatsState,
 } from '../../utils/gamesEngine';
+
+import { GameCardArtwork } from './ui/GameCardArtwork';
 
 // Lazy-loaded 6 Classic Games — keeps GamesHubView lightweight and gamesPlayers.ts in its own shared lazy chunk
 const FutbolGridGame = lazy(() =>
@@ -112,6 +113,10 @@ interface GameSectionMeta {
   subtitleEn: string;
   badgePl?: string;
   badgeEn?: string;
+  glowHex: string;
+  cardGlowClass: string;
+  headerAccentDotClass: string;
+  sectionBadgeClass: string;
 }
 
 const GAME_SECTIONS: readonly GameSectionMeta[] = [
@@ -121,13 +126,25 @@ const GAME_SECTIONS: readonly GameSectionMeta[] = [
     titleEn: 'Football Classics',
     subtitlePl: '6 codziennych trybów z resetem o północy (CET/CEST)',
     subtitleEn: '6 daily challenges resetting at midnight (CET/CEST)',
+    glowHex: '#10B981',
+    cardGlowClass:
+      'hover:border-emerald-400/45 dark:border-emerald-400/[0.14] dark:hover:border-emerald-400/45 hover:shadow-[0_14px_34px_-16px_rgba(16,185,129,0.5)]',
+    headerAccentDotClass: 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]',
+    sectionBadgeClass:
+      'bg-emerald-500/14 border-emerald-400/35 text-emerald-700 dark:text-emerald-300',
   },
   {
     id: 'new_modes',
-    titlePl: 'Nowe Tryby',
+    titlePl: 'Nowe Wyzwania',
     titleEn: 'New Challenges',
     subtitlePl: 'Top 10, Legacy, Link i SquadSlice — świeża dawka wyzwań',
     subtitleEn: 'Top 10, Legacy, Link & SquadSlice — fresh football modes',
+    glowHex: '#38BDF8',
+    cardGlowClass:
+      'hover:border-sky-400/45 dark:border-sky-400/[0.14] dark:hover:border-sky-400/45 hover:shadow-[0_14px_34px_-16px_rgba(56,189,248,0.5)]',
+    headerAccentDotClass: 'bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.9)]',
+    sectionBadgeClass:
+      'bg-sky-500/14 border-sky-400/35 text-sky-700 dark:text-sky-300',
   },
   {
     id: 'exclusives',
@@ -135,8 +152,15 @@ const GAME_SECTIONS: readonly GameSectionMeta[] = [
     titleEn: 'VeloGoal Originals',
     subtitlePl: 'Taktyka, fotograficzna pamięć składów i zagadki stadionowe',
     subtitleEn: 'Tactics, flash-recall lineups & iconic stadium mysteries',
-    badgePl: '⭐ EXCLUSIVE',
-    badgeEn: '⭐ EXCLUSIVE',
+    badgePl: '⭐ TYLKO NA VELOGOAL',
+    badgeEn: '⭐ ONLY ON VELOGOAL',
+    glowHex: '#A855F7',
+    cardGlowClass:
+      'border-violet-400/28 dark:border-violet-400/25 hover:border-amber-400/55 dark:hover:border-amber-300/55 shadow-[0_10px_28px_-18px_rgba(168,85,247,0.55)] hover:shadow-[0_16px_38px_-16px_rgba(245,158,11,0.5)]',
+    headerAccentDotClass:
+      'bg-gradient-to-tr from-violet-500 to-amber-400 shadow-[0_0_12px_rgba(192,132,252,0.95)]',
+    sectionBadgeClass:
+      'bg-gradient-to-r from-violet-500/20 via-fuchsia-500/16 to-amber-400/20 border-amber-400/45 text-amber-800 dark:text-amber-200 shadow-[0_0_16px_-8px_rgba(168,85,247,0.75)]',
   },
 ] as const;
 
@@ -370,6 +394,7 @@ export const GamesHubView = memo(function GamesHubView({
   );
   const [activeGameId, setActiveGameId] = useState<GameId | null>(null);
   const [activeFilter, setActiveFilter] = useState<HubFilterId>('all');
+  const ringUid = useId().replace(/:/g, '');
 
   // Live 1s countdown to Europe/Warsaw midnight reset (auto-pauses when tab hidden)
   useEffect(() => {
@@ -516,8 +541,8 @@ export const GamesHubView = memo(function GamesHubView({
 
           <div className="flex items-center gap-2 min-w-0">
             {activeGame.isExclusive && (
-              <span className="hidden xs:inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685] text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
-                ⭐ EXCLUSIVE
+              <span className="hidden xs:inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-violet-500/20 via-fuchsia-500/16 to-amber-400/20 border border-amber-400/45 text-amber-800 dark:text-amber-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+                {lang === 'pl' ? '⭐ TYLKO NA VELOGOAL' : '⭐ ONLY ON VELOGOAL'}
               </span>
             )}
             {isCompleted && (
@@ -691,16 +716,18 @@ export const GamesHubView = memo(function GamesHubView({
             </div>
           </div>
 
-          {/* Mini-Profile Compact 4-Stat Strip */}
+          {/* Mini-Profile Compact 4-Stat Strip: Streak Flame + Circular Daily Progress Ring SVG (X/13) */}
           <div
             data-testid="games-mini-profile"
             className="grid grid-cols-2 sm:grid-cols-4 gap-2"
           >
             <div
               data-testid="games-streak-badge"
-              className="rounded-2xl px-3 py-2.5 bg-[#FFB340]/10 dark:bg-[#FFB340]/12 border border-[#FFB340]/28 flex items-center gap-2.5"
+              className="rounded-2xl px-3 py-2.5 bg-gradient-to-br from-[#FFB340]/14 to-[#FF9500]/6 dark:from-[#FFB340]/16 dark:to-[#FF9500]/8 border border-[#FFB340]/32 flex items-center gap-2.5"
             >
-              <Flame className="w-4 h-4 text-[#FFB340] shrink-0" aria-hidden="true" />
+              <span className="w-10 h-10 rounded-xl bg-[#FFB340]/18 border border-[#FFB340]/35 flex items-center justify-center shrink-0 shadow-[0_0_16px_-6px_rgba(255,179,64,0.85)]">
+                <Flame className="w-5 h-5 text-[#FFB340]" aria-hidden="true" />
+              </span>
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[#92400E] dark:text-[#FFD685] truncate">
                   {lang === 'pl' ? 'Seria dni' : 'Day streak'}
@@ -711,17 +738,86 @@ export const GamesHubView = memo(function GamesHubView({
               </div>
             </div>
 
-            <div className="rounded-2xl px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5">
-              <Trophy className="w-4 h-4 text-[#30D158] shrink-0" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                  {lang === 'pl' ? 'Ukończone gry' : 'Completed'}
-                </p>
-                <p className="font-mono-num text-sm font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  {stats.totalPlayed}
-                </p>
-              </div>
-            </div>
+            {/* Circular Daily Progress Ring SVG (X / 13) right next to Streak flame */}
+            {(() => {
+              const r = 17;
+              const circ = 2 * Math.PI * r;
+              const offset = circ * (1 - completedTodayCount / TOTAL_DAILY_GAMES);
+              const allDone = completedTodayCount >= TOTAL_DAILY_GAMES;
+              const gradId = `daily-ring-${ringUid}`;
+              return (
+                <div
+                  data-testid="games-daily-progress-ring"
+                  className="rounded-2xl px-3 py-2 bg-gradient-to-br from-emerald-500/10 via-sky-500/8 to-transparent dark:from-emerald-500/14 dark:via-sky-500/10 dark:to-transparent border border-emerald-500/25 dark:border-sky-400/25 flex items-center gap-2.5"
+                >
+                  <div className="relative w-11 h-11 shrink-0 grid place-items-center">
+                    <progress
+                      className="sr-only"
+                      value={completedTodayCount}
+                      max={TOTAL_DAILY_GAMES}
+                      aria-label={
+                        lang === 'pl'
+                          ? `Dzisiejszy postęp: ${completedTodayCount} z ${TOTAL_DAILY_GAMES} gier`
+                          : `Daily progress: ${completedTodayCount} of ${TOTAL_DAILY_GAMES} games`
+                      }
+                      aria-valuetext={`${completedTodayCount}/${TOTAL_DAILY_GAMES}`}
+                    />
+                    <svg
+                      viewBox="0 0 44 44"
+                      width={44}
+                      height={44}
+                      className="w-11 h-11 -rotate-90 block"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor={allDone ? '#30D158' : '#38BDF8'} />
+                          <stop offset="100%" stopColor={allDone ? '#34D399' : '#30D158'} />
+                        </linearGradient>
+                      </defs>
+                      <circle
+                        cx="22"
+                        cy="22"
+                        r={r}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3.8"
+                        className="text-black/[0.08] dark:text-white/[0.12]"
+                      />
+                      <circle
+                        cx="22"
+                        cy="22"
+                        r={r}
+                        fill="none"
+                        stroke={`url(#${gradId})`}
+                        strokeWidth="3.8"
+                        strokeLinecap="round"
+                        strokeDasharray={circ}
+                        strokeDashoffset={offset}
+                        className="motion-safe:transition-[stroke-dashoffset] motion-safe:duration-700 motion-safe:ease-out"
+                      />
+                    </svg>
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 flex items-center justify-center font-mono-num text-[10px] font-black tracking-tighter text-[#1D1D1F] dark:text-[#F5F5F7]"
+                    >
+                      {completedTodayCount}/{TOTAL_DAILY_GAMES}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 truncate">
+                      {lang === 'pl' ? 'Cel dnia' : 'Daily goal'}
+                    </p>
+                    <p className="font-mono-num text-xs sm:text-[13px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                      {completedTodayCount}/{TOTAL_DAILY_GAMES}{' '}
+                      <span className="text-[10px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
+                        · {stats.totalPlayed} {lang === 'pl' ? 'gier' : 'tot'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="rounded-2xl px-3 py-2.5 bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5">
               <Star className="w-4 h-4 text-[#FF375F] shrink-0" aria-hidden="true" />
@@ -883,7 +979,13 @@ export const GamesHubView = memo(function GamesHubView({
               }}
               className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all inline-flex items-center gap-1.5 border cursor-pointer shrink-0 ${
                 selected
-                  ? 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_6px_18px_-8px_rgba(10,132,255,0.85)]'
+                  ? tab.id === 'classics'
+                    ? 'bg-emerald-500 text-[#04130B] border-emerald-400 shadow-[0_6px_18px_-8px_rgba(16,185,129,0.85)]'
+                    : tab.id === 'new_modes'
+                      ? 'bg-sky-500 text-white border-sky-400 shadow-[0_6px_18px_-8px_rgba(14,165,233,0.85)]'
+                      : tab.id === 'exclusives'
+                        ? 'bg-gradient-to-r from-violet-600 to-amber-500 text-white border-amber-300/60 shadow-[0_6px_18px_-8px_rgba(168,85,247,0.85)]'
+                        : 'bg-[#0A84FF] text-white border-[#0A84FF] shadow-[0_6px_18px_-8px_rgba(10,132,255,0.85)]'
                   : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.10] text-[#515154] dark:text-[#A1A1AA] border-black/[0.06] dark:border-white/[0.09]'
               }`}
             >
@@ -891,7 +993,9 @@ export const GamesHubView = memo(function GamesHubView({
               <span
                 className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
                   selected
-                    ? 'bg-white/20 text-white'
+                    ? tab.id === 'classics'
+                      ? 'bg-black/15 text-[#04130B]'
+                      : 'bg-white/20 text-white'
                     : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#8E8E93]'
                 }`}
               >
@@ -902,8 +1006,8 @@ export const GamesHubView = memo(function GamesHubView({
         })}
       </div>
 
-      {/* 3 Clean Scannable Game Sections (13 games total) */}
-      <div className="space-y-7">
+      {/* 3 Visual Arcade Sections with Category Glows & Illustrated Dark-Glass Cover Cards (13 games) */}
+      <div className="space-y-8">
         {visibleSections.map((section) => {
           const sectionGames = GAME_CATALOG.filter((g) => g.section === section.id);
           return (
@@ -911,26 +1015,34 @@ export const GamesHubView = memo(function GamesHubView({
               key={section.id}
               data-testid={`games-section-${section.id}`}
               aria-label={lang === 'pl' ? section.titlePl : section.titleEn}
-              className="space-y-3"
+              className="space-y-3.5 relative"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${section.headerAccentDotClass}`}
+                      aria-hidden="true"
+                    />
                     <h2 className="font-display font-bold text-base sm:text-lg text-[#1D1D1F] dark:text-[#F5F5F7]">
                       {lang === 'pl' ? section.titlePl : section.titleEn}
                     </h2>
                     {section.badgePl && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685] text-[10px] font-extrabold uppercase tracking-wider">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold uppercase tracking-wider ${section.sectionBadgeClass}`}
+                      >
                         {lang === 'pl' ? section.badgePl : section.badgeEn}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
+                  <p className="text-xs text-[#6E6E73] dark:text-[#8E8E93] mt-0.5 pl-4">
                     {lang === 'pl' ? section.subtitlePl : section.subtitleEn}
                   </p>
                 </div>
 
-                <span className="font-mono-num text-[11px] font-bold text-[#6E6E73] dark:text-[#8E8E93]">
+                <span
+                  className={`font-mono-num text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${section.sectionBadgeClass}`}
+                >
                   {sectionGames.length}{' '}
                   {lang === 'pl'
                     ? sectionGames.length === 1
@@ -954,91 +1066,116 @@ export const GamesHubView = memo(function GamesHubView({
                       type="button"
                       data-testid={`game-card-${game.id}`}
                       onClick={() => handleOpenGame(game.id)}
-                      className={`group text-left glass-card card-interactive rounded-[22px] p-4 sm:p-5 relative overflow-hidden flex items-start gap-4 cursor-pointer focus-visible:outline-[#0A84FF] ${
+                      className={`group text-left glass-card card-interactive rounded-[22px] p-0 relative overflow-hidden flex flex-col cursor-pointer transition-all duration-200 focus-visible:outline-[#0A84FF] ${
+                        section.cardGlowClass
+                      } ${
                         completed
-                          ? 'ring-1 ring-[#30D158]/35 dark:ring-[#30D158]/30'
+                          ? 'ring-1 ring-[#30D158]/45 dark:ring-[#30D158]/40'
                           : ''
                       }`}
                     >
-                      {/* Subtle corner glow matching each game's signature color */}
-                      <span
-                        className="pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full blur-2xl opacity-0 group-hover:opacity-25 transition-opacity duration-300"
-                        style={{ backgroundColor: game.accentHex }}
-                        aria-hidden="true"
-                      />
+                      {/* Illustrated Dark-Glass SVG Arcade Cover Banner */}
+                      <div className="relative h-[94px] sm:h-[106px] w-full overflow-hidden border-b border-black/[0.06] dark:border-white/[0.08] bg-[#0B0F1A]">
+                        <div className="w-full h-full motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.04]">
+                          <GameCardArtwork
+                            gameId={game.id}
+                            accentHex={game.accentHex}
+                          />
+                        </div>
 
-                      <div
-                        className={`w-12 h-12 rounded-2xl border ${game.accentBgClass} ${game.accentBorderClass} flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105`}
-                      >
-                        <Icon
-                          className={`w-6 h-6 ${game.accentTextClass}`}
-                          strokeWidth={2}
+                        {/* Ambient Category Vignette & Bottom Fade */}
+                        <div
+                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A0D16]/85 via-transparent to-black/25"
                           aria-hidden="true"
                         />
-                      </div>
+                        <span
+                          className="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full blur-2xl opacity-25 group-hover:opacity-45 transition-opacity duration-300"
+                          style={{ backgroundColor: section.glowHex }}
+                          aria-hidden="true"
+                        />
 
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
+                        {/* Top Floating Pills inside Banner */}
+                        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-semibold tracking-wide uppercase">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/90 text-[10px] font-bold tracking-wide uppercase">
                               {lang === 'pl' ? game.tagPl : game.tagEn}
                             </span>
                             {game.isExclusive && (
                               <span
                                 data-testid={`game-exclusive-pill-${game.id}`}
-                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/40 text-[#92400E] dark:text-[#FFD685] text-[10px] font-extrabold tracking-wide uppercase"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-violet-600/85 via-fuchsia-600/80 to-amber-500/85 backdrop-blur-md border border-amber-300/60 text-white text-[9.5px] font-extrabold tracking-wide uppercase shadow-[0_2px_12px_-2px_rgba(168,85,247,0.8)]"
                               >
-                                ⭐ EXCLUSIVE
+                                {lang === 'pl' ? '⭐ TYLKO NA VELOGOAL' : '⭐ ONLY ON VELOGOAL'}
                               </span>
                             )}
                             {game.isComingSoon && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.10] text-[#6E6E73] dark:text-[#A1A1AA] text-[10px] font-semibold">
-                                <Sparkles className="w-2.5 h-2.5 text-[#0A84FF]" aria-hidden="true" />
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white/80 text-[10px] font-semibold">
+                                <Sparkles className="w-2.5 h-2.5 text-[#5AC8FA]" aria-hidden="true" />
                                 <span>{lang === 'pl' ? 'Wkrótce' : 'Soon'}</span>
                               </span>
                             )}
                           </div>
 
-                          {completed ? (
+                          {completed && (
                             <span
                               data-testid={`game-completed-badge-${game.id}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#30D158]/16 border border-[#30D158]/38 text-[#1D9A43] dark:text-[#30D158] text-[11px] font-bold whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#30D158]/25 backdrop-blur-md border border-[#30D158]/55 text-[#86EFAC] text-[10px] font-extrabold whitespace-nowrap shadow-[0_2px_10px_-2px_rgba(48,209,88,0.65)]"
                             >
-                              <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
+                              <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
                               <span>
-                                {lang === 'pl' ? 'Ukończono dziś' : 'Completed today'}
+                                {lang === 'pl' ? 'Ukończono' : 'Done'}
                               </span>
                             </span>
-                          ) : (
-                            <ChevronRight
-                              className="w-4 h-4 text-[#86868B] dark:text-[#636366] group-hover:text-[#0A84FF] group-hover:translate-x-0.5 transition-all shrink-0"
-                              aria-hidden="true"
-                            />
                           )}
                         </div>
+                      </div>
 
-                        <h3 className="font-display font-bold text-base sm:text-[17px] leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0071E3] dark:group-hover:text-white transition-colors">
-                          {lang === 'pl' ? game.titlePl : game.titleEn}
-                        </h3>
+                      {/* Card Content Footer */}
+                      <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                        <div className="flex items-start gap-3">
+                          <div
+                            className={`w-9 h-9 rounded-xl border ${game.accentBgClass} ${game.accentBorderClass} flex items-center justify-center shrink-0 mt-0.5 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:scale-105`}
+                          >
+                            <Icon
+                              className={`w-4.5 h-4.5 ${game.accentTextClass}`}
+                              strokeWidth={2.1}
+                              aria-hidden="true"
+                            />
+                          </div>
 
-                        <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] leading-relaxed">
-                          {lang === 'pl' ? game.subtitlePl : game.subtitleEn}
-                        </p>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="font-display font-bold text-[15px] sm:text-base leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0071E3] dark:group-hover:text-white transition-colors truncate">
+                                {lang === 'pl' ? game.titlePl : game.titleEn}
+                              </h3>
+                              <ChevronRight
+                                className="w-4 h-4 text-[#86868B] dark:text-[#636366] group-hover:text-[#0A84FF] motion-safe:group-hover:translate-x-0.5 transition-all shrink-0"
+                                aria-hidden="true"
+                              />
+                            </div>
+
+                            <p className="text-xs text-[#515154] dark:text-[#A1A1AA] leading-relaxed mt-0.5 line-clamp-2">
+                              {lang === 'pl' ? game.subtitlePl : game.subtitleEn}
+                            </p>
+                          </div>
+                        </div>
 
                         {lifetime.played > 0 && (
-                          <p className="pt-1 font-mono-num text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93]">
-                            {game.id === 'higher_lower' || game.id === 'sprint'
-                              ? lang === 'pl'
-                                ? `Rekord: ${lifetime.bestScore} pkt · Gier: ${lifetime.played}`
-                                : `Best: ${lifetime.bestScore} pts · Played: ${lifetime.played}`
-                              : lang === 'pl'
-                              ? `Wygrane: ${lifetime.wins}/${lifetime.played}${
-                                  lifetime.bestScore > 0 ? ` · Rekord: ${lifetime.bestScore}` : ''
-                                }`
-                              : `Wins: ${lifetime.wins}/${lifetime.played}${
-                                  lifetime.bestScore > 0 ? ` · Best: ${lifetime.bestScore}` : ''
-                                }`}
-                          </p>
+                          <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-2">
+                            <p className="font-mono-num text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                              {game.id === 'higher_lower' || game.id === 'sprint'
+                                ? lang === 'pl'
+                                  ? `Rekord: ${lifetime.bestScore} pkt · Gier: ${lifetime.played}`
+                                  : `Best: ${lifetime.bestScore} pts · Played: ${lifetime.played}`
+                                : lang === 'pl'
+                                ? `Wygrane: ${lifetime.wins}/${lifetime.played}${
+                                    lifetime.bestScore > 0 ? ` · Rekord: ${lifetime.bestScore}` : ''
+                                  }`
+                                : `Wins: ${lifetime.wins}/${lifetime.played}${
+                                    lifetime.bestScore > 0 ? ` · Best: ${lifetime.bestScore}` : ''
+                                  }`}
+                            </p>
+                          </div>
                         )}
                       </div>
                     </button>

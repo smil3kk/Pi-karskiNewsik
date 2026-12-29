@@ -44,7 +44,7 @@ import {
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
-import { PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
+import { ConfettiBurst, PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
 
 export interface LazyGameComponentProps {
   lang: Language;
@@ -1040,6 +1040,7 @@ export const Top10Game = memo(function Top10Game({
 
   return (
     <div className="space-y-4 sm:space-y-5" data-testid="top10-game">
+      <ConfettiBurst active={isWon} />
       {/* Top Mode Toggle & Controls Header */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
         <div

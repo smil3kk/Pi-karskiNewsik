@@ -46,6 +46,7 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 // ============================================================================
 // TYPES & CONSTANTS
@@ -806,6 +807,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       className="space-y-4 sm:space-y-5 pb-6"
       data-testid="stadium-detective-game"
     >
+      <ConfettiBurst active={isWon} />
       {/* Sleek Apple Obsidian Header + Daily / Unlimited Toggle */}
       <section className="max-w-3xl mx-auto glass-card rounded-[26px] p-4 sm:p-5 space-y-3.5 relative overflow-hidden">
         <div

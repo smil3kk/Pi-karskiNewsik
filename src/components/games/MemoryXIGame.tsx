@@ -43,6 +43,7 @@ import {
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 // ============================================================================
 // TYPES & CONSTANTS
@@ -1086,6 +1087,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
 
   return (
     <div className="space-y-4 sm:space-y-5" data-testid="memory-xi-game">
+      <ConfettiBurst active={phase === 'summary' && recalledCount === TOTAL_PLAYERS} />
       {/* Scoped compositor-only 3D flip & reduced-motion styles */}
       <style>{`
         .vg-mem-flip-scene {

@@ -26,6 +26,7 @@ import {
   SPRINT_DURATION_SEC,
   type SprintQuestion,
 } from './footballSprintEngine';
+import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface FootballSprintGameProps {
   lang: Language;
@@ -186,6 +187,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
 
   return (
     <div className="space-y-5" data-testid="football-sprint-game">
+      <ConfettiBurst active={phase === 'finished' && score > 0} />
       {/* Top Compact Header */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -49,6 +49,7 @@ import type { LazyGameComponentProps } from './Top10Game';
 import {
   ClubBadge,
   NationBadge,
+  ConfettiBurst,
   PlayerAvatar,
   PlayerSearchInput,
   TrophyBadge,
@@ -666,6 +667,7 @@ export const LegacyGame = memo(function LegacyGame({
 
   return (
     <div className="space-y-5" data-testid="legacy-game">
+      <ConfettiBurst active={isWon} />
       {/* Top Header, Mode Switcher & 6-Attempt Progress Strip */}
       <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
         <div
