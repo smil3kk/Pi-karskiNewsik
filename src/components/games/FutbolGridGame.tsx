@@ -30,6 +30,8 @@ import {
 import {
   ClubBadge,
   ConfettiBurst,
+  getLeagueAmbientHex,
+  LeagueBadge,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
@@ -38,17 +40,21 @@ import {
   resolveNationVisual,
 } from './ui';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import {
   buildGridShareText,
   computePickRarityPct,
+  explainGridMismatch,
   formatDateKeyPolish,
   generateFutbolGridBoard,
   getCompactPlayerSurname,
+  getGridGuessBudget,
   getSampleAnswersForCell,
   type FilledGridCell,
   type FutbolGridBoard,
@@ -58,6 +64,8 @@ import {
 export interface FutbolGridGameProps {
   lang: Language;
   todayKey: string;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -67,6 +75,7 @@ type GuessBudget = 9 | 12;
 
 interface PersistedDailyGridState {
   dateKey: string;
+  difficulty?: GameDifficulty;
   guessBudget: GuessBudget;
   guessesUsed: number;
   cells: (FilledGridCell | null)[];
@@ -74,15 +83,22 @@ interface PersistedDailyGridState {
   recordedCompletion: boolean;
 }
 
-const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v1';
+const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v2';
+
+function getDailyGridStorageKey(difficulty: GameDifficulty): string {
+  return `${DAILY_GRID_STORAGE_KEY}_${difficulty}`;
+}
 
 function createEmptyCells(): (FilledGridCell | null)[] {
   return Array.from({ length: 9 }, () => null);
 }
 
-function readPersistedDailyGrid(todayKey: string): PersistedDailyGridState | null {
+function readPersistedDailyGrid(
+  todayKey: string,
+  difficulty: GameDifficulty
+): PersistedDailyGridState | null {
   const raw = safeGetJson<Partial<PersistedDailyGridState> | null>(
-    DAILY_GRID_STORAGE_KEY,
+    getDailyGridStorageKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || !Array.isArray(raw.cells) || raw.cells.length !== 9) {
@@ -90,7 +106,8 @@ function readPersistedDailyGrid(todayKey: string): PersistedDailyGridState | nul
   }
   return {
     dateKey: todayKey,
-    guessBudget: raw.guessBudget === 12 ? 12 : 9,
+    difficulty,
+    guessBudget: raw.guessBudget === 12 ? 12 : getGridGuessBudget(difficulty),
     guessesUsed:
       typeof raw.guessesUsed === 'number' && Number.isFinite(raw.guessesUsed)
         ? Math.max(0, Math.floor(raw.guessesUsed))
@@ -110,6 +127,9 @@ function getCriterionAmbientHex(criterion: GridCriterion): string {
   if (criterion.type === 'club') {
     return resolveGameClubVisual(criterion.value).primaryColor;
   }
+  if (criterion.type === 'league') {
+    return getLeagueAmbientHex(criterion.value);
+  }
   if (criterion.type === 'nationality') {
     return resolveNationVisual(criterion.value).primaryColor;
   }
@@ -122,19 +142,24 @@ function getCriterionAmbientHex(criterion: GridCriterion): string {
 export const FutbolGridGame = memo(function FutbolGridGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: FutbolGridGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const [mode, setMode] = useState<GridMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
     createUnlimitedSeed()
   );
 
-  // Restore today's daily state if user already started/finished it
-  const initialDaily = useMemo(() => readPersistedDailyGrid(todayKey), [todayKey]);
+  // Restore today's daily state for the active difficulty
+  const initialDaily = useMemo(
+    () => readPersistedDailyGrid(todayKey, difficulty),
+    [todayKey, difficulty]
+  );
 
   const [guessBudget, setGuessBudget] = useState<GuessBudget>(
-    () => initialDaily?.guessBudget ?? 9
+    () => initialDaily?.guessBudget ?? getGridGuessBudget(difficulty)
   );
   const [guessesUsed, setGuessesUsed] = useState<number>(
     () => initialDaily?.guessesUsed ?? 0
@@ -155,6 +180,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     idx: number;
     nonce: number;
   } | null>(null);
+  const [mismatchMessage, setMismatchMessage] = useState<string | null>(null);
   const [showSampleAnswers, setShowSampleAnswers] = useState<boolean>(false);
   const [newlySolvedIndices, setNewlySolvedIndices] = useState<Set<number>>(
     () => new Set()
@@ -164,30 +190,40 @@ export const FutbolGridGame = memo(function FutbolGridGame({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const dialogTitleId = useId();
 
-  // Active deterministic 3×3 board
+  // Active deterministic 3×3 board for current seed & difficulty
   const activeSeed = mode === 'daily' ? `${todayKey}:grid` : unlimitedSeed;
   const board: FutbolGridBoard = useMemo(
-    () => generateFutbolGridBoard(activeSeed),
-    [activeSeed]
+    () => generateFutbolGridBoard(activeSeed, difficulty),
+    [activeSeed, difficulty]
   );
 
-  // Reset daily state cleanly if Warsaw date rolls over while component is mounted
-  const prevTodayKeyRef = useRef(todayKey);
+  // Reset / reload cleanly if Warsaw date rolls over OR difficulty changes
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const stateKey = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== stateKey) {
+      prevStateKeyRef.current = stateKey;
+      setShowSampleAnswers(false);
+      setSelectedCellIdx(null);
+      setWrongFlashCell(null);
+      setMismatchMessage(null);
+      setNewlySolvedIndices(new Set());
       if (mode === 'daily') {
-        const fresh = readPersistedDailyGrid(todayKey);
-        setGuessBudget(fresh?.guessBudget ?? 9);
+        const fresh = readPersistedDailyGrid(todayKey, difficulty);
+        setGuessBudget(fresh?.guessBudget ?? getGridGuessBudget(difficulty));
         setGuessesUsed(fresh?.guessesUsed ?? 0);
         setCells(fresh?.cells ?? createEmptyCells());
         setGaveUp(fresh?.gaveUp ?? false);
         setRecordedCompletion(fresh?.recordedCompletion ?? false);
-        setShowSampleAnswers(false);
-        setSelectedCellIdx(null);
+      } else {
+        setGuessBudget(getGridGuessBudget(difficulty));
+        setGuessesUsed(0);
+        setCells(createEmptyCells());
+        setGaveUp(false);
+        setRecordedCompletion(false);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const solvedCount = useMemo(
     () => cells.filter(Boolean).length,
@@ -227,8 +263,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_GRID_STORAGE_KEY, {
+    safeSetJson(getDailyGridStorageKey(difficulty), {
       dateKey: todayKey,
+      difficulty,
       guessBudget,
       guessesUsed,
       cells,
@@ -238,6 +275,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
   }, [
     mode,
     todayKey,
+    difficulty,
     guessBudget,
     guessesUsed,
     cells,
@@ -354,6 +392,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
 
       if (isValid) {
         triggerHaptic(12);
+        setMismatchMessage(null);
         const rarityPct = computePickRarityPct(player, validList);
         const filled: FilledGridCell = {
           playerId: player.id,
@@ -375,6 +414,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       } else {
         triggerHaptic(24);
         setWrongFlashCell({ idx: cellIdx, nonce: Date.now() });
+        const rowCrit = board.rows[Math.floor(cellIdx / 3)];
+        const colCrit = board.cols[cellIdx % 3];
+        if (rowCrit && colCrit) {
+          const reason = explainGridMismatch(player, rowCrit, colCrit, lang);
+          setMismatchMessage(reason);
+          onNotify?.(reason, 'gold');
+        }
       }
     },
     [
@@ -382,6 +428,8 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       isGameOver,
       usedPlayerIds,
       board.cellCandidates,
+      board.rows,
+      board.cols,
       handleClosePicker,
       lang,
       onNotify,
@@ -395,12 +443,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       setSelectedCellIdx(null);
       setShowSampleAnswers(false);
       setWrongFlashCell(null);
+      setMismatchMessage(null);
       setNewlySolvedIndices(new Set());
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyGrid(todayKey);
+        const saved = readPersistedDailyGrid(todayKey, difficulty);
         setMode('daily');
-        setGuessBudget(saved?.guessBudget ?? 9);
+        setGuessBudget(saved?.guessBudget ?? getGridGuessBudget(difficulty));
         setGuessesUsed(saved?.guessesUsed ?? 0);
         setCells(saved?.cells ?? createEmptyCells());
         setGaveUp(saved?.gaveUp ?? false);
@@ -408,28 +457,31 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       } else {
         setMode('unlimited');
         setUnlimitedSeed(createUnlimitedSeed());
+        setGuessBudget(getGridGuessBudget(difficulty));
         setGuessesUsed(0);
         setCells(createEmptyCells());
         setGaveUp(false);
         setRecordedCompletion(false);
       }
     },
-    [mode, todayKey]
+    [mode, todayKey, difficulty]
   );
 
   const handleStartNewUnlimited = useCallback(() => {
     triggerHaptic(12);
     setMode('unlimited');
     setUnlimitedSeed(createUnlimitedSeed());
+    setGuessBudget(getGridGuessBudget(difficulty));
     setGuessesUsed(0);
     setCells(createEmptyCells());
     setGaveUp(false);
     setRecordedCompletion(false);
     setShowSampleAnswers(false);
     setWrongFlashCell(null);
+    setMismatchMessage(null);
     setSelectedCellIdx(null);
     setNewlySolvedIndices(new Set());
-  }, []);
+  }, [difficulty]);
 
   const handleToggleBudget = useCallback(
     (nextBudget: GuessBudget) => {
@@ -620,6 +672,17 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       {/* Scoped compositor-only CSS flip/pop animation respecting prefers-reduced-motion */}
       <style>{`@keyframes vg-grid-flip-pop{0%{opacity:0;transform:perspective(560px) rotateY(-82deg) scale(.84)}58%{opacity:1;transform:perspective(560px) rotateY(10deg) scale(1.04)}100%{opacity:1;transform:perspective(560px) rotateY(0deg) scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-grid-tile-pop{animation:vg-grid-flip-pop .48s cubic-bezier(.22,1,.36,1) both}}`}</style>
 
+      {/* Instant 1-line Polish/English mismatch reason on wrong guess */}
+      {mismatchMessage && !isGameOver && (
+        <div
+          role="status"
+          data-testid="grid-mismatch-feedback"
+          className="max-w-2xl mx-auto rounded-2xl px-4 py-2.5 bg-[#FF375F]/12 border border-[#FF375F]/35 text-[#D70039] dark:text-[#FF8DA1] text-xs sm:text-sm font-bold text-center"
+        >
+          {mismatchMessage}
+        </div>
+      )}
+
       {/* 3×3 Interactive Obsidian Grid */}
       <section
         aria-label={lang === 'pl' ? 'Plansza 3 na 3' : '3 by 3 puzzle board'}
@@ -632,11 +695,19 @@ export const FutbolGridGame = memo(function FutbolGridGame({
               3×3
             </span>
             <span className="text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
-              {mode === 'daily'
+              {difficulty === 'hard'
                 ? lang === 'pl'
-                  ? 'Dzień'
-                  : 'Daily'
-                : '∞'}
+                  ? 'Trudny'
+                  : 'Hard'
+                : difficulty === 'easy'
+                  ? lang === 'pl'
+                    ? 'Łatwy'
+                    : 'Easy'
+                  : mode === 'daily'
+                    ? lang === 'pl'
+                      ? 'Dzień'
+                      : 'Daily'
+                    : '∞'}
             </span>
           </div>
 
@@ -662,6 +733,8 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                 <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
                   {col.type === 'club' ? (
                     <ClubBadge clubId={col.value} size="md" />
+                  ) : col.type === 'league' ? (
+                    <LeagueBadge league={col.value} size="md" />
                   ) : col.type === 'nationality' ? (
                     <NationBadge nationality={col.value} size="md" lang={lang} />
                   ) : (
@@ -702,6 +775,8 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                   <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
                     {row.type === 'club' ? (
                       <ClubBadge clubId={row.value} size="md" />
+                    ) : row.type === 'league' ? (
+                      <LeagueBadge league={row.value} size="md" />
                     ) : row.type === 'nationality' ? (
                       <NationBadge nationality={row.value} size="md" lang={lang} />
                     ) : (
@@ -843,9 +918,10 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                           {sampleAnswers.map((p) => (
                             <span
                               key={p.id}
-                              className="text-[10.5px] sm:text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#E5E5EA] leading-tight truncate max-w-full"
+                              className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#E5E5EA] leading-tight truncate max-w-full"
                             >
-                              {p.nationality.flag} {getCompactPlayerSurname(p.name)}
+                              <NationBadge nationality={p.nationality} size="xs" lang={lang} className="w-3.5 h-3.5" />
+                              <span className="truncate">{getCompactPlayerSurname(p.name)}</span>
                             </span>
                           ))}
                         </div>
@@ -991,7 +1067,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
       >
         {selectedCellIdx !== null && activeRow && activeCol && (
           <div className="flex flex-col max-h-[80dvh]">
-            {/* Picker Header */}
+            {/* Picker Header with Crisp Visual Badges (Club / League / Nation / Trophy) */}
             <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
               <div className="min-w-0">
                 <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
@@ -1001,24 +1077,28 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                   id={dialogTitleId}
                   className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] mt-1 flex flex-wrap items-center gap-1.5"
                 >
-                  <span className="inline-flex items-center gap-1 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
                     {activeRow.type === 'club' ? (
-                      <ClubBadge clubId={activeRow.value} size="xs" />
+                      <ClubBadge clubId={activeRow.value} size="sm" />
+                    ) : activeRow.type === 'league' ? (
+                      <LeagueBadge league={activeRow.value} size="sm" />
                     ) : activeRow.type === 'nationality' ? (
-                      <NationBadge nationality={activeRow.value} size="xs" lang={lang} />
+                      <NationBadge nationality={activeRow.value} size="sm" lang={lang} />
                     ) : (
-                      <TrophyBadge trophyId={activeRow.value as GameTrophyId} size="xs" lang={lang} />
+                      <TrophyBadge trophyId={activeRow.value as GameTrophyId} size="sm" lang={lang} />
                     )}
                     <span className="truncate">{lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}</span>
                   </span>
                   <span className="text-[#86868B] dark:text-[#636366]">×</span>
-                  <span className="inline-flex items-center gap-1 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
                     {activeCol.type === 'club' ? (
-                      <ClubBadge clubId={activeCol.value} size="xs" />
+                      <ClubBadge clubId={activeCol.value} size="sm" />
+                    ) : activeCol.type === 'league' ? (
+                      <LeagueBadge league={activeCol.value} size="sm" />
                     ) : activeCol.type === 'nationality' ? (
-                      <NationBadge nationality={activeCol.value} size="xs" lang={lang} />
+                      <NationBadge nationality={activeCol.value} size="sm" lang={lang} />
                     ) : (
-                      <TrophyBadge trophyId={activeCol.value as GameTrophyId} size="xs" lang={lang} />
+                      <TrophyBadge trophyId={activeCol.value as GameTrophyId} size="sm" lang={lang} />
                     )}
                     <span className="truncate">{lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}</span>
                   </span>
@@ -1035,7 +1115,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
               </button>
             </div>
 
-            {/* Shared Visual Autocomplete Picker */}
+            {/* Shared Spoiler-Free Visual Autocomplete Picker */}
             <div className="p-3.5 pb-4">
               <PlayerSearchInput
                 lang={lang}
@@ -1047,11 +1127,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                 optionTestIdPrefix="grid-search-option-"
                 accent="blue"
                 dropdownMode="inline"
+                hideSpoilers
+                showPositionHint={difficulty === 'easy'}
                 maxResults={8}
                 placeholder={
                   lang === 'pl'
-                    ? 'Wpisz nazwisko (np. Lewandowski, Mbappé)…'
-                    : 'Type player name (e.g. Lewandowski, Mbappé)…'
+                    ? 'Wpisz nazwisko (np. Lewandowski, Chiesa, Salah)…'
+                    : 'Type player name (e.g. Lewandowski, Chiesa, Salah)…'
                 }
                 emptyQueryHint={
                   <div className="py-10 text-center space-y-1.5">
@@ -1062,8 +1144,8 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                     </p>
                     <p className="text-[11px] text-[#86868B] dark:text-[#636366]">
                       {lang === 'pl'
-                        ? 'Działa bez polskich znaków i z literówkami (np. „szczes”, „mbape”)'
-                        : 'Works without accents and handles typos'}
+                        ? 'Liczy się cała historia klubów i lig w karierze · bez spoilerów!'
+                        : 'Full career club & league history counts · spoiler-free!'}
                     </p>
                   </div>
                 }

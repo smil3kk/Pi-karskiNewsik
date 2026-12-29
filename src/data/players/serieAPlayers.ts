@@ -78,7 +78,7 @@ export const SERIE_A_PLAYERS: readonly CompactPlayerTuple[] = [
   ['andrea_cambiaso', 'Andrea Cambiaso', ['cambiaso', 'andrea cambiaso'], 'IT', 'DEF', 2000, 'Serie A', ['genoa', 'empoli', 'bologna', 'juventus'], [], 12, 13, 'juventus', 2],
   ['weston_mckennie', 'Weston McKennie', ['mckennie', 'weston mckennie'], 'US', 'MID', 1998, 'Serie A', ['schalke', 'juventus', 'leeds', 'juventus'], [], 32, 60, 'juventus', 2],
   ['khephren_thuram', 'Khéphren Thuram', ['khephren thuram'], 'FR', 'MID', 2001, 'Serie A', ['monaco', 'nice', 'juventus'], [], 14, 1, 'juventus', 2],
-  ['federico_chiesa', 'Federico Chiesa', ['chiesa', 'federico chiesa'], 'IT', 'FWD', 1997, 'Premier League', ['fiorentina', 'juventus', 'liverpool'], ['euro', 'premier_league'], 74, 51, 'juventus', 1],
+  ['federico_chiesa', 'Federico Chiesa', ['chiesa', 'federico chiesa'], 'IT', 'FWD', 1997, 'Premier League', ['fiorentina', 'juventus', 'liverpool'], ['euro', 'premier_league'], 74, 51, 'liverpool', 1],
   ['gianluigi_buffon', 'Gianluigi Buffon', ['buffon', 'gigi buffon', 'gianluigi buffon'], 'IT', 'GK', 1978, 'Emerytura', ['parma', 'juventus', 'psg', 'juventus', 'parma'], ['world_cup', 'serie_a'], 0, 176, 'juventus', 1],
   ['alessandro_del_piero', 'Alessandro Del Piero', ['del piero', 'alessandro del piero', 'pinturicchio'], 'IT', 'FWD', 1974, 'Emerytura', ['juventus'], ['ucl', 'world_cup', 'serie_a'], 346, 91, 'juventus', 1],
   ['giorgio_chiellini', 'Giorgio Chiellini', ['chiellini', 'giorgio chiellini'], 'IT', 'DEF', 1984, 'Emerytura', ['livorno', 'fiorentina', 'juventus', 'lafc'], ['euro', 'serie_a'], 44, 117, 'juventus', 1],

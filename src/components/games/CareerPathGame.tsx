@@ -24,17 +24,19 @@ import {
   PlayerSearchInput,
 } from './ui';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import {
   buildCareerShareText,
-  CAREER_MAX_ATTEMPTS,
   evaluateCareerGuess,
   formatCareerDatePl,
   formatPositionLabel,
+  getCareerMaxAttempts,
   getClubDisplayInfo,
   getRevealedClubCount,
   selectCareerTarget,
@@ -45,6 +47,8 @@ import { ConfettiBurst } from './ui/ConfettiBurst';
 export interface CareerPathGameProps {
   lang: Language;
   todayKey: string;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -58,7 +62,11 @@ interface PersistedDailyCareerState {
   recordedCompletion: boolean;
 }
 
-const DAILY_CAREER_STORAGE_KEY = 'vg_games_career_daily_v1';
+function getDailyCareerStorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_career_daily_v1'
+    : `vg_games_career_daily_v1_${difficulty}`;
+}
 
 function createUnlimitedSeed(): string {
   const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
@@ -67,10 +75,11 @@ function createUnlimitedSeed(): string {
 
 function readPersistedDailyCareer(
   todayKey: string,
-  expectedTargetId: string
+  expectedTargetId: string,
+  difficulty: GameDifficulty
 ): PersistedDailyCareerState | null {
   const raw = safeGetJson<Partial<PersistedDailyCareerState> | null>(
-    DAILY_CAREER_STORAGE_KEY,
+    getDailyCareerStorageKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || raw.targetId !== expectedTargetId) {
@@ -89,27 +98,33 @@ function readPersistedDailyCareer(
 export const CareerPathGame = memo(function CareerPathGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: CareerPathGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const maxAttempts = getCareerMaxAttempts(difficulty);
   const [mode, setMode] = useState<CareerMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
     createUnlimitedSeed()
   );
 
   const dailyTarget = useMemo(
-    () => selectCareerTarget(`${todayKey}:career`),
-    [todayKey]
+    () => selectCareerTarget(`${todayKey}:career:${difficulty}`, difficulty),
+    [todayKey, difficulty]
   );
 
   const target: GamePlayer = useMemo(
-    () => (mode === 'daily' ? dailyTarget : selectCareerTarget(unlimitedSeed)),
-    [mode, dailyTarget, unlimitedSeed]
+    () =>
+      mode === 'daily'
+        ? dailyTarget
+        : selectCareerTarget(unlimitedSeed, difficulty),
+    [mode, dailyTarget, unlimitedSeed, difficulty]
   );
 
   const initialDaily = useMemo(
-    () => readPersistedDailyCareer(todayKey, dailyTarget.id),
-    [todayKey, dailyTarget.id]
+    () => readPersistedDailyCareer(todayKey, dailyTarget.id, difficulty),
+    [todayKey, dailyTarget.id, difficulty]
   );
 
   const [guessedIds, setGuessedIds] = useState<string[]>(
@@ -122,20 +137,25 @@ export const CareerPathGame = memo(function CareerPathGame({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Roll over daily state if Europe/Warsaw date changes while mounted
-  const prevTodayKeyRef = useRef(todayKey);
+  // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== key) {
+      prevStateKeyRef.current = key;
+      setQuery('');
       if (mode === 'daily') {
-        const nextDailyTarget = selectCareerTarget(`${todayKey}:career`);
-        const saved = readPersistedDailyCareer(todayKey, nextDailyTarget.id);
+        const nextDailyTarget = selectCareerTarget(`${todayKey}:career:${difficulty}`, difficulty);
+        const saved = readPersistedDailyCareer(todayKey, nextDailyTarget.id, difficulty);
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setQuery('');
+      } else {
+        setUnlimitedSeed(createUnlimitedSeed());
+        setGuessedIds([]);
+        setRecordedCompletion(false);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const guesses: CareerGuessFeedback[] = useMemo(() => {
     const list: CareerGuessFeedback[] = [];
@@ -150,7 +170,7 @@ export const CareerPathGame = memo(function CareerPathGame({
 
   const guessedIdSet = useMemo(() => new Set(guessedIds), [guessedIds]);
   const isWon = guesses.some((g) => g.isCorrect);
-  const isLost = !isWon && guesses.length >= CAREER_MAX_ATTEMPTS;
+  const isLost = !isWon && guesses.length >= maxAttempts;
   const isGameOver = isWon || isLost;
   const wrongGuessCount = guesses.filter((g) => !g.isCorrect).length;
   const revealedClubCount = getRevealedClubCount(
@@ -158,7 +178,7 @@ export const CareerPathGame = memo(function CareerPathGame({
     wrongGuessCount,
     isGameOver
   );
-  const bonusHintUnlocked = guesses.length >= 4 || isGameOver;
+  const bonusHintUnlocked = guesses.length >= Math.max(3, maxAttempts - 2) || isGameOver;
 
   // Persist Daily progress & record completion in gamesEngine on finish
   useEffect(() => {
@@ -168,8 +188,8 @@ export const CareerPathGame = memo(function CareerPathGame({
     if (isGameOver && !recordedCompletion) {
       recordGameCompletion('career', {
         won: isWon,
-        score: isWon ? CAREER_MAX_ATTEMPTS - guesses.length + 1 : 0,
-        maxScore: CAREER_MAX_ATTEMPTS,
+        score: isWon ? maxAttempts - guesses.length + 1 : 0,
+        maxScore: maxAttempts,
         attempts: guesses.length,
       });
       nextRecorded = true;
@@ -177,7 +197,7 @@ export const CareerPathGame = memo(function CareerPathGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_CAREER_STORAGE_KEY, {
+    safeSetJson(getDailyCareerStorageKey(difficulty), {
       dateKey: todayKey,
       targetId: target.id,
       guessedIds,
@@ -186,6 +206,8 @@ export const CareerPathGame = memo(function CareerPathGame({
   }, [
     mode,
     todayKey,
+    difficulty,
+    maxAttempts,
     target.id,
     guessedIds,
     guesses.length,
@@ -223,7 +245,7 @@ export const CareerPathGame = memo(function CareerPathGame({
       triggerHaptic(10);
       setQuery('');
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyCareer(todayKey, dailyTarget.id);
+        const saved = readPersistedDailyCareer(todayKey, dailyTarget.id, difficulty);
         setMode('daily');
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
@@ -234,7 +256,7 @@ export const CareerPathGame = memo(function CareerPathGame({
         setRecordedCompletion(false);
       }
     },
-    [mode, todayKey, dailyTarget.id]
+    [mode, todayKey, dailyTarget.id, difficulty]
   );
 
   const handleStartNewUnlimited = useCallback(() => {
@@ -281,11 +303,11 @@ export const CareerPathGame = memo(function CareerPathGame({
             <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
               {mode === 'daily'
                 ? lang === 'pl'
-                  ? `Wyzwanie dnia · ${formatCareerDatePl(todayKey)} · Masz ${CAREER_MAX_ATTEMPTS} prób`
-                  : `Daily challenge · ${formatCareerDatePl(todayKey)} · ${CAREER_MAX_ATTEMPTS} attempts`
+                  ? `Wyzwanie dnia · ${formatCareerDatePl(todayKey)} · Masz ${maxAttempts} prób`
+                  : `Daily challenge · ${formatCareerDatePl(todayKey)} · ${maxAttempts} attempts`
                 : lang === 'pl'
-                ? 'Tryb Nieskończony · odgadnij piłkarza po klubach i strzałkach'
-                : 'Unlimited Mode · guess the player from clubs and arrows'}
+                ? `Tryb Nieskończony · ${maxAttempts} prób · odgadnij piłkarza po klubach`
+                : `Unlimited Mode · ${maxAttempts} attempts · guess from clubs`}
             </p>
           </div>
 
@@ -333,7 +355,7 @@ export const CareerPathGame = memo(function CareerPathGame({
               data-testid="career-attempts-pill"
               className="inline-flex items-center px-3 py-1 rounded-full apple-meta-tag text-xs font-bold font-mono-num"
             >
-              {lang === 'pl' ? 'Próba:' : 'Attempt:'} {guesses.length}/{CAREER_MAX_ATTEMPTS}
+              {lang === 'pl' ? 'Próba:' : 'Attempt:'} {guesses.length}/{maxAttempts}
             </span>
             <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#30D158]/14 border border-[#30D158]/32 text-[#1D9A43] dark:text-[#30D158] text-xs font-bold font-mono-num">
               {lang === 'pl' ? 'Kluby:' : 'Clubs:'} {revealedClubCount}/{target.clubs.length}
@@ -428,7 +450,7 @@ export const CareerPathGame = memo(function CareerPathGame({
           })}
         </div>
 
-        {/* Bonus Hint Unlocked After Attempt 4 */}
+        {/* Bonus Hint Unlocked After Late Attempts */}
         {bonusHintUnlocked && (
           <div
             data-testid="career-bonus-hint"
@@ -451,7 +473,7 @@ export const CareerPathGame = memo(function CareerPathGame({
         )}
       </section>
 
-      {/* Instant Visual Autocomplete Player Search Bar */}
+      {/* Instant Visual Autocomplete Player Search Bar (Spoiler-free!) */}
       {!isGameOver && (
         <section className="max-w-3xl mx-auto relative z-20">
           <PlayerSearchInput
@@ -464,6 +486,8 @@ export const CareerPathGame = memo(function CareerPathGame({
             optionTestIdPrefix="career-option-"
             accent="blue"
             maxResults={7}
+            hideSpoilers
+            showPositionHint={difficulty === 'easy'}
             placeholder={
               lang === 'pl'
                 ? 'Wpisz nazwisko piłkarza i zgadnij… (np. Lewandowski, Mbappé)'

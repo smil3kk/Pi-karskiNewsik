@@ -1,18 +1,24 @@
 /**
- * Pure puzzle generator, solvability verifier, rarity calculator, and share
- * formatter for VeloGoal "Siatka Piłkarska (3×3)".
+ * Pure puzzle generator, solvability verifier, rarity calculator, mismatch explainer,
+ * and share formatter for VeloGoal "Siatka Piłkarska (3×3)".
  */
 
 import {
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
   GAMES_PLAYERS,
+  getClubLeague,
+  playerMatchesCriterion as canonicalPlayerMatchesCriterion,
   type GamePlayer,
   type GameTrophyId,
 } from '../../data/gamesPlayers';
-import { seededRandom, seededShuffle } from '../../utils/gamesEngine';
+import {
+  seededRandom,
+  seededShuffle,
+  type GameDifficulty,
+} from '../../utils/gamesEngine';
 
-export type GridCriterionType = 'club' | 'nationality' | 'trophy';
+export type GridCriterionType = 'club' | 'nationality' | 'trophy' | 'league';
 
 export interface GridCriterion {
   id: string;
@@ -26,6 +32,7 @@ export interface GridCriterion {
 
 export interface FutbolGridBoard {
   seed: string;
+  difficulty: GameDifficulty;
   rows: [GridCriterion, GridCriterion, GridCriterion];
   cols: [GridCriterion, GridCriterion, GridCriterion];
   /** 9-element array (row-major: idx = r * 3 + c) of all valid players for each cell */
@@ -69,16 +76,54 @@ const SHORT_CLUB_NAMES: Record<string, string> = {
   legia: 'Legia',
 };
 
-const TROPHY_SHORT_LABELS: Record<GameTrophyId, { pl: string; en: string; short: string }> = {
+const GIANT_CLUB_IDS = new Set([
+  'real_madrid',
+  'barcelona',
+  'atletico',
+  'man_city',
+  'liverpool',
+  'arsenal',
+  'chelsea',
+  'man_utd',
+  'bayern',
+  'dortmund',
+  'juventus',
+  'ac_milan',
+  'inter',
+  'psg',
+]);
+
+const MAJOR_NATION_CODES = new Set([
+  'ES',
+  'FR',
+  'BR',
+  'AR',
+  'EN',
+  'DE',
+  'IT',
+  'PT',
+  'NL',
+  'PL',
+]);
+
+const GRID_LEAGUES: readonly { value: string; labelPl: string; labelEn: string; shortLabel: string; easy: boolean }[] = [
+  { value: 'Premier League', labelPl: 'Premier League', labelEn: 'Premier League', shortLabel: 'PL', easy: true },
+  { value: 'La Liga', labelPl: 'La Liga', labelEn: 'La Liga', shortLabel: 'LL', easy: true },
+  { value: 'Bundesliga', labelPl: 'Bundesliga', labelEn: 'Bundesliga', shortLabel: 'BL', easy: true },
+  { value: 'Serie A', labelPl: 'Serie A', labelEn: 'Serie A', shortLabel: 'SA', easy: true },
+  { value: 'Ligue 1', labelPl: 'Ligue 1', labelEn: 'Ligue 1', shortLabel: 'L1', easy: true },
+  { value: 'Ekstraklasa', labelPl: 'Ekstraklasa', labelEn: 'Ekstraklasa', shortLabel: 'EK', easy: false },
+];
+
+// Only cup / individual awards are Trophy criteria; domestic leagues are real Historical League criteria!
+const CUP_TROPHY_SHORT_LABELS: Partial<
+  Record<GameTrophyId, { pl: string; en: string; short: string }>
+> = {
   ucl: { pl: 'Liga Mistrzów', en: 'Champions League', short: 'Liga Mistrzów' },
   world_cup: { pl: 'Mistrz Świata', en: 'World Cup', short: 'Mistrz Świata' },
   euro: { pl: 'Mistrz Europy', en: 'UEFA Euro', short: 'Mistrz Europy' },
   copa_america: { pl: 'Copa América', en: 'Copa América', short: 'Copa América' },
   ballon_dor: { pl: 'Złota Piłka', en: "Ballon d'Or", short: 'Złota Piłka' },
-  premier_league: { pl: 'Premier League', en: 'Premier League', short: 'Premier League' },
-  la_liga: { pl: 'La Liga', en: 'La Liga', short: 'La Liga' },
-  bundesliga: { pl: 'Bundesliga', en: 'Bundesliga', short: 'Bundesliga' },
-  serie_a: { pl: 'Serie A', en: 'Serie A', short: 'Serie A' },
 };
 
 const TROPHY_BADGE_OVERRIDES: Partial<Record<GameTrophyId, string>> = {
@@ -89,20 +134,75 @@ const TROPHY_BADGE_OVERRIDES: Partial<Record<GameTrophyId, string>> = {
   ballon_dor: '✨',
 };
 
+export function getGridGuessBudget(difficulty: GameDifficulty): 9 | 12 {
+  return difficulty === 'easy' ? 12 : 9;
+}
+
 /**
- * Checks whether a footballer satisfies a single grid criterion.
+ * Checks whether a footballer satisfies a single grid criterion via canonical historical matching.
  */
 export function playerMatchesCriterion(
   player: GamePlayer,
   criterion: GridCriterion
 ): boolean {
-  if (criterion.type === 'club') {
-    return player.clubs.includes(criterion.value);
+  return canonicalPlayerMatchesCriterion(player, {
+    type: criterion.type === 'nationality' ? 'nation' : criterion.type,
+    value: criterion.value,
+  });
+}
+
+/**
+ * Explains clearly in 1 concise sentence WHY a guessed footballer did not match the selected cell.
+ */
+export function explainGridMismatch(
+  player: GamePlayer,
+  row: GridCriterion,
+  col: GridCriterion,
+  lang: 'pl' | 'en'
+): string {
+  const rowOk = playerMatchesCriterion(player, row);
+  const colOk = playerMatchesCriterion(player, col);
+
+  const phrase = (c: GridCriterion): string => {
+    if (lang === 'pl') {
+      if (c.type === 'club') return `w klubie ${c.labelPl}`;
+      if (c.type === 'league') return `w lidze ${c.labelPl}`;
+      if (c.type === 'nationality') return `w reprezentacji: ${c.labelPl}`;
+      return `trofeum: ${c.labelPl}`;
+    }
+    if (c.type === 'club') return `for ${c.labelEn}`;
+    if (c.type === 'league') return `in ${c.labelEn}`;
+    if (c.type === 'nationality') return `for ${c.labelEn}`;
+    return `won ${c.labelEn}`;
+  };
+
+  if (!rowOk && !colOk) {
+    if (lang === 'pl') {
+      if (row.type !== 'trophy' && col.type !== 'trophy') {
+        return `${player.name} nie grał ${phrase(row)} ani ${phrase(col)}.`;
+      }
+      return `${player.name} nie spełnia kryteriów: ${row.labelPl} oraz ${col.labelPl}.`;
+    }
+    return `${player.name} doesn't match ${row.labelEn} or ${col.labelEn}.`;
   }
-  if (criterion.type === 'nationality') {
-    return player.nationality.code === criterion.value;
+
+  const missing = !rowOk ? row : col;
+  if (lang === 'pl') {
+    if (missing.type === 'trophy') {
+      return `${player.name} nie zdobył trofeum: ${missing.labelPl}.`;
+    }
+    if (missing.type === 'nationality') {
+      return `${player.name} nie reprezentuje kraju: ${missing.labelPl}.`;
+    }
+    return `${player.name} nie grał ${phrase(missing)}.`;
   }
-  return player.trophies.includes(criterion.value as GameTrophyId);
+  if (missing.type === 'trophy') {
+    return `${player.name} has not won ${missing.labelEn}.`;
+  }
+  if (missing.type === 'nationality') {
+    return `${player.name} does not represent ${missing.labelEn}.`;
+  }
+  return `${player.name} never played ${phrase(missing)}.`;
 }
 
 /**
@@ -119,7 +219,7 @@ export function getMatchingPlayersForCell(
 }
 
 /**
- * Builds the curated pool of high-connectivity criteria (Clubs, Nationalities, Major Trophies).
+ * Builds the curated pool of high-connectivity criteria (Clubs, Historical Leagues, Nationalities, Cup Trophies).
  */
 function buildCriteriaPool(players: readonly GamePlayer[] = GAMES_PLAYERS): GridCriterion[] {
   const clubCounts = new Map<string, number>();
@@ -160,6 +260,23 @@ function buildCriteriaPool(players: readonly GamePlayer[] = GAMES_PLAYERS): Grid
     });
   }
 
+  // Historical domestic leagues (checked across full career history via CLUB_METADATA!)
+  for (const lg of GRID_LEAGUES) {
+    const crit: GridCriterion = {
+      id: `league:${lg.value}`,
+      type: 'league',
+      value: lg.value,
+      labelPl: lg.labelPl,
+      labelEn: lg.labelEn,
+      shortLabel: lg.shortLabel,
+      badge: lg.shortLabel,
+    };
+    const count = players.filter((p) => playerMatchesCriterion(p, crit)).length;
+    if (count >= 18) {
+      pool.push(crit);
+    }
+  }
+
   // Top nationalities with >= 8 players in DB
   for (const [code, entry] of natCounts.entries()) {
     if (entry.count < 8) continue;
@@ -174,11 +291,11 @@ function buildCriteriaPool(players: readonly GamePlayer[] = GAMES_PLAYERS): Grid
     });
   }
 
-  // Major trophies with >= 10 winners in DB
+  // Major cup & individual trophies (UCL, World Cup, Euro, Copa America, Ballon d'Or)
   for (const [trophyId, count] of trophyCounts.entries()) {
-    if (count < 10) continue;
+    const labels = CUP_TROPHY_SHORT_LABELS[trophyId];
+    if (!labels || count < 10) continue;
     const meta = GAME_TROPHY_LABELS[trophyId];
-    const labels = TROPHY_SHORT_LABELS[trophyId];
     pool.push({
       id: `trophy:${trophyId}`,
       type: 'trophy',
@@ -208,6 +325,34 @@ function getCachedPair(a: GridCriterion, b: GridCriterion): GamePlayer[] {
   const list = getMatchingPlayersForCell(a, b, GAMES_PLAYERS);
   PAIR_CACHE.set(key, list);
   return list;
+}
+
+function getDifficultyCriteriaPool(difficulty: GameDifficulty): GridCriterion[] {
+  if (difficulty === 'easy') {
+    return CRITERIA_POOL.filter((c) => {
+      if (c.type === 'club') return GIANT_CLUB_IDS.has(c.value);
+      if (c.type === 'league') return c.value !== 'Ekstraklasa';
+      if (c.type === 'nationality') return MAJOR_NATION_CODES.has(c.value);
+      return c.value === 'ucl' || c.value === 'world_cup';
+    });
+  }
+  return CRITERIA_POOL;
+}
+
+function getMinCellMatchesForDifficulty(difficulty: GameDifficulty): number {
+  if (difficulty === 'easy') return 6;
+  if (difficulty === 'medium') return 3;
+  return 2;
+}
+
+function countValidForDifficulty(
+  matches: readonly GamePlayer[],
+  difficulty: GameDifficulty
+): number {
+  if (difficulty === 'easy') {
+    return matches.filter((p) => p.popularityTier <= 2).length;
+  }
+  return matches.length;
 }
 
 /**
@@ -245,29 +390,31 @@ export function hasDistinctNinePlayerSolution(cellCandidates: readonly GamePlaye
 
 function isRedundantPair(a: GridCriterion, b: GridCriterion): boolean {
   if (a.id === b.id) return true;
-  // Avoid pairing a domestic league trophy with a club from the same league
-  const sameLeagueMap: Record<string, string[]> = {
-    'trophy:premier_league': ['club:man_city', 'club:liverpool', 'club:arsenal', 'club:chelsea', 'club:man_utd', 'club:tottenham'],
-    'trophy:la_liga': ['club:real_madrid', 'club:barcelona', 'club:atletico', 'club:sevilla', 'club:valencia'],
-    'trophy:bundesliga': ['club:bayern', 'club:dortmund', 'club:leverkusen'],
-    'trophy:serie_a': ['club:juventus', 'club:ac_milan', 'club:inter', 'club:napoli', 'club:roma'],
-  };
-  if (sameLeagueMap[a.id]?.includes(b.id) || sameLeagueMap[b.id]?.includes(a.id)) {
-    return true;
+  // Never pair two nationalities together (a player has 1 nationality in DB)
+  if (a.type === 'nationality' && b.type === 'nationality') return true;
+  // Avoid pairing a club with its own domestic league (e.g. Liverpool × Premier League)
+  if (a.type === 'club' && b.type === 'league') {
+    return getClubLeague(a.value) === b.value;
+  }
+  if (b.type === 'club' && a.type === 'league') {
+    return getClubLeague(b.value) === a.value;
   }
   return false;
 }
 
 function evaluateBoardCandidates(
   rows: [GridCriterion, GridCriterion, GridCriterion],
-  cols: [GridCriterion, GridCriterion, GridCriterion]
+  cols: [GridCriterion, GridCriterion, GridCriterion],
+  difficulty: GameDifficulty
 ): GamePlayer[][] | null {
+  const minCount = getMinCellMatchesForDifficulty(difficulty);
   const cells: GamePlayer[][] = [];
   for (let r = 0; r < 3; r += 1) {
     for (let c = 0; c < 3; c += 1) {
       if (isRedundantPair(rows[r], cols[c])) return null;
       const matches = getCachedPair(rows[r], cols[c]);
       if (matches.length < 2) return null;
+      if (countValidForDifficulty(matches, difficulty) < minCount) return null;
       cells.push(matches);
     }
   }
@@ -276,18 +423,30 @@ function evaluateBoardCandidates(
 }
 
 /**
- * Curated guaranteed fallback board (all 9 cells verified >= 2 players & 9-distinct solvable).
+ * Curated guaranteed fallback board per difficulty (all 9 cells verified solvable).
  */
-function buildFallbackBoard(seed: string): FutbolGridBoard {
-  const fallbackRowIds = ['club:real_madrid', 'club:barcelona', 'club:chelsea'] as const;
-  const fallbackColIds = ['trophy:ucl', 'trophy:world_cup', 'nat:ES'] as const;
+function buildFallbackBoard(seed: string, difficulty: GameDifficulty): FutbolGridBoard {
+  const fallbackRowIds =
+    difficulty === 'easy'
+      ? (['club:real_madrid', 'club:barcelona', 'club:chelsea'] as const)
+      : (['club:real_madrid', 'club:barcelona', 'club:chelsea'] as const);
+  const fallbackColIds =
+    difficulty === 'easy'
+      ? (['league:Premier League', 'trophy:ucl', 'nat:ES'] as const)
+      : (['trophy:ucl', 'trophy:world_cup', 'nat:ES'] as const);
+
+  // Guard against club:chelsea × league:Premier League redundancy
+  const safeColIds =
+    difficulty === 'easy'
+      ? (['league:Serie A', 'trophy:ucl', 'nat:FR'] as const)
+      : fallbackColIds;
 
   const rows = fallbackRowIds.map((id) => CRITERIA_BY_ID.get(id)!) as [
     GridCriterion,
     GridCriterion,
     GridCriterion,
   ];
-  const cols = fallbackColIds.map((id) => CRITERIA_BY_ID.get(id)!) as [
+  const cols = safeColIds.map((id) => CRITERIA_BY_ID.get(id)!) as [
     GridCriterion,
     GridCriterion,
     GridCriterion,
@@ -298,23 +457,29 @@ function buildFallbackBoard(seed: string): FutbolGridBoard {
       cellCandidates.push(getCachedPair(rows[r], cols[c]));
     }
   }
-  return { seed, rows, cols, cellCandidates };
+  return { seed, difficulty, rows, cols, cellCandidates };
 }
 
 /**
- * Generates a deterministic, 100% solvable 3×3 Futbol Grid board for any seed.
- * Guarantees every cell has >= 2 valid distinct players and a valid 9-distinct-player solution.
+ * Generates a deterministic, 100% solvable 3×3 Futbol Grid board for any seed & difficulty.
+ * Guarantees every cell meets the difficulty's minimum valid player threshold and 9-distinct solvability.
  */
-export function generateFutbolGridBoard(seed: string): FutbolGridBoard {
-  const rng = seededRandom(seed);
+export function generateFutbolGridBoard(
+  seed: string,
+  difficulty: GameDifficulty = 'medium'
+): FutbolGridBoard {
+  const rng = seededRandom(`${seed}:${difficulty}`);
+  const activePool = getDifficultyCriteriaPool(difficulty);
+  const minCount = getMinCellMatchesForDifficulty(difficulty);
 
-  // Build adjacency: for each criterion, which other criteria share >= 2 players and aren't redundant
+  // Build adjacency: for each criterion, which other criteria share >= minCount valid players
   const neighbors = new Map<string, GridCriterion[]>();
-  for (const a of CRITERIA_POOL) {
+  for (const a of activePool) {
     const list: GridCriterion[] = [];
-    for (const b of CRITERIA_POOL) {
+    for (const b of activePool) {
       if (a.id === b.id || isRedundantPair(a, b)) continue;
-      if (getCachedPair(a, b).length >= 2) {
+      const pair = getCachedPair(a, b);
+      if (pair.length >= 2 && countValidForDifficulty(pair, difficulty) >= minCount) {
         list.push(b);
       }
     }
@@ -323,50 +488,52 @@ export function generateFutbolGridBoard(seed: string): FutbolGridBoard {
     }
   }
 
-  const eligiblePool = CRITERIA_POOL.filter((c) => neighbors.has(c.id));
+  const eligiblePool = activePool.filter((c) => neighbors.has(c.id));
 
-  // Prefer boards with a rich mix of clubs, nationalities, and trophies
-  for (let attempt = 0; attempt < 260; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     const shuffled = seededShuffle(eligiblePool, rng);
     const r0 = shuffled[0];
     if (!r0) break;
 
     const r0Neighbors = neighbors.get(r0.id) ?? [];
-    const r0Set = new Set(r0Neighbors.map((n) => n.id));
 
-    // Pick 3 distinct columns from r0's neighbors, avoiding > 2 trophies in cols
+    // Pick 3 distinct columns from r0's neighbors, keeping variety across types
     const colCandidates = seededShuffle(r0Neighbors, rng);
     const chosenCols: GridCriterion[] = [];
     let colTrophies = 0;
+    let colLeagues = 0;
     for (const cand of colCandidates) {
       if (cand.id === r0.id) continue;
-      if (cand.type === 'trophy' && colTrophies >= 2) continue;
+      if (cand.type === 'trophy' && colTrophies >= 1 && attempt < 220) continue;
+      if (cand.type === 'league' && colLeagues >= 2) continue;
       chosenCols.push(cand);
       if (cand.type === 'trophy') colTrophies += 1;
+      if (cand.type === 'league') colLeagues += 1;
       if (chosenCols.length === 3) break;
     }
     if (chosenCols.length < 3) continue;
 
     const colIdSet = new Set(chosenCols.map((c) => c.id));
-    // Find all remaining criteria compatible with ALL 3 chosen columns
     const validRowCandidates = shuffled.filter((cand) => {
       if (cand.id === r0.id || colIdSet.has(cand.id)) return false;
       return chosenCols.every((col) => {
         if (isRedundantPair(cand, col)) return false;
-        return getCachedPair(cand, col).length >= 2;
+        const pair = getCachedPair(cand, col);
+        return pair.length >= 2 && countValidForDifficulty(pair, difficulty) >= minCount;
       });
     });
 
     if (validRowCandidates.length < 2) continue;
 
-    // Encourage variety (avoid all 6 criteria being the exact same type)
     const chosenRows: GridCriterion[] = [r0];
     let rowTrophies = r0.type === 'trophy' ? 1 : 0;
+    let rowLeagues = r0.type === 'league' ? 1 : 0;
     for (const cand of validRowCandidates) {
-      if (cand.type === 'trophy' && rowTrophies >= 1 && attempt < 180) continue;
-      if (r0Set.size === 0) continue;
+      if (cand.type === 'trophy' && rowTrophies >= 1 && attempt < 220) continue;
+      if (cand.type === 'league' && rowLeagues >= 1 && attempt < 220) continue;
       chosenRows.push(cand);
       if (cand.type === 'trophy') rowTrophies += 1;
+      if (cand.type === 'league') rowLeagues += 1;
       if (chosenRows.length === 3) break;
     }
     if (chosenRows.length < 3) continue;
@@ -374,16 +541,26 @@ export function generateFutbolGridBoard(seed: string): FutbolGridBoard {
     const rowsTuple = chosenRows as [GridCriterion, GridCriterion, GridCriterion];
     const colsTuple = chosenCols as [GridCriterion, GridCriterion, GridCriterion];
 
-    // On early attempts, require at least 2 distinct criterion types across the 6 headers
-    if (attempt < 160) {
+    if (attempt < 180) {
       const types = new Set([...rowsTuple, ...colsTuple].map((c) => c.type));
       if (types.size < 2) continue;
+      // On hard mode, bias toward including at least one non-giant club or trophy/nation trick combo
+      if (difficulty === 'hard' && attempt < 120) {
+        const hasHardElement = [...rowsTuple, ...colsTuple].some(
+          (c) =>
+            c.type === 'trophy' ||
+            (c.type === 'club' && !GIANT_CLUB_IDS.has(c.value)) ||
+            (c.type === 'nationality' && !MAJOR_NATION_CODES.has(c.value))
+        );
+        if (!hasHardElement) continue;
+      }
     }
 
-    const cellCandidates = evaluateBoardCandidates(rowsTuple, colsTuple);
+    const cellCandidates = evaluateBoardCandidates(rowsTuple, colsTuple, difficulty);
     if (cellCandidates) {
       return {
         seed,
+        difficulty,
         rows: rowsTuple,
         cols: colsTuple,
         cellCandidates,
@@ -391,14 +568,9 @@ export function generateFutbolGridBoard(seed: string): FutbolGridBoard {
     }
   }
 
-  return buildFallbackBoard(seed);
+  return buildFallbackBoard(seed, difficulty);
 }
 
-/**
- * Computes a deterministic popularity/obviousness weight for a footballer.
- * Active superstars with high goals/trophies have higher weight (= higher/worse rarity %).
- * Older legends, defenders, and niche club overlaps have lower weight (= lower/better rarity %).
- */
 function getPlayerObviousnessWeight(player: GamePlayer): number {
   const isRetired = player.currentLeague === 'Emerytura';
   const recencyBoost = isRetired
@@ -427,10 +599,6 @@ function getPlayerObviousnessWeight(player: GamePlayer): number {
   return Math.max(5, statsScore * recencyBoost * posFactor * tierFactor);
 }
 
-/**
- * Returns rarity percentage (1..89) for picking `player` in a cell with `candidates`.
- * Lower rarity % = rarer/better pick (Immaculate Grid / Futbol11 style).
- */
 export function computePickRarityPct(
   player: GamePlayer,
   candidates: readonly GamePlayer[]
@@ -446,9 +614,6 @@ export function computePickRarityPct(
   return Math.max(1, Math.min(89, Math.round(rawPct)));
 }
 
-/**
- * Formats a compact, readable player display name for a 3×3 tile (e.g. "Lewandowski", "van Dijk", "Di María").
- */
 export function getCompactPlayerSurname(fullName: string): string {
   const trimmed = fullName.trim();
   const parts = trimmed.split(/\s+/);
@@ -465,18 +630,12 @@ export function getCompactPlayerSurname(fullName: string): string {
   return parts[parts.length - 1];
 }
 
-/**
- * Converts `YYYY-MM-DD` to Polish `DD.MM.YYYY` for viral share text.
- */
 export function formatDateKeyPolish(dateKey: string): string {
   const parts = dateKey.split('-');
   if (parts.length !== 3) return dateKey;
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 
-/**
- * Builds the exact viral share summary for Futbol Grid 3×3.
- */
 export function buildGridShareText(params: {
   mode: 'daily' | 'unlimited';
   dateKey: string;
@@ -511,9 +670,6 @@ export function buildGridShareText(params: {
   return `${title}\n${gridRows.join('\n')}\n${cta}`;
 }
 
-/**
- * Picks up to `limit` distinct example answers for a missed cell, prioritizing iconic players.
- */
 export function getSampleAnswersForCell(
   candidates: readonly GamePlayer[],
   usedPlayerIds: ReadonlySet<string>,

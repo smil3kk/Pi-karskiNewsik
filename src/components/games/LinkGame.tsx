@@ -31,10 +31,12 @@ import {
   type GamePlayerPosition,
 } from '../../data/gamesPlayers';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
@@ -391,35 +393,61 @@ function reconstructPathFromParent(
   };
 }
 
+export function getLinkMaxHints(difficulty: GameDifficulty = 'medium'): number {
+  if (difficulty === 'easy') return 2;
+  if (difficulty === 'hard') return 0;
+  return 1;
+}
+
+function getDailyLinkStorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? DAILY_LINK_STORAGE_KEY
+    : `${DAILY_LINK_STORAGE_KEY}_${difficulty}`;
+}
+
 /**
  * Generates a guaranteed-solvable Link puzzle whose BFS shortest path (`optimalSteps`)
- * is strictly between 2 and 3 steps (never direct 0-intermediate trivial, never impossible).
+ * respects difficulty:
+ *  - easy: 2 steps (1 bridge star) among tier-1 superstars
+ *  - medium: 2 steps (fallback 3) among tier 1-2 stars
+ *  - hard: 3 steps (fallback 2) across full eligible pool
  */
 export function generateLinkPuzzle(
   seedStr: string,
-  options?: { excludePairKeys?: ReadonlySet<string> }
+  options?: { excludePairKeys?: ReadonlySet<string>; difficulty?: GameDifficulty }
 ): LinkPuzzle {
+  const difficulty: GameDifficulty = options?.difficulty ?? 'medium';
   const rng = seededRandom(seedStr);
   const exclude = options?.excludePairKeys;
-  const primaryDepth: 2 | 3 = rng() < 0.5 ? 2 : 3;
-  const fallbackDepth: 2 | 3 = primaryDepth === 2 ? 3 : 2;
-  const depthOrder: readonly (2 | 3)[] = [primaryDepth, fallbackDepth];
+  const depthOrder: readonly (2 | 3)[] =
+    difficulty === 'easy'
+      ? [2, 3]
+      : difficulty === 'hard'
+      ? [3, 2]
+      : [2, 3];
 
-  const pool = ELIGIBLE_PLAYER_INDICES;
+  const filteredPool =
+    difficulty === 'easy'
+      ? ELIGIBLE_PLAYER_INDICES.filter((i) => GAMES_PLAYERS[i].popularityTier === 1)
+      : difficulty === 'medium'
+      ? ELIGIBLE_PLAYER_INDICES.filter((i) => GAMES_PLAYERS[i].popularityTier <= 2)
+      : ELIGIBLE_PLAYER_INDICES;
+  const pool = filteredPool.length >= 20 ? filteredPool : ELIGIBLE_PLAYER_INDICES;
   const poolLen = pool.length;
 
   for (const desiredDepth of depthOrder) {
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
       const startIdx = pool[Math.floor(rng() * poolLen)];
       const { parent, byDepth } = runBoundedBfsFromIndex(startIdx, desiredDepth);
       const rawTargets = byDepth.get(desiredDepth);
       if (!rawTargets || rawTargets.length === 0) continue;
 
-      // Prefer well-known multi-club targets that haven't been played recently
       const startPlayer = GAMES_PLAYERS[startIdx];
+      const maxTargetTier = difficulty === 'easy' ? 1 : difficulty === 'medium' ? 2 : 3;
       const preferredTargets = rawTargets.filter((tIdx) => {
         const p = GAMES_PLAYERS[tIdx];
         if (p.clubs.length < 2) return false;
+        if (p.popularityTier > maxTargetTier) return false;
         if (exclude && exclude.has(makePairKey(startPlayer.id, p.id))) return false;
         return true;
       });
@@ -456,7 +484,10 @@ export function generateLinkPuzzle(
   for (let i = 0; i < poolLen; i += 1) {
     const startIdx = pool[i];
     const { parent, byDepth } = runBoundedBfsFromIndex(startIdx, 3);
-    const targets = byDepth.get(2) ?? byDepth.get(3);
+    const targets =
+      difficulty === 'hard'
+        ? byDepth.get(3) ?? byDepth.get(2)
+        : byDepth.get(2) ?? byDepth.get(3);
     if (targets && targets.length > 0) {
       const targetIdx = targets[0];
       const optimalPath = reconstructPathFromParent(startIdx, targetIdx, parent);
@@ -488,8 +519,11 @@ export function generateLinkPuzzle(
   };
 }
 
-export function selectDailyLinkPuzzle(todayKey: string): LinkPuzzle {
-  return generateLinkPuzzle(`${todayKey}:link`);
+export function selectDailyLinkPuzzle(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): LinkPuzzle {
+  return generateLinkPuzzle(`${todayKey}:link:${difficulty}`, { difficulty });
 }
 
 // ============================================================================
@@ -634,10 +668,12 @@ function rebuildChainFromIds(
 
 function readPersistedDailyLink(
   todayKey: string,
-  puzzle: LinkPuzzle
+  puzzle: LinkPuzzle,
+  difficulty: GameDifficulty
 ): PersistedDailyLinkState | null {
+  const maxHints = Math.min(getLinkMaxHints(difficulty), puzzle.optimalPath.steps.length);
   const raw = safeGetJson<Partial<PersistedDailyLinkState> | null>(
-    DAILY_LINK_STORAGE_KEY,
+    getDailyLinkStorageKey(difficulty),
     null
   );
   if (
@@ -662,7 +698,7 @@ function readPersistedDailyLink(
     intermediateIds,
     revealedHintCount:
       typeof raw.revealedHintCount === 'number' && Number.isFinite(raw.revealedHintCount)
-        ? Math.max(0, Math.min(Math.floor(raw.revealedHintCount), puzzle.optimalPath.steps.length))
+        ? Math.max(0, Math.min(Math.floor(raw.revealedHintCount), maxHints))
         : 0,
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
@@ -685,17 +721,22 @@ function savePlayedUnlimitedPairs(pairKeys: string[]): void {
 export const LinkGame = memo(function LinkGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const prefersReducedMotion = useReducedMotion();
   const feedbackId = useId();
 
-  const dailyPuzzle = useMemo(() => selectDailyLinkPuzzle(todayKey), [todayKey]);
+  const dailyPuzzle = useMemo(
+    () => selectDailyLinkPuzzle(todayKey, difficulty),
+    [todayKey, difficulty]
+  );
 
   const initialDaily = useMemo(
-    () => readPersistedDailyLink(todayKey, dailyPuzzle),
-    [todayKey, dailyPuzzle]
+    () => readPersistedDailyLink(todayKey, dailyPuzzle, difficulty),
+    [todayKey, dailyPuzzle, difficulty]
   );
 
   const [mode, setMode] = useState<LinkMode>('daily');
@@ -720,16 +761,29 @@ export const LinkGame = memo(function LinkGame({
 
   const activePuzzle = mode === 'daily' ? dailyPuzzle : unlimitedPuzzle ?? dailyPuzzle;
 
-  // Reset Daily state cleanly if midnight rolls over while component is mounted
+  // Reset Daily or Unlimited state cleanly if midnight rolls over or difficulty changes
+  const prevDiffRef = useRef(difficulty);
   useEffect(() => {
-    if (mode !== 'daily') return;
-    const saved = readPersistedDailyLink(todayKey, dailyPuzzle);
-    setIntermediateIds(saved?.intermediateIds ?? []);
-    setRevealedHintCount(saved?.revealedHintCount ?? 0);
-    setRecordedCompletion(saved?.recordedCompletion ?? false);
-    setQuery('');
-    setFeedback(null);
-  }, [todayKey, dailyPuzzle, mode]);
+    const diffChanged = prevDiffRef.current !== difficulty;
+    prevDiffRef.current = difficulty;
+    if (mode === 'daily') {
+      const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
+      setIntermediateIds(saved?.intermediateIds ?? []);
+      setRevealedHintCount(saved?.revealedHintCount ?? 0);
+      setRecordedCompletion(saved?.recordedCompletion ?? false);
+      setQuery('');
+      setFeedback(null);
+    } else if (diffChanged) {
+      const seed = `${todayKey}:link:unlimited:${Date.now()}:${difficulty}`;
+      const nextPuzzle = generateLinkPuzzle(seed, { difficulty });
+      setUnlimitedPuzzle(nextPuzzle);
+      setIntermediateIds([]);
+      setRevealedHintCount(0);
+      setRecordedCompletion(false);
+      setQuery('');
+      setFeedback(null);
+    }
+  }, [todayKey, dailyPuzzle, difficulty, mode]);
 
   const { nodes: chainNodes, closingClubIds } = useMemo(
     () =>
@@ -770,10 +824,11 @@ export const LinkGame = memo(function LinkGame({
       revealedHintCount,
       recordedCompletion,
     };
-    safeSetJson(DAILY_LINK_STORAGE_KEY, payload);
+    safeSetJson(getDailyLinkStorageKey(difficulty), payload);
   }, [
     mode,
     todayKey,
+    difficulty,
     dailyPuzzle.startPlayer.id,
     dailyPuzzle.targetPlayer.id,
     chainNodes,
@@ -834,12 +889,10 @@ export const LinkGame = memo(function LinkGame({
       }
 
       if (candidate.id === activePuzzle.targetPlayer.id) {
-        // Direct target selection is impossible unless currentAnchorPlayer already shared a club
-        // (in which case auto-connection would already have fired).
         triggerInvalidShake(
           lang === 'pl'
-            ? `Ten piłkarz nie grał w żadnym wspólnym klubie z ${currentAnchorPlayer.name}`
-            : `This player did not share any club with ${currentAnchorPlayer.name}`
+            ? `${candidate.name} nie grał w żadnym wspólnym klubie z ${currentAnchorPlayer.name}`
+            : `${candidate.name} did not share any club with ${currentAnchorPlayer.name}`
         );
         setQuery('');
         return;
@@ -849,8 +902,8 @@ export const LinkGame = memo(function LinkGame({
       if (sharedWithAnchor.length === 0) {
         triggerInvalidShake(
           lang === 'pl'
-            ? `Ten piłkarz nie grał w żadnym wspólnym klubie z ${currentAnchorPlayer.name}`
-            : `This player did not share any club with ${currentAnchorPlayer.name}`
+            ? `${candidate.name} nie dzielił żadnego klubu z ${currentAnchorPlayer.name}`
+            : `${candidate.name} never shared a club with ${currentAnchorPlayer.name}`
         );
         setQuery('');
         searchInputRef.current?.focus();
@@ -930,7 +983,10 @@ export const LinkGame = memo(function LinkGame({
     searchInputRef.current?.focus();
   }, [isWon, chainNodes, activePuzzle.startPlayer, lang]);
 
-  const totalOptimalHints = activePuzzle.optimalPath.steps.length;
+  const totalOptimalHints = Math.min(
+    getLinkMaxHints(difficulty),
+    activePuzzle.optimalPath.steps.length
+  );
   const hasMoreHints = revealedHintCount < totalOptimalHints;
 
   const handleRevealHint = useCallback(() => {
@@ -944,8 +1000,8 @@ export const LinkGame = memo(function LinkGame({
       tone: 'info',
       text:
         lang === 'pl'
-          ? `Podpowiedź (${nextIdx + 1}/${totalOptimalHints}): Na optymalnej ścieżce pojawia się klub ${step.sharedClubFlag} ${step.sharedClubName}.`
-          : `Hint (${nextIdx + 1}/${totalOptimalHints}): Optimal path passes through ${step.sharedClubFlag} ${step.sharedClubName}.`,
+          ? `Podpowiedź (${nextIdx + 1}/${totalOptimalHints}): Na optymalnej ścieżce pojawia się klub ${step.sharedClubName}.`
+          : `Hint (${nextIdx + 1}/${totalOptimalHints}): Optimal path passes through ${step.sharedClubName}.`,
     });
   }, [
     isWon,
@@ -968,6 +1024,7 @@ export const LinkGame = memo(function LinkGame({
         .slice(2, 8)}`;
       const nextPuzzle = generateLinkPuzzle(seed, {
         excludePairKeys: excludeSet,
+        difficulty,
       });
 
       const nextPairKey = makePairKey(
@@ -985,7 +1042,7 @@ export const LinkGame = memo(function LinkGame({
       setQuery('');
       setFeedback(null);
     },
-    [todayKey, unlimitedRollCount]
+    [todayKey, unlimitedRollCount, difficulty]
   );
 
   const handleSwitchMode = useCallback(
@@ -996,7 +1053,7 @@ export const LinkGame = memo(function LinkGame({
       setFeedback(null);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyLink(todayKey, dailyPuzzle);
+        const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
         setMode('daily');
         setIntermediateIds(saved?.intermediateIds ?? []);
         setRevealedHintCount(saved?.revealedHintCount ?? 0);
@@ -1007,7 +1064,7 @@ export const LinkGame = memo(function LinkGame({
         );
       }
     },
-    [mode, todayKey, dailyPuzzle, startFreshUnlimited]
+    [mode, todayKey, dailyPuzzle, difficulty, startFreshUnlimited]
   );
 
   const handleDrawNewUnlimited = useCallback(() => {
@@ -1197,14 +1254,18 @@ export const LinkGame = memo(function LinkGame({
                   </span>
                 </div>
 
-                <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug">
-                  {activePuzzle.startPlayer.nationality.flag}{' '}
-                  {activePuzzle.startPlayer.name}{' '}
+                <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <NationBadge nationality={activePuzzle.startPlayer.nationality} size="xs" lang={lang} />
+                    <span>{activePuzzle.startPlayer.name}</span>
+                  </span>
                   <span className="text-[#30D158]" aria-hidden="true">
                     ↔
-                  </span>{' '}
-                  {activePuzzle.targetPlayer.nationality.flag}{' '}
-                  {activePuzzle.targetPlayer.name}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <NationBadge nationality={activePuzzle.targetPlayer.nationality} size="xs" lang={lang} />
+                    <span>{activePuzzle.targetPlayer.name}</span>
+                  </span>
                 </h2>
                 <p className="text-xs text-[#515154] dark:text-[#A1A1AA]">
                   {playerSteps <= activePuzzle.optimalSteps
@@ -1269,13 +1330,13 @@ export const LinkGame = memo(function LinkGame({
                       key={`${pid}-${idx}`}
                       className="inline-flex items-center gap-1.5"
                     >
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/80 dark:bg-[#141722] border border-black/[0.08] dark:border-white/[0.10] font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        <span aria-hidden="true">{player.nationality.flag}</span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/80 dark:bg-[#141722] border border-black/[0.08] dark:border-white/[0.10] font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <NationBadge nationality={player.nationality} size="xs" lang={lang} />
                         <span>{player.name}</span>
                       </span>
                       {stepAfter && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#BF5AF2]/14 border border-[#BF5AF2]/30 text-[#7E22CE] dark:text-[#D896FF] text-[11px] font-semibold">
-                          <span aria-hidden="true">🔗</span>
+                          <ClubBadge clubId={stepAfter.sharedClubId} size="xs" name={stepAfter.sharedClubName} />
                           <span>{stepAfter.sharedClubName}</span>
                         </span>
                       )}
@@ -1628,6 +1689,8 @@ export const LinkGame = memo(function LinkGame({
               optionTestIdPrefix="link-option-"
               accent="purple"
               maxResults={8}
+              hideSpoilers
+              showPositionHint={difficulty === 'easy'}
               invalid={feedback?.tone === 'miss'}
               ariaDescribedBy={feedback ? feedbackId : undefined}
               label={
@@ -1645,11 +1708,6 @@ export const LinkGame = memo(function LinkGame({
                 const isTarget = player.id === activePuzzle.targetPlayer.id;
                 return {
                   disabled: isUsed,
-                  subtitle: `${player.birthYear} · ${
-                    lang === 'pl'
-                      ? formatPolishClubsCount(player.clubs.length)
-                      : `${player.clubs.length} clubs`
-                  }`,
                   badgeLabel: isUsed
                     ? lang === 'pl'
                       ? 'W łańcuchu'

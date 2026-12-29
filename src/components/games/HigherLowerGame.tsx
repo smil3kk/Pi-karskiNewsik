@@ -16,9 +16,11 @@ import type { Language } from '../../types/portal';
 import { GAME_CLUBS, type GamePlayer } from '../../data/gamesPlayers';
 import { ClubBadge, NationBadge, PlayerAvatar } from './ui';
 import {
+  readGameDifficulty,
   readGamesStats,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { triggerHaptic } from '../../utils/haptics';
 import {
@@ -34,6 +36,8 @@ import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface HigherLowerGameProps {
   lang: Language;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -52,12 +56,14 @@ function getLastClubLabel(player: GamePlayer): string {
 
 export const HigherLowerGame = memo(function HigherLowerGame({
   lang,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: HigherLowerGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const [metric, setMetric] = useState<HigherLowerMetric>('goals');
   const [pair, setPair] = useState<[GamePlayer, GamePlayer]>(() =>
-    pickInitialDuel('goals')
+    pickInitialDuel('goals', Math.random, undefined, difficulty)
   );
   const [score, setScore] = useState<number>(0);
   const [bestScore, setBestScore] = useState<number>(
@@ -85,9 +91,9 @@ export const HigherLowerGame = memo(function HigherLowerGame({
   useEffect(() => clearTimers, [clearTimers]);
 
   const startFreshRun = useCallback(
-    (nextMetric: HigherLowerMetric) => {
+    (nextMetric: HigherLowerMetric, nextDiff: GameDifficulty = difficulty) => {
       clearTimers();
-      const nextPair = pickInitialDuel(nextMetric);
+      const nextPair = pickInitialDuel(nextMetric, Math.random, undefined, nextDiff);
       recentIdsRef.current = [nextPair[0].id, nextPair[1].id];
       setMetric(nextMetric);
       setPair(nextPair);
@@ -96,8 +102,16 @@ export const HigherLowerGame = memo(function HigherLowerGame({
       setVerdict(null);
       setAnimatedValueB(0);
     },
-    [clearTimers]
+    [clearTimers, difficulty]
   );
+
+  const prevDiffRef = useRef(difficulty);
+  useEffect(() => {
+    if (prevDiffRef.current !== difficulty) {
+      prevDiffRef.current = difficulty;
+      startFreshRun(metric, difficulty);
+    }
+  }, [difficulty, metric, startFreshRun]);
 
   const handleSwitchMetric = useCallback(
     (nextMetric: HigherLowerMetric) => {
@@ -139,9 +153,16 @@ export const HigherLowerGame = memo(function HigherLowerGame({
 
           timeoutRef.current = window.setTimeout(() => {
             const recentSet = new Set(recentIdsRef.current);
-            const challenger = pickNextChallenger(playerB, metric, recentSet);
+            const challenger = pickNextChallenger(
+              playerB,
+              metric,
+              recentSet,
+              Math.random,
+              undefined,
+              difficulty
+            );
             recentIdsRef.current = [
-              ...recentIdsRef.current.slice(-(REVEAL_HISTORY_SLICE)),
+              ...recentIdsRef.current.slice(-REVEAL_HISTORY_SLICE),
               challenger.id,
             ];
             setPair([playerB, challenger]);
@@ -186,7 +207,7 @@ export const HigherLowerGame = memo(function HigherLowerGame({
       };
       rafRef.current = window.requestAnimationFrame(tick);
     },
-    [phase, pair, metric, score, bestScore, onStatsUpdated]
+    [phase, pair, metric, score, bestScore, onStatsUpdated, difficulty]
   );
 
   const handleShare = useCallback(async () => {
@@ -516,10 +537,17 @@ export const HigherLowerGame = memo(function HigherLowerGame({
               </span>
             </h2>
 
-            <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA] max-w-md mx-auto">
-              {playerA.nationality.flag} <strong>{playerA.name}</strong> ({valA}) vs{' '}
-              {playerB.nationality.flag} <strong>{playerB.name}</strong> ({valB}) —{' '}
-              {unitLabel}
+            <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA] max-w-md mx-auto flex flex-wrap items-center justify-center gap-1.5">
+              <span className="inline-flex items-center gap-1">
+                <NationBadge nationality={playerA.nationality} size="xs" lang={lang} />
+                <strong>{playerA.name}</strong> ({valA})
+              </span>
+              <span>vs</span>
+              <span className="inline-flex items-center gap-1">
+                <NationBadge nationality={playerB.nationality} size="xs" lang={lang} />
+                <strong>{playerB.name}</strong> ({valB})
+              </span>
+              <span>— {unitLabel}</span>
             </p>
           </div>
 

@@ -5,6 +5,11 @@
  * Strictly lazy-loaded via `src/data/gamesPlayers.ts` inside React.lazy game chunks.
  */
 
+import {
+  getVerifiedPlayerPhotoUrl,
+  VERIFIED_ESPN_PLAYER_IDS,
+} from './playerPhotos';
+
 export type GamePlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 
 export type GameTrophyId =
@@ -43,8 +48,10 @@ export interface GamePlayer {
   trophies: GameTrophyId[];
   careerGoalsApprox: number;
   intlCapsApprox: number;
-  /** Real ESPN soccer athlete ID for official headshot photos where known */
+  /** Real ESPN soccer athlete ID where known */
   espnId?: number;
+  /** Verified HTTP-200 portrait URL (Wikimedia / transparent cutout) for active superstars */
+  photoUrl?: string;
   /** Canonical club ID for badge/color theming */
   primaryClub: string;
   /** 1 = global icon, 2 = top-flight star, 3 = deep football-nerd pick */
@@ -195,8 +202,8 @@ export const CLUB_METADATA: Record<string, ClubMetadata> = {
   bournemouth: { id: 'bournemouth', name: 'AFC Bournemouth', shortName: 'BOU', espnTeamId: 349, primaryColor: '#DA291C', secondaryColor: '#000000', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
   nottingham_forest: { id: 'nottingham_forest', name: 'Nottingham Forest', shortName: 'NFO', espnTeamId: 393, primaryColor: '#DD0000', secondaryColor: '#FFFFFF', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
   leeds: { id: 'leeds', name: 'Leeds United', shortName: 'LEE', espnTeamId: 357, primaryColor: '#FFCD00', secondaryColor: '#1D428A', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
-  sunderland: { id: 'sunderland', name: 'Sunderland AFC', shortName: 'SUN', espnTeamId: 366, primaryColor: '#EB172B', secondaryColor: '#FFFFFF', league: 'Championship', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
-  blackburn: { id: 'blackburn', name: 'Blackburn Rovers', shortName: 'BBR', espnTeamId: 365, primaryColor: '#009EE0', secondaryColor: '#FFFFFF', league: 'Championship', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
+  sunderland: { id: 'sunderland', name: 'Sunderland AFC', shortName: 'SUN', espnTeamId: 366, primaryColor: '#EB172B', secondaryColor: '#FFFFFF', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
+  blackburn: { id: 'blackburn', name: 'Blackburn Rovers', shortName: 'BBR', espnTeamId: 365, primaryColor: '#009EE0', secondaryColor: '#FFFFFF', league: 'Premier League', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
 
   // === LA LIGA (16) ===
   real_madrid: { id: 'real_madrid', name: 'Real Madryt', shortName: 'RMA', espnTeamId: 86, primaryColor: '#FEBE10', secondaryColor: '#00529F', league: 'La Liga', flag: '🇪🇸' },
@@ -225,7 +232,7 @@ export const CLUB_METADATA: Record<string, ClubMetadata> = {
   stuttgart: { id: 'stuttgart', name: 'VfB Stuttgart', shortName: 'VFB', espnTeamId: 134, primaryColor: '#E32219', secondaryColor: '#FFFFFF', league: 'Bundesliga', flag: '🇩🇪' },
   wolfsburg: { id: 'wolfsburg', name: 'VfL Wolfsburg', shortName: 'WOB', espnTeamId: 138, primaryColor: '#65B32E', secondaryColor: '#FFFFFF', league: 'Bundesliga', flag: '🇩🇪' },
   gladbach: { id: 'gladbach', name: "Borussia M'gladbach", shortName: 'BMG', espnTeamId: 268, primaryColor: '#000000', secondaryColor: '#259B24', league: 'Bundesliga', flag: '🇩🇪' },
-  schalke: { id: 'schalke', name: 'FC Schalke 04', shortName: 'S04', espnTeamId: 133, primaryColor: '#004D9D', secondaryColor: '#FFFFFF', league: '2. Bundesliga', flag: '🇩🇪' },
+  schalke: { id: 'schalke', name: 'FC Schalke 04', shortName: 'S04', espnTeamId: 133, primaryColor: '#004D9D', secondaryColor: '#FFFFFF', league: 'Bundesliga', flag: '🇩🇪' },
   werder: { id: 'werder', name: 'Werder Brema', shortName: 'SVW', espnTeamId: 137, primaryColor: '#1D9053', secondaryColor: '#FFFFFF', league: 'Bundesliga', flag: '🇩🇪' },
   freiburg: { id: 'freiburg', name: 'SC Freiburg', shortName: 'SCF', espnTeamId: 126, primaryColor: '#000000', secondaryColor: '#E30613', league: 'Bundesliga', flag: '🇩🇪' },
   hoffenheim: { id: 'hoffenheim', name: 'TSG Hoffenheim', shortName: 'TSG', espnTeamId: 7911, primaryColor: '#1961B5', secondaryColor: '#FFFFFF', league: 'Bundesliga', flag: '🇩🇪' },
@@ -248,7 +255,7 @@ export const CLUB_METADATA: Record<string, ClubMetadata> = {
   udinese: { id: 'udinese', name: 'Udinese Calcio', shortName: 'UDI', espnTeamId: 118, primaryColor: '#000000', secondaryColor: '#FFFFFF', league: 'Serie A', flag: '🇮🇹' },
   parma: { id: 'parma', name: 'Parma Calcio', shortName: 'PAR', espnTeamId: 115, primaryColor: '#FFD200', secondaryColor: '#004B91', league: 'Serie A', flag: '🇮🇹' },
   genoa: { id: 'genoa', name: 'Genoa CFC', shortName: 'GEN', espnTeamId: 3263, primaryColor: '#AD1919', secondaryColor: '#002B5C', league: 'Serie A', flag: '🇮🇹' },
-  sampdoria: { id: 'sampdoria', name: 'UC Sampdoria', shortName: 'SAM', espnTeamId: 2734, primaryColor: '#005AA9', secondaryColor: '#E30613', league: 'Serie B', flag: '🇮🇹' },
+  sampdoria: { id: 'sampdoria', name: 'UC Sampdoria', shortName: 'SAM', espnTeamId: 2734, primaryColor: '#005AA9', secondaryColor: '#E30613', league: 'Serie A', flag: '🇮🇹' },
 
   // === LIGUE 1 & EUROPE (20) ===
   psg: { id: 'psg', name: 'Paris Saint-Germain', shortName: 'PSG', espnTeamId: 160, primaryColor: '#004170', secondaryColor: '#DA291C', league: 'Ligue 1', flag: '🇫🇷' },
@@ -262,9 +269,9 @@ export const CLUB_METADATA: Record<string, ClubMetadata> = {
   ajax: { id: 'ajax', name: 'AFC Ajax', shortName: 'AJA', espnTeamId: 139, primaryColor: '#D2122E', secondaryColor: '#FFFFFF', league: 'Eredivisie', flag: '🇳🇱' },
   psv: { id: 'psv', name: 'PSV Eindhoven', shortName: 'PSV', espnTeamId: 148, primaryColor: '#ED1C24', secondaryColor: '#FFFFFF', league: 'Eredivisie', flag: '🇳🇱' },
   feyenoord: { id: 'feyenoord', name: 'Feyenoord Rotterdam', shortName: 'FEY', espnTeamId: 142, primaryColor: '#EE1C25', secondaryColor: '#000000', league: 'Eredivisie', flag: '🇳🇱' },
-  benfica: { id: 'benfica', name: 'SL Benfica', shortName: 'BEN', espnTeamId: 1929, primaryColor: '#E83030', secondaryColor: '#FFFFFF', league: 'Liga Portugal', flag: '🇵🇹' },
-  porto: { id: 'porto', name: 'FC Porto', shortName: 'POR', espnTeamId: 437, primaryColor: '#00428C', secondaryColor: '#FFFFFF', league: 'Liga Portugal', flag: '🇵🇹' },
-  sporting: { id: 'sporting', name: 'Sporting CP', shortName: 'SCP', espnTeamId: 2250, primaryColor: '#008057', secondaryColor: '#FFFFFF', league: 'Liga Portugal', flag: '🇵🇹' },
+  benfica: { id: 'benfica', name: 'SL Benfica', shortName: 'BEN', espnTeamId: 1929, primaryColor: '#E83030', secondaryColor: '#FFFFFF', league: 'Primeira Liga', flag: '🇵🇹' },
+  porto: { id: 'porto', name: 'FC Porto', shortName: 'POR', espnTeamId: 437, primaryColor: '#00428C', secondaryColor: '#FFFFFF', league: 'Primeira Liga', flag: '🇵🇹' },
+  sporting: { id: 'sporting', name: 'Sporting CP', shortName: 'SCP', espnTeamId: 2250, primaryColor: '#008057', secondaryColor: '#FFFFFF', league: 'Primeira Liga', flag: '🇵🇹' },
   celtic: { id: 'celtic', name: 'Celtic FC', shortName: 'CEL', espnTeamId: 256, primaryColor: '#018749', secondaryColor: '#FFFFFF', league: 'Scottish Premiership', flag: '🏴󠁧󠁢󠁳󠁣󠁴󠁿' },
   rangers: { id: 'rangers', name: 'Rangers FC', shortName: 'RAN', espnTeamId: 257, primaryColor: '#1B458F', secondaryColor: '#E30613', league: 'Scottish Premiership', flag: '🏴󠁧󠁢󠁳󠁣󠁴󠁿' },
   galatasaray: { id: 'galatasaray', name: 'Galatasaray SK', shortName: 'GAL', espnTeamId: 432, primaryColor: '#A90432', secondaryColor: '#FDB912', league: 'Süper Lig', flag: '🇹🇷' },
@@ -275,7 +282,7 @@ export const CLUB_METADATA: Record<string, ClubMetadata> = {
   // === POLISH EKSTRAKLASA, SAUDI PRO, MLS & SOUTH AMERICA (14) ===
   lech: { id: 'lech', name: 'Lech Poznań', shortName: 'LPO', espnTeamId: 2990, primaryColor: '#0055A4', secondaryColor: '#FFFFFF', league: 'Ekstraklasa', flag: '🇵🇱' },
   legia: { id: 'legia', name: 'Legia Warszawa', shortName: 'LEG', espnTeamId: 555, primaryColor: '#007A33', secondaryColor: '#D9232E', league: 'Ekstraklasa', flag: '🇵🇱' },
-  wisla_krakow: { id: 'wisla_krakow', name: 'Wisła Kraków', shortName: 'WIS', espnTeamId: 488, primaryColor: '#D40026', secondaryColor: '#0055A4', league: '1. Liga', flag: '🇵🇱' },
+  wisla_krakow: { id: 'wisla_krakow', name: 'Wisła Kraków', shortName: 'WIS', espnTeamId: 488, primaryColor: '#D40026', secondaryColor: '#0055A4', league: 'Ekstraklasa', flag: '🇵🇱' },
   jagiellonia: { id: 'jagiellonia', name: 'Jagiellonia Białystok', shortName: 'JAG', espnTeamId: 11505, primaryColor: '#FFD100', secondaryColor: '#DA291C', league: 'Ekstraklasa', flag: '🇵🇱' },
   rakow: { id: 'rakow', name: 'Raków Częstochowa', shortName: 'RAK', espnTeamId: 21005, primaryColor: '#CC0000', secondaryColor: '#0038A8', league: 'Ekstraklasa', flag: '🇵🇱' },
   inter_miami: { id: 'inter_miami', name: 'Inter Miami', shortName: 'MIA', espnTeamId: 20232, primaryColor: '#F7B5CD', secondaryColor: '#231F20', league: 'MLS', flag: '🇺🇸' },
@@ -585,6 +592,70 @@ const EXTRA_GAME_CLUBS: Record<string, GameClubMeta> = {
 };
 
 /**
+ * Canonical club-to-league resolver covering all clubs in CLUB_METADATA and EXTRA_GAME_CLUBS.
+ */
+const FLAG_TO_DEFAULT_LEAGUE: Readonly<Record<string, string>> = {
+  '🏴󠁧󠁢󠁥󠁮󠁧󠁿': 'Premier League',
+  '🏴󠁧󠁢󠁷󠁬󠁳󠁿': 'Premier League',
+  '🇪🇸': 'La Liga',
+  '🇩🇪': 'Bundesliga',
+  '🇮🇹': 'Serie A',
+  '🇫🇷': 'Ligue 1',
+  '🇵🇱': 'Ekstraklasa',
+  '🇳🇱': 'Eredivisie',
+  '🇵🇹': 'Primeira Liga',
+  '🇸🇦': 'Saudi Pro League',
+  '🇺🇸': 'MLS',
+  '🇨🇦': 'MLS',
+  '🇹🇷': 'Süper Lig',
+  '🏴󠁧󠁢󠁳󠁣󠁴󠁿': 'Scottish Premiership',
+  '🇧🇪': 'Jupiler Pro League',
+  '🇨🇭': 'Swiss Super League',
+  '🇦🇹': 'Bundesliga (AT)',
+  '🇧🇷': 'Brasileirão',
+  '🇦🇷': 'Primera División',
+  '🇲🇽': 'Liga MX',
+  '🇬🇷': 'Super League Greece',
+  '🇺🇦': 'Ukrainian Premier League',
+  '🇷🇺': 'Russian Premier League',
+  '🇭🇷': 'HNL',
+  '🇷🇸': 'SuperLiga',
+  '🇨🇿': 'Czech First League',
+  '🇸🇪': 'Allsvenskan',
+  '🇳🇴': 'Eliteserien',
+  '🇩🇰': 'Superliga',
+  '🇯🇵': 'J1 League',
+  '🇰🇷': 'K League 1',
+  '🇶🇦': 'Qatar Stars League',
+};
+
+const LOWER_DIVISION_CLUB_OVERRIDES: Readonly<Record<string, string>> = {
+  znicz_pruszkow: '1. Liga',
+  mk_dons: 'League One',
+  barnsley: 'Championship',
+  millwall: 'Championship',
+  bristol_city: 'Championship',
+  preston: 'Championship',
+  karlsruhe: '2. Bundesliga',
+  munich_1860: '3. Liga',
+  paderborn: '2. Bundesliga',
+  ny_cosmos: 'NASL',
+};
+
+export function getClubLeague(clubId: string): string | null {
+  const direct = CLUB_METADATA[clubId]?.league;
+  if (direct) return direct;
+  if (LOWER_DIVISION_CLUB_OVERRIDES[clubId]) {
+    return LOWER_DIVISION_CLUB_OVERRIDES[clubId];
+  }
+  const extra = EXTRA_GAME_CLUBS[clubId];
+  if (extra && FLAG_TO_DEFAULT_LEAGUE[extra.flag]) {
+    return FLAG_TO_DEFAULT_LEAGUE[extra.flag];
+  }
+  return null;
+}
+
+/**
  * Unified canonical club lookup used by all 13 games.
  */
 export const GAME_CLUBS: Record<string, GameClubMeta> = {
@@ -615,110 +686,10 @@ export type CompactPlayerTuple = [
 ];
 
 /**
- * Verified ESPN Soccer Athlete IDs for global icons & top-flight stars.
+ * Verified ESPN Soccer Athlete IDs for 400+ global icons & top-flight stars.
  */
 export const KNOWN_ESPN_PLAYER_IDS: Readonly<Record<string, number>> = {
-  lionel_messi: 45843,
-  cristiano_ronaldo: 22774,
-  robert_lewandowski: 125824,
-  kylian_mbappe: 231388,
-  erling_haaland: 253989,
-  mohamed_salah: 173896,
-  kevin_de_bruyne: 136723,
-  neymar: 132948,
-  karim_benzema: 83396,
-  luka_modric: 76762,
-  vinicius_junior: 252107,
-  jude_bellingham: 291281,
-  harry_kane: 142200,
-  bukayo_saka: 280555,
-  phil_foden: 253603,
-  cole_palmer: 301062,
-  virgil_van_dijk: 162105,
-  rodri: 229909,
-  lamine_yamal: 362520,
-  pedri: 287594,
-  gavi: 317275,
-  jamal_musiala: 297897,
-  florian_wirtz: 300161,
-  wojciech_szczesny: 134488,
-  piotr_zielinski: 176911,
-  manuel_neuer: 92407,
-  thomas_muller: 127700,
-  toni_kroos: 109471,
-  thibaut_courtois: 133673,
-  alisson_becker: 189872,
-  heung_min_son: 149945,
-  bruno_fernandes: 183482,
-  lautaro_martinez: 233158,
-  antoine_griezmann: 142764,
-  luis_suarez: 125088,
-  sergio_ramos: 42841,
-  zlatan_ibrahimovic: 15066,
-  martin_odegaard: 204625,
-  declan_rice: 251329,
-  william_saliba: 280807,
-  bernardo_silva: 193884,
-  ruben_dias: 245368,
-  ederson: 189021,
-  alexander_isak: 239303,
-  emiliano_martinez: 174921,
-  alexis_mac_allister: 258086,
-  enzo_fernandez: 290665,
-  moises_caicedo: 301645,
-  raphinha: 234538,
-  frenkie_de_jong: 229591,
-  dani_olmo: 231750,
-  marc_andre_ter_stegen: 159946,
-  federico_valverde: 239891,
-  rodrygo: 263971,
-  antonio_rudiger: 169087,
-  dani_carvajal: 177525,
-  eduardo_camavinga: 285549,
-  aurelien_tchouameni: 269049,
-  trent_alexander_arnold: 243547,
-  julian_alvarez: 281623,
-  jan_oblak: 164702,
-  nico_williams: 309029,
-  joshua_kimmich: 205044,
-  alphonso_davies: 243173,
-  leroy_sane: 204877,
-  nicolo_barella: 217720,
-  rafael_leao: 268142,
-  theo_hernandez: 229621,
-  mike_maignan: 198664,
-  christian_pulisic: 230627,
-  romelu_lukaku: 135376,
-  paulo_dybala: 177399,
-  dusan_vlahovic: 254135,
-  victor_osimhen: 255825,
-  ousmane_dembele: 229495,
-  achraf_hakimi: 245058,
-  gianluigi_donnarumma: 224819,
-  khvicha_kvaratskhelia: 277624,
-  vitinha: 294895,
-  marquinhos: 176840,
-  angel_di_maria: 112202,
-  ngolo_kante: 199562,
-  riyad_mahrez: 196111,
-  sadio_mane: 169671,
-  sergio_busquets: 125546,
-  jordi_alba: 137265,
-  marco_reus: 134332,
-  olivier_giroud: 129534,
-  hugo_lloris: 72622,
-  jakub_blaszczykowski: 95181,
-  lukasz_piszczek: 97035,
-  grzegorz_krychowiak: 139729,
-  kamil_glik: 147120,
-  arkadiusz_milik: 177790,
-  krzysztof_piatek: 248384,
-  matty_cash: 241368,
-  nicola_zalewski: 306127,
-  sebastian_szymanski: 252936,
-  jakub_kiwior: 299923,
-  jan_bednarek: 230294,
-  lukasz_fabianski: 76045,
+  ...VERIFIED_ESPN_PLAYER_IDS,
 };
 
 function inferPrimaryClub(clubs: string[], currentLeague: string): string {
@@ -787,6 +758,7 @@ export function buildPlayersFromTuples(tuples: readonly CompactPlayerTuple[]): G
       const popularityTier =
         explicitTier ?? inferPopularityTier(trophies, careerGoalsApprox, intlCapsApprox, clubs);
       const espnId = explicitEspnId ?? KNOWN_ESPN_PLAYER_IDS[id];
+      const photoUrl = getVerifiedPlayerPhotoUrl(id);
       const player: GamePlayer = {
         id,
         name,
@@ -809,6 +781,9 @@ export function buildPlayersFromTuples(tuples: readonly CompactPlayerTuple[]): G
       };
       if (espnId !== undefined) {
         player.espnId = espnId;
+      }
+      if (photoUrl !== undefined) {
+        player.photoUrl = photoUrl;
       }
       return player;
     }

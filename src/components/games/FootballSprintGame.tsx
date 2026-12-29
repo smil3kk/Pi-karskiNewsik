@@ -13,23 +13,29 @@ import {
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
+  readGameDifficulty,
   readGamesStats,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { triggerHaptic } from '../../utils/haptics';
+import { GAMES_PLAYERS_BY_ID } from '../../data/gamesPlayers';
 import {
   applySprintAnswer,
   buildSprintShareText,
   generateSprintQuestion,
   getSprintComboMultiplier,
-  SPRINT_DURATION_SEC,
+  getSprintDurationSec,
   type SprintQuestion,
 } from './footballSprintEngine';
+import { ClubBadge, NationBadge, PlayerAvatar } from './ui';
 import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface FootballSprintGameProps {
   lang: Language;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -38,11 +44,14 @@ type SprintPhase = 'ready' | 'playing' | 'finished';
 
 export const FootballSprintGame = memo(function FootballSprintGame({
   lang,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: FootballSprintGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const durationSec = getSprintDurationSec(difficulty);
   const [phase, setPhase] = useState<SprintPhase>('ready');
-  const [timeLeft, setTimeLeft] = useState<number>(SPRINT_DURATION_SEC);
+  const [timeLeft, setTimeLeft] = useState<number>(durationSec);
   const [score, setScore] = useState<number>(0);
   const [bestScore, setBestScore] = useState<number>(
     () => readGamesStats().perGame.sprint.bestScore
@@ -52,7 +61,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
   const [correctCount, setCorrectCount] = useState<number>(0);
   const [totalAnswered, setTotalAnswered] = useState<number>(0);
   const [question, setQuestion] = useState<SprintQuestion>(() =>
-    generateSprintQuestion(0)
+    generateSprintQuestion(0, Math.random, undefined, difficulty)
   );
   const [flashAnswer, setFlashAnswer] = useState<{
     optionId: string;
@@ -78,6 +87,19 @@ export const FootballSprintGame = memo(function FootballSprintGame({
   }, []);
 
   useEffect(() => clearPendingAdvance, [clearPendingAdvance]);
+
+  // Sync duration & preview question when difficulty changes while idle
+  const prevDiffRef = useRef(difficulty);
+  useEffect(() => {
+    if (prevDiffRef.current !== difficulty) {
+      prevDiffRef.current = difficulty;
+      clearPendingAdvance();
+      setPhase('ready');
+      setTimeLeft(getSprintDurationSec(difficulty));
+      setFlashAnswer(null);
+      setQuestion(generateSprintQuestion(0, Math.random, undefined, difficulty));
+    }
+  }, [difficulty, clearPendingAdvance]);
 
   const finishRound = useCallback(() => {
     clearPendingAdvance();
@@ -113,7 +135,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
     clearPendingAdvance();
     triggerHaptic(12);
     seqRef.current = 1;
-    setTimeLeft(SPRINT_DURATION_SEC);
+    setTimeLeft(durationSec);
     setScore(0);
     setStreak(0);
     setMaxStreak(0);
@@ -121,9 +143,9 @@ export const FootballSprintGame = memo(function FootballSprintGame({
     setTotalAnswered(0);
     setFlashAnswer(null);
     setBonusPulse(0);
-    setQuestion(generateSprintQuestion(0));
+    setQuestion(generateSprintQuestion(0, Math.random, undefined, difficulty));
     setPhase('playing');
-  }, [clearPendingAdvance]);
+  }, [clearPendingAdvance, durationSec, difficulty]);
 
   const handleSelectOption = useCallback(
     (optionId: string) => {
@@ -160,11 +182,11 @@ export const FootballSprintGame = memo(function FootballSprintGame({
       nextTimerRef.current = window.setTimeout(() => {
         const nextSeq = seqRef.current;
         seqRef.current += 1;
-        setQuestion(generateSprintQuestion(nextSeq));
+        setQuestion(generateSprintQuestion(nextSeq, Math.random, undefined, difficulty));
         setFlashAnswer(null);
       }, 240);
     },
-    [phase, flashAnswer, question.correctOptionId, streak, bestScore]
+    [phase, flashAnswer, question.correctOptionId, streak, bestScore, difficulty]
   );
 
   const handleShare = useCallback(async () => {
@@ -181,7 +203,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
   }, [score, correctCount, totalAnswered, maxStreak, bestScore, lang, onNotify]);
 
   const currentMultiplier = getSprintComboMultiplier(streak);
-  const timerPct = Math.min(100, Math.round((timeLeft / SPRINT_DURATION_SEC) * 100));
+  const timerPct = Math.min(100, Math.round((timeLeft / durationSec) * 100));
   const accuracyPct =
     totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 0;
 
@@ -193,7 +215,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-              {lang === 'pl' ? 'Sprint 60 sekund' : '60-Second Football Sprint'}
+              {lang === 'pl' ? `Sprint ${durationSec} sekund` : `${durationSec}-Second Football Sprint`}
             </h1>
             <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
               {lang === 'pl'
@@ -304,7 +326,7 @@ export const FootballSprintGame = memo(function FootballSprintGame({
 
           <div className="relative z-10 space-y-2 max-w-md mx-auto">
             <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7]">
-              {lang === 'pl' ? 'Gotowy na 60 sekund?' : 'Ready for 60 seconds?'}
+              {lang === 'pl' ? `Gotowy na ${durationSec} sekund?` : `Ready for ${durationSec} seconds?`}
             </h2>
             <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA] leading-relaxed">
               {lang === 'pl'
@@ -371,6 +393,8 @@ export const FootballSprintGame = memo(function FootballSprintGame({
               const isCorrectOption = opt.id === question.correctOptionId;
               const showCorrectHighlight = flashAnswer !== null && isCorrectOption;
               const showWrongHighlight = isPicked && !flashAnswer.isCorrect;
+              const optionPlayer =
+                opt.badgeKind === 'player' ? GAMES_PLAYERS_BY_ID[opt.id] : undefined;
 
               return (
                 <button
@@ -388,11 +412,15 @@ export const FootballSprintGame = memo(function FootballSprintGame({
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    {opt.badge && (
-                      <span className="text-lg leading-none shrink-0" aria-hidden="true">
-                        {opt.badge}
-                      </span>
-                    )}
+                    {opt.badgeKind === 'club' ? (
+                      <ClubBadge clubId={opt.id} size="sm" />
+                    ) : opt.badgeKind === 'nation' ? (
+                      <NationBadge nationality={opt.id} size="sm" lang={lang} />
+                    ) : optionPlayer ? (
+                      <PlayerAvatar player={optionPlayer} size="xs" />
+                    ) : opt.badge ? (
+                      <NationBadge nationality={opt.badge} size="sm" lang={lang} />
+                    ) : null}
                     <span className="truncate">
                       {lang === 'pl' ? opt.labelPl : opt.labelEn}
                     </span>

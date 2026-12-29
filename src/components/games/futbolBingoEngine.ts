@@ -7,11 +7,15 @@ import {
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
   GAMES_PLAYERS,
+  playerMatchesCriterion as canonicalPlayerMatchesCriterion,
   type GamePlayer,
-  type GamePlayerPosition,
   type GameTrophyId,
 } from '../../data/gamesPlayers';
-import { seededRandom, seededShuffle } from '../../utils/gamesEngine';
+import {
+  seededRandom,
+  seededShuffle,
+  type GameDifficulty,
+} from '../../utils/gamesEngine';
 
 export type BingoCriterionKind = 'club' | 'nationality' | 'position' | 'trophy' | 'league';
 
@@ -26,9 +30,10 @@ export interface BingoCriterion {
 
 export interface BingoSession {
   seed: string;
+  difficulty: GameDifficulty;
   /** 16 squares (4×4 row-major) */
   squares: BingoCriterion[];
-  /** 36 shuffled players guaranteed to cover all 16 squares simultaneously */
+  /** Shuffled players (42 / 34 / 26 by difficulty) guaranteed to cover all 16 squares simultaneously */
   deck: GamePlayer[];
 }
 
@@ -41,7 +46,13 @@ export interface FilledBingoSquare {
 
 export type BingoTier = 'none' | 'bronze' | 'silver' | 'gold';
 
-export const BINGO_DECK_SIZE = 36;
+export const BINGO_DECK_SIZE = 34;
+
+export function getBingoDeckSize(difficulty: GameDifficulty = 'medium'): number {
+  if (difficulty === 'easy') return 42;
+  if (difficulty === 'hard') return 26;
+  return 34;
+}
 
 export const BINGO_LINES: readonly (readonly [number, number, number, number])[] = [
   // Rows
@@ -92,27 +103,25 @@ const POSITION_CRITERIA: readonly BingoCriterion[] = [
 ];
 
 const LEAGUE_STATUS_CRITERIA: readonly BingoCriterion[] = [
-  { id: 'league:Saudi Pro League', kind: 'league', value: 'Saudi Pro League', labelPl: 'Saudi Pro', labelEn: 'Saudi Pro', badge: '🇸🇦' },
-  { id: 'league:MLS', kind: 'league', value: 'MLS', labelPl: 'MLS', labelEn: 'MLS', badge: '🇺🇸' },
-  { id: 'league:Emerytura', kind: 'league', value: 'Emerytura', labelPl: 'Emerytura', labelEn: 'Retired', badge: '🏛️' },
+  { id: 'league:Premier League', kind: 'league', value: 'Premier League', labelPl: 'Premier League', labelEn: 'Premier League', badge: 'PL' },
+  { id: 'league:La Liga', kind: 'league', value: 'La Liga', labelPl: 'La Liga', labelEn: 'La Liga', badge: 'LL' },
+  { id: 'league:Serie A', kind: 'league', value: 'Serie A', labelPl: 'Serie A', labelEn: 'Serie A', badge: 'SA' },
+  { id: 'league:Bundesliga', kind: 'league', value: 'Bundesliga', labelPl: 'Bundesliga', labelEn: 'Bundesliga', badge: 'BL' },
+  { id: 'league:Ligue 1', kind: 'league', value: 'Ligue 1', labelPl: 'Ligue 1', labelEn: 'Ligue 1', badge: 'L1' },
+  { id: 'league:Ekstraklasa', kind: 'league', value: 'Ekstraklasa', labelPl: 'Ekstraklasa', labelEn: 'Ekstraklasa', badge: 'EK' },
+  { id: 'league:Saudi Pro League', kind: 'league', value: 'Saudi Pro League', labelPl: 'Saudi Pro', labelEn: 'Saudi Pro', badge: 'SPL' },
+  { id: 'league:MLS', kind: 'league', value: 'MLS', labelPl: 'MLS', labelEn: 'MLS', badge: 'MLS' },
+  { id: 'league:Emerytura', kind: 'league', value: 'Emerytura', labelPl: 'Emerytura', labelEn: 'Retired', badge: 'LEG' },
 ];
 
 export function playerMatchesBingoCriterion(
   player: GamePlayer,
   criterion: BingoCriterion
 ): boolean {
-  switch (criterion.kind) {
-    case 'club':
-      return player.clubs.includes(criterion.value);
-    case 'nationality':
-      return player.nationality.code === criterion.value;
-    case 'position':
-      return player.position === (criterion.value as GamePlayerPosition);
-    case 'trophy':
-      return player.trophies.includes(criterion.value as GameTrophyId);
-    case 'league':
-      return player.currentLeague === criterion.value;
-  }
+  return canonicalPlayerMatchesCriterion(player, {
+    type: criterion.kind === 'nationality' ? 'nation' : criterion.kind,
+    value: criterion.value,
+  });
 }
 
 function buildBingoCriteriaPool(
@@ -165,8 +174,16 @@ function buildBingoCriteriaPool(
     });
   }
 
+  const cupTrophies = new Set<GameTrophyId>([
+    'ucl',
+    'world_cup',
+    'euro',
+    'copa_america',
+    'ballon_dor',
+  ]);
+
   for (const [trophyId, count] of trophyCounts.entries()) {
-    if (count < 10) continue;
+    if (!cupTrophies.has(trophyId) || count < 10) continue;
     const meta = GAME_TROPHY_LABELS[trophyId];
     pool.push({
       id: `trophy:${trophyId}`,
@@ -196,22 +213,18 @@ function buildBingoCriteriaPool(
 
 const BINGO_CRITERIA_POOL = buildBingoCriteriaPool(GAMES_PLAYERS);
 
-/**
- * Finds 16 distinct witness players so every square on the 4×4 board is guaranteed
- * simultaneously fillable from the 36-player deck.
- */
 function pickSixteenWitnessPlayers(
   squares: readonly BingoCriterion[],
-  rng: () => number
+  rng: () => number,
+  playerPool: readonly GamePlayer[]
 ): GamePlayer[] | null {
   const candidatesBySq = squares.map((sq) =>
     seededShuffle(
-      GAMES_PLAYERS.filter((p) => playerMatchesBingoCriterion(p, sq)),
+      playerPool.filter((p) => playerMatchesBingoCriterion(p, sq)),
       rng
     )
   );
 
-  // Assign rarest squares first for fast exact matching
   const order = Array.from({ length: squares.length }, (_, i) => i).sort(
     (a, b) => candidatesBySq[a].length - candidatesBySq[b].length
   );
@@ -230,11 +243,19 @@ function pickSixteenWitnessPlayers(
 }
 
 /**
- * Generates a deterministic 4×4 Bingo board + 36-player shuffled deck where
- * all 16 squares (including Full Card 16/16 Złote Bingo) are guaranteed reachable.
+ * Generates a deterministic 4×4 Bingo board + difficulty-scaled shuffled deck (42 / 34 / 26)
+ * where all 16 squares (including Full Card 16/16 Złote Bingo) are guaranteed reachable.
  */
-export function generateBingoSession(seed: string): BingoSession {
-  const rng = seededRandom(seed);
+export function generateBingoSession(
+  seed: string,
+  difficulty: GameDifficulty = 'medium'
+): BingoSession {
+  const rng = seededRandom(`${seed}:${difficulty}`);
+  const deckSize = getBingoDeckSize(difficulty);
+  const playerPool =
+    difficulty === 'easy'
+      ? GAMES_PLAYERS.filter((p) => p.popularityTier <= 2)
+      : GAMES_PLAYERS;
 
   const clubs = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'club');
   const nations = BINGO_CRITERIA_POOL.filter((c) => c.kind === 'nationality');
@@ -246,13 +267,13 @@ export function generateBingoSession(seed: string): BingoSession {
   let witnesses: GamePlayer[] | null = null;
 
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    // Curated balanced composition: 6 clubs + 4 nations + 3 trophies + 2 positions + 1 league/status = 16
+    // Balanced composition: 6 clubs + 4 nations + 2 trophies + 2 positions + 2 leagues = 16
     const picked: BingoCriterion[] = [
       ...seededShuffle(clubs, rng).slice(0, 6),
       ...seededShuffle(nations, rng).slice(0, 4),
-      ...seededShuffle(trophies, rng).slice(0, 3),
+      ...seededShuffle(trophies, rng).slice(0, 2),
       ...seededShuffle(positions, rng).slice(0, 2),
-      ...seededShuffle(leagues, rng).slice(0, 1),
+      ...seededShuffle(leagues, rng).slice(0, 2),
     ];
 
     if (picked.length < 16) {
@@ -267,7 +288,7 @@ export function generateBingoSession(seed: string): BingoSession {
     }
 
     const shuffledBoard = seededShuffle(picked.slice(0, 16), rng);
-    const w = pickSixteenWitnessPlayers(shuffledBoard, rng);
+    const w = pickSixteenWitnessPlayers(shuffledBoard, rng, playerPool);
     if (w) {
       chosenSquares = shuffledBoard;
       witnesses = w;
@@ -277,36 +298,38 @@ export function generateBingoSession(seed: string): BingoSession {
 
   if (!witnesses || chosenSquares.length !== 16) {
     chosenSquares = BINGO_CRITERIA_POOL.slice(0, 16);
-    witnesses = pickSixteenWitnessPlayers(chosenSquares, rng) ?? GAMES_PLAYERS.slice(0, 16);
+    witnesses =
+      pickSixteenWitnessPlayers(chosenSquares, rng, GAMES_PLAYERS) ??
+      GAMES_PLAYERS.slice(0, 16);
   }
 
   const witnessIdSet = new Set(witnesses.map((p) => p.id));
 
-  // Fill remaining 20 deck cards prioritizing players who match >= 1 board square
   const relevantExtras = seededShuffle(
-    GAMES_PLAYERS.filter(
+    playerPool.filter(
       (p) =>
         !witnessIdSet.has(p.id) &&
         chosenSquares.some((sq) => playerMatchesBingoCriterion(p, sq))
     ),
     rng
   );
-  const remainingNeeded = BINGO_DECK_SIZE - witnesses.length;
+  const remainingNeeded = Math.max(0, deckSize - witnesses.length);
   const deckPool = [...witnesses, ...relevantExtras.slice(0, remainingNeeded)];
 
-  if (deckPool.length < BINGO_DECK_SIZE) {
+  if (deckPool.length < deckSize) {
     const existing = new Set(deckPool.map((p) => p.id));
     for (const p of seededShuffle(GAMES_PLAYERS, rng)) {
       if (!existing.has(p.id)) {
         deckPool.push(p);
         existing.add(p.id);
-        if (deckPool.length === BINGO_DECK_SIZE) break;
+        if (deckPool.length === deckSize) break;
       }
     }
   }
 
   return {
     seed,
+    difficulty,
     squares: chosenSquares,
     deck: seededShuffle(deckPool, rng),
   };

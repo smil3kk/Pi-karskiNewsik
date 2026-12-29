@@ -38,10 +38,12 @@ import {
   type GameTrophyId,
 } from '../../data/gamesPlayers';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
@@ -78,7 +80,19 @@ interface LegacyFeedbackBanner {
 }
 
 export const LEGACY_MAX_ATTEMPTS = 6;
-const DAILY_LEGACY_STORAGE_KEY = 'vg_games_legacy_daily_v1';
+
+export function getLegacyMaxAttempts(difficulty: GameDifficulty = 'medium'): number {
+  if (difficulty === 'easy') return 7;
+  if (difficulty === 'hard') return 5;
+  return 6;
+}
+
+function getDailyLegacyStorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_legacy_daily_v1'
+    : `vg_games_legacy_daily_v1_${difficulty}`;
+}
+
 const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_legacy_unlimited_played_v1';
 
 /**
@@ -91,6 +105,18 @@ const RICH_LEGACY_PLAYERS: readonly GamePlayer[] = GAMES_PLAYERS.filter(
 
 const LEGACY_POOL: readonly GamePlayer[] =
   RICH_LEGACY_PLAYERS.length > 0 ? RICH_LEGACY_PLAYERS : GAMES_PLAYERS;
+
+function getLegacyPoolForDifficulty(difficulty: GameDifficulty = 'medium'): readonly GamePlayer[] {
+  if (difficulty === 'easy') {
+    const tier1 = LEGACY_POOL.filter((p) => p.popularityTier === 1);
+    return tier1.length >= 15 ? tier1 : LEGACY_POOL;
+  }
+  if (difficulty === 'medium') {
+    const tier12 = LEGACY_POOL.filter((p) => p.popularityTier <= 2);
+    return tier12.length >= 25 ? tier12 : LEGACY_POOL;
+  }
+  return LEGACY_POOL;
+}
 
 const LEGACY_TROPHY_ICON: Record<GameTrophyId, string> = {
   ucl: '🏆',
@@ -116,10 +142,14 @@ function formatDateDots(dateKey: string): string {
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 
-export function selectDailyLegacyTarget(todayKey: string): GamePlayer {
-  const rng = seededRandom(`${todayKey}:legacy`);
-  const index = Math.floor(rng() * LEGACY_POOL.length);
-  return LEGACY_POOL[index] ?? LEGACY_POOL[0];
+export function selectDailyLegacyTarget(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): GamePlayer {
+  const pool = getLegacyPoolForDifficulty(difficulty);
+  const rng = seededRandom(`${todayKey}:legacy:${difficulty}`);
+  const index = Math.floor(rng() * pool.length);
+  return pool[index] ?? pool[0];
 }
 
 function readPlayedUnlimitedIds(): string[] {
@@ -135,10 +165,12 @@ function savePlayedUnlimitedIds(ids: string[]): void {
 
 function pickUnlimitedLegacyTarget(
   excludeId: string | null,
-  playedIds: string[]
+  playedIds: string[],
+  difficulty: GameDifficulty = 'medium'
 ): { player: GamePlayer; resetHistory: boolean } {
+  const poolForDiff = getLegacyPoolForDifficulty(difficulty);
   const playedSet = new Set(playedIds);
-  const unplayed = LEGACY_POOL.filter(
+  const unplayed = poolForDiff.filter(
     (p) => !playedSet.has(p.id) && p.id !== excludeId
   );
 
@@ -148,18 +180,20 @@ function pickUnlimitedLegacyTarget(
     return { player: picked, resetHistory: false };
   }
 
-  const fallback = LEGACY_POOL.filter((p) => p.id !== excludeId);
-  const pool = fallback.length > 0 ? fallback : LEGACY_POOL;
-  const picked = pool[Math.floor(Math.random() * pool.length)] ?? LEGACY_POOL[0];
+  const fallback = poolForDiff.filter((p) => p.id !== excludeId);
+  const pool = fallback.length > 0 ? fallback : poolForDiff;
+  const picked = pool[Math.floor(Math.random() * pool.length)] ?? poolForDiff[0];
   return { player: picked, resetHistory: true };
 }
 
 function readPersistedDailyLegacy(
   todayKey: string,
-  expectedTargetId: string
+  expectedTargetId: string,
+  difficulty: GameDifficulty
 ): PersistedDailyLegacyState | null {
+  const maxAttempts = getLegacyMaxAttempts(difficulty);
   const raw = safeGetJson<Partial<PersistedDailyLegacyState> | null>(
-    DAILY_LEGACY_STORAGE_KEY,
+    getDailyLegacyStorageKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || raw.targetId !== expectedTargetId) {
@@ -174,7 +208,7 @@ function readPersistedDailyLegacy(
               typeof id === 'string' && Boolean(GAMES_PLAYERS_BY_ID[id])
           )
         )
-      ).slice(0, LEGACY_MAX_ATTEMPTS)
+      ).slice(0, maxAttempts)
     : [];
 
   return {
@@ -346,10 +380,11 @@ function getLegacyRank(attemptsUsed: number, won: boolean): LegacyRankMeta {
 
 function buildLegacyEmojiBar(
   guesses: readonly GamePlayer[],
-  targetId: string
+  targetId: string,
+  maxAttempts: number = LEGACY_MAX_ATTEMPTS
 ): string {
   const slots: string[] = [];
-  for (let i = 0; i < LEGACY_MAX_ATTEMPTS; i += 1) {
+  for (let i = 0; i < maxAttempts; i += 1) {
     const guess = guesses[i];
     if (!guess) {
       slots.push('⬜');
@@ -368,9 +403,10 @@ function buildLegacyShareText(params: {
   guesses: readonly GamePlayer[];
   targetId: string;
   won: boolean;
+  maxAttempts: number;
   lang: Language;
 }): string {
-  const { mode, dateKey, guesses, targetId, won, lang } = params;
+  const { mode, dateKey, guesses, targetId, won, maxAttempts, lang } = params;
   const tag =
     mode === 'daily'
       ? formatDateDots(dateKey)
@@ -381,9 +417,9 @@ function buildLegacyShareText(params: {
   const rank = getLegacyRank(guesses.length, won);
   const rankLabel = lang === 'pl' ? rank.labelPl : rank.labelEn;
   const scoreStr = won
-    ? `${guesses.length}/${LEGACY_MAX_ATTEMPTS}`
-    : `X/${LEGACY_MAX_ATTEMPTS}`;
-  const emojiBar = buildLegacyEmojiBar(guesses, targetId);
+    ? `${guesses.length}/${maxAttempts}`
+    : `X/${maxAttempts}`;
+  const emojiBar = buildLegacyEmojiBar(guesses, targetId, maxAttempts);
   const footer =
     lang === 'pl'
       ? `Zagraj: ${VELOGOAL_SHARE_URL}`
@@ -395,26 +431,29 @@ function buildLegacyShareText(params: {
 export const LegacyGame = memo(function LegacyGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const maxAttempts = getLegacyMaxAttempts(difficulty);
   const [mode, setMode] = useState<LegacyMode>('daily');
 
   const dailyTarget = useMemo(
-    () => selectDailyLegacyTarget(todayKey),
-    [todayKey]
+    () => selectDailyLegacyTarget(todayKey, difficulty),
+    [todayKey, difficulty]
   );
 
   const [unlimitedTarget, setUnlimitedTarget] = useState<GamePlayer>(() => {
     const played = readPlayedUnlimitedIds();
-    return pickUnlimitedLegacyTarget(dailyTarget.id, played).player;
+    return pickUnlimitedLegacyTarget(dailyTarget.id, played, difficulty).player;
   });
 
   const target: GamePlayer = mode === 'daily' ? dailyTarget : unlimitedTarget;
 
   const initialDaily = useMemo(
-    () => readPersistedDailyLegacy(todayKey, dailyTarget.id),
-    [todayKey, dailyTarget.id]
+    () => readPersistedDailyLegacy(todayKey, dailyTarget.id, difficulty),
+    [todayKey, dailyTarget.id, difficulty]
   );
 
   const [guessedIds, setGuessedIds] = useState<string[]>(
@@ -429,22 +468,29 @@ export const LegacyGame = memo(function LegacyGame({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Roll over daily state if Europe/Warsaw date changes while mounted
-  const prevTodayKeyRef = useRef(todayKey);
+  // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== key) {
+      prevStateKeyRef.current = key;
+      setQuery('');
+      setFeedback(null);
+      setLastUnlockedCard(null);
       if (mode === 'daily') {
-        const nextDailyTarget = selectDailyLegacyTarget(todayKey);
-        const saved = readPersistedDailyLegacy(todayKey, nextDailyTarget.id);
+        const nextDailyTarget = selectDailyLegacyTarget(todayKey, difficulty);
+        const saved = readPersistedDailyLegacy(todayKey, nextDailyTarget.id, difficulty);
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setQuery('');
-        setFeedback(null);
-        setLastUnlockedCard(null);
+      } else {
+        const played = readPlayedUnlimitedIds();
+        const nextPick = pickUnlimitedLegacyTarget(null, played, difficulty).player;
+        setUnlimitedTarget(nextPick);
+        setGuessedIds([]);
+        setRecordedCompletion(false);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const guesses = useMemo<GamePlayer[]>(() => {
     const list: GamePlayer[] = [];
@@ -457,10 +503,10 @@ export const LegacyGame = memo(function LegacyGame({
 
   const guessedIdSet = useMemo(() => new Set(guessedIds), [guessedIds]);
   const isWon = guesses.some((g) => g.id === target.id);
-  const isLost = !isWon && guesses.length >= LEGACY_MAX_ATTEMPTS;
+  const isLost = !isWon && guesses.length >= maxAttempts;
   const isGameOver = isWon || isLost;
   const wrongCount = guesses.filter((g) => g.id !== target.id).length;
-  const attemptsLeft = Math.max(0, LEGACY_MAX_ATTEMPTS - guesses.length);
+  const attemptsLeft = Math.max(0, maxAttempts - guesses.length);
   const isFinalChance = !isGameOver && attemptsLeft === 1;
 
   // Clue unlock progression:
@@ -483,8 +529,8 @@ export const LegacyGame = memo(function LegacyGame({
     if (isGameOver && !recordedCompletion) {
       recordGameCompletion('legacy', {
         won: isWon,
-        score: isWon ? LEGACY_MAX_ATTEMPTS - guesses.length + 1 : 0,
-        maxScore: LEGACY_MAX_ATTEMPTS,
+        score: isWon ? maxAttempts - guesses.length + 1 : 0,
+        maxScore: maxAttempts,
         attempts: guesses.length,
       });
       nextRecorded = true;
@@ -492,7 +538,7 @@ export const LegacyGame = memo(function LegacyGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_LEGACY_STORAGE_KEY, {
+    safeSetJson(getDailyLegacyStorageKey(difficulty), {
       dateKey: todayKey,
       targetId: target.id,
       guessedIds,
@@ -501,6 +547,8 @@ export const LegacyGame = memo(function LegacyGame({
   }, [
     mode,
     todayKey,
+    difficulty,
+    maxAttempts,
     target.id,
     guessedIds,
     guesses.length,
@@ -540,10 +588,10 @@ export const LegacyGame = memo(function LegacyGame({
           tone: 'hit',
           text:
             lang === 'pl'
-              ? `${rank.emoji} Trafiony w ${nextGuessesCount}/${LEGACY_MAX_ATTEMPTS} próbie! Ranga: ${rank.labelPl}.`
-              : `${rank.emoji} Solved in ${nextGuessesCount}/${LEGACY_MAX_ATTEMPTS}! Rank: ${rank.labelEn}.`,
+              ? `${rank.emoji} Trafiony w ${nextGuessesCount}/${maxAttempts} próbie! Ranga: ${rank.labelPl}.`
+              : `${rank.emoji} Solved in ${nextGuessesCount}/${maxAttempts}! Rank: ${rank.labelEn}.`,
         });
-      } else if (nextGuessesCount >= LEGACY_MAX_ATTEMPTS) {
+      } else if (nextGuessesCount >= maxAttempts) {
         setLastUnlockedCard(null);
         setFeedback({
           tone: 'miss',
@@ -594,6 +642,7 @@ export const LegacyGame = memo(function LegacyGame({
       target.name,
       guesses.length,
       wrongCount,
+      maxAttempts,
     ]
   );
 
@@ -602,7 +651,8 @@ export const LegacyGame = memo(function LegacyGame({
       const prevPlayed = readPlayedUnlimitedIds();
       const { player, resetHistory } = pickUnlimitedLegacyTarget(
         excludeId,
-        prevPlayed
+        prevPlayed,
+        difficulty
       );
       savePlayedUnlimitedIds(
         resetHistory ? [player.id] : [...prevPlayed, player.id]
@@ -615,7 +665,7 @@ export const LegacyGame = memo(function LegacyGame({
       setFeedback(null);
       setLastUnlockedCard(null);
     },
-    []
+    [difficulty]
   );
 
   const handleSwitchMode = useCallback(
@@ -627,7 +677,7 @@ export const LegacyGame = memo(function LegacyGame({
       setLastUnlockedCard(null);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyLegacy(todayKey, dailyTarget.id);
+        const saved = readPersistedDailyLegacy(todayKey, dailyTarget.id, difficulty);
         setMode('daily');
         setGuessedIds(saved?.guessedIds ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
@@ -635,7 +685,7 @@ export const LegacyGame = memo(function LegacyGame({
         startFreshUnlimited(dailyTarget.id);
       }
     },
-    [mode, todayKey, dailyTarget.id, startFreshUnlimited]
+    [mode, todayKey, dailyTarget.id, difficulty, startFreshUnlimited]
   );
 
   const handleNewUnlimited = useCallback(() => {
@@ -651,10 +701,11 @@ export const LegacyGame = memo(function LegacyGame({
       guesses,
       targetId: target.id,
       won: isWon,
+      maxAttempts,
       lang,
     });
     await shareGameResult(shareText, onNotify, lang);
-  }, [mode, todayKey, guesses, target.id, isWon, lang, onNotify]);
+  }, [mode, todayKey, guesses, target.id, isWon, maxAttempts, lang, onNotify]);
 
   const positionMeta = formatPositionMeta(target.position, lang);
   const goalsRange = formatGoalsApproxRange(target.careerGoalsApprox);
@@ -663,7 +714,7 @@ export const LegacyGame = memo(function LegacyGame({
   const leagueLabel = formatCurrentLeague(target.currentLeague, lang);
   const initialsMeta = formatPlayerInitials(target.name, lang);
   const rank = getLegacyRank(guesses.length, isWon);
-  const emojiBar = buildLegacyEmojiBar(guesses, target.id);
+  const emojiBar = buildLegacyEmojiBar(guesses, target.id, maxAttempts);
 
   return (
     <div className="space-y-5" data-testid="legacy-game">
@@ -689,8 +740,8 @@ export const LegacyGame = memo(function LegacyGame({
               <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
                 {mode === 'daily'
                   ? lang === 'pl'
-                    ? `Wyzwanie dnia · ${formatDateDots(todayKey)} · Odgadnij piłkarza w ${LEGACY_MAX_ATTEMPTS} próbach`
-                    : `Daily challenge · ${formatDateDots(todayKey)} · Identify the footballer in ${LEGACY_MAX_ATTEMPTS} tries`
+                    ? `Wyzwanie dnia · ${formatDateDots(todayKey)} · Odgadnij piłkarza w ${maxAttempts} próbach`
+                    : `Daily challenge · ${formatDateDots(todayKey)} · Identify the footballer in ${maxAttempts} tries`
                   : lang === 'pl'
                     ? 'Tryb Nieskończony · każde pudło odkrywa kolejną kartę z akt piłkarza'
                     : 'Unlimited Mode · each miss unlocks the next dossier clue'}
@@ -738,7 +789,7 @@ export const LegacyGame = memo(function LegacyGame({
           </div>
         </div>
 
-        {/* Status Pills + 6-Slot Attempt Track */}
+        {/* Status Pills + Attempt Track */}
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.07]">
           <div className="flex flex-wrap items-center gap-2">
             <span
@@ -749,7 +800,7 @@ export const LegacyGame = memo(function LegacyGame({
                   : 'apple-meta-tag border-transparent'
               }`}
             >
-              {lang === 'pl' ? 'Próba:' : 'Attempt:'} {guesses.length}/{LEGACY_MAX_ATTEMPTS}
+              {lang === 'pl' ? 'Próba:' : 'Attempt:'} {guesses.length}/{maxAttempts}
             </span>
 
             <span
@@ -762,16 +813,16 @@ export const LegacyGame = memo(function LegacyGame({
               </span>
             </span>
 
-            {/* Visual 6-Slot Attempt Dots */}
+            {/* Visual Attempt Dots */}
             <div
               className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]"
               aria-label={
                 lang === 'pl'
-                  ? `Postęp prób: ${guesses.length} z ${LEGACY_MAX_ATTEMPTS}`
-                  : `Attempt progress: ${guesses.length} of ${LEGACY_MAX_ATTEMPTS}`
+                  ? `Postęp prób: ${guesses.length} z ${maxAttempts}`
+                  : `Attempt progress: ${guesses.length} of ${maxAttempts}`
               }
             >
-              {Array.from({ length: LEGACY_MAX_ATTEMPTS }).map((_, idx) => {
+              {Array.from({ length: maxAttempts }).map((_, idx) => {
                 const g = guesses[idx];
                 const slotClass = !g
                   ? 'bg-black/[0.12] dark:bg-white/[0.16]'
@@ -831,8 +882,8 @@ export const LegacyGame = memo(function LegacyGame({
                 </span>
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full apple-meta-tag font-mono-num text-[11px] font-bold">
                   {isWon
-                    ? `${guesses.length}/${LEGACY_MAX_ATTEMPTS}`
-                    : `X/${LEGACY_MAX_ATTEMPTS}`}
+                    ? `${guesses.length}/${maxAttempts}`
+                    : `X/${maxAttempts}`}
                 </span>
               </div>
 
@@ -1355,6 +1406,8 @@ export const LegacyGame = memo(function LegacyGame({
             optionTestIdPrefix="legacy-option-"
             accent="emerald"
             maxResults={7}
+            hideSpoilers
+            showPositionHint={difficulty === 'easy'}
             label={
               lang === 'pl'
                 ? 'Kogo opisuje ta Karta Dziedzictwa?'
@@ -1369,7 +1422,6 @@ export const LegacyGame = memo(function LegacyGame({
               const alreadyGuessed = guessedIdSet.has(player.id);
               return {
                 disabled: alreadyGuessed,
-                subtitle: `${player.birthYear} · ${formatCurrentLeague(player.currentLeague, lang)}`,
                 badgeLabel: alreadyGuessed
                   ? lang === 'pl'
                     ? 'Sprawdzony'
@@ -1416,11 +1468,11 @@ export const LegacyGame = memo(function LegacyGame({
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
               {lang === 'pl'
-                ? `Twoje typy (${guesses.length}/${LEGACY_MAX_ATTEMPTS})`
-                : `Your guesses (${guesses.length}/${LEGACY_MAX_ATTEMPTS})`}
+                ? `Twoje typy (${guesses.length}/${maxAttempts})`
+                : `Your guesses (${guesses.length}/${maxAttempts})`}
             </p>
             <span className="font-mono-num text-[11px] text-[#6E6E73] dark:text-[#8E8E93] hidden sm:inline">
-              👑 1/6 · ⭐ 2–3/6 · ✅ 4–6/6
+              👑 1/{maxAttempts} · ⭐ 2–3/{maxAttempts} · ✅ 4–{maxAttempts}/{maxAttempts}
             </span>
           </div>
 
@@ -1456,7 +1508,7 @@ export const LegacyGame = memo(function LegacyGame({
                       aria-hidden="true"
                     />
                   )}
-                  <span aria-hidden="true">{player.nationality.flag}</span>
+                  <NationBadge nationality={player.nationality} size="xs" lang={lang} />
                   <span>{player.name}</span>
                 </motion.li>
               );
@@ -1471,19 +1523,19 @@ export const LegacyGame = memo(function LegacyGame({
           <span className="inline-flex items-center gap-1">
             <Crown className="w-3 h-3 text-[#FFB340]" aria-hidden="true" />
             <span>
-              1/6 = {lang === 'pl' ? 'Legenda' : 'Legend'}
+              1/{maxAttempts} = {lang === 'pl' ? 'Legenda' : 'Legend'}
             </span>
           </span>
           <span className="inline-flex items-center gap-1">
             <Star className="w-3 h-3 text-[#0A84FF]" aria-hidden="true" />
             <span>
-              2–3/6 = {lang === 'pl' ? 'Ekspert' : 'Expert'}
+              2–3/{maxAttempts} = {lang === 'pl' ? 'Ekspert' : 'Expert'}
             </span>
           </span>
           <span className="inline-flex items-center gap-1">
             <Check className="w-3 h-3 text-[#30D158]" aria-hidden="true" />
             <span>
-              4–6/6 = {lang === 'pl' ? 'Zgadnięte' : 'Solved'}
+              4–{maxAttempts}/{maxAttempts} = {lang === 'pl' ? 'Zgadnięte' : 'Solved'}
             </span>
           </span>
         </div>

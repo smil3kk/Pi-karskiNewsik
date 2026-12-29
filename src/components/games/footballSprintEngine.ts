@@ -6,10 +6,12 @@
 import {
   GAME_CLUBS,
   GAMES_PLAYERS,
+  playerMatchesCriterion,
   type GamePlayer,
   type GamePlayerNationality,
   type GameTrophyId,
 } from '../../data/gamesPlayers';
+import type { GameDifficulty } from '../../utils/gamesEngine';
 
 export type SprintQuestionType =
   | 'club_played'
@@ -22,6 +24,7 @@ export interface SprintOption {
   labelPl: string;
   labelEn: string;
   badge?: string;
+  badgeKind?: 'club' | 'nation' | 'player';
 }
 
 export interface SprintQuestion {
@@ -36,6 +39,12 @@ export interface SprintQuestion {
 export const SPRINT_DURATION_SEC = 60;
 export const SPRINT_STREAK_BONUS_INTERVAL = 5;
 export const SPRINT_TIME_BONUS_SEC = 2;
+
+export function getSprintDurationSec(difficulty: GameDifficulty = 'medium'): number {
+  if (difficulty === 'easy') return 75;
+  if (difficulty === 'hard') return 45;
+  return 60;
+}
 
 const MAJOR_CLUB_IDS: readonly string[] = [
   'real_madrid',
@@ -70,12 +79,21 @@ const MAJOR_CLUB_IDS: readonly string[] = [
 
 const MAJOR_CLUB_SET = new Set<string>(MAJOR_CLUB_IDS);
 
-// Unique nationalities represented in GAMES_PLAYERS
 const ALL_NATIONALITIES: readonly GamePlayerNationality[] = Array.from(
   new Map(GAMES_PLAYERS.map((p) => [p.nationality.code, p.nationality])).values()
 );
 
-// Precompute valid dual-club pairs that have >= 1 matching player in GAMES_PLAYERS
+function getPoolForDifficulty(difficulty: GameDifficulty): readonly GamePlayer[] {
+  if (difficulty === 'easy') {
+    const pop = GAMES_PLAYERS.filter((p) => p.popularityTier === 1);
+    return pop.length >= 40 ? pop : GAMES_PLAYERS;
+  }
+  if (difficulty === 'medium') {
+    return GAMES_PLAYERS.filter((p) => p.popularityTier <= 2);
+  }
+  return GAMES_PLAYERS;
+}
+
 interface DualClubPair {
   clubA: string;
   clubB: string;
@@ -89,7 +107,9 @@ const DUAL_CLUB_PAIRS: readonly DualClubPair[] = (() => {
       const clubA = MAJOR_CLUB_IDS[i];
       const clubB = MAJOR_CLUB_IDS[j];
       const matches = GAMES_PLAYERS.filter(
-        (p) => p.clubs.includes(clubA) && p.clubs.includes(clubB)
+        (p) =>
+          playerMatchesCriterion(p, { type: 'club', value: clubA }) &&
+          playerMatchesCriterion(p, { type: 'club', value: clubB })
       );
       if (matches.length >= 1) {
         pairs.push({ clubA, clubB, matches });
@@ -116,9 +136,10 @@ function pickRandom<T>(items: readonly T[], rng: () => number): T {
 
 function buildClubPlayedQuestion(
   rng: () => number,
-  seq: number
+  seq: number,
+  pool: readonly GamePlayer[]
 ): SprintQuestion | null {
-  const eligible = GAMES_PLAYERS.filter((p) =>
+  const eligible = pool.filter((p) =>
     p.clubs.some((c) => MAJOR_CLUB_SET.has(c))
   );
   if (eligible.length === 0) return null;
@@ -129,7 +150,9 @@ function buildClubPlayedQuestion(
   );
   const correctClubId = pickRandom(playerMajorClubs, rng);
   const distractorClubIds = shuffleArray(
-    MAJOR_CLUB_IDS.filter((c) => !player.clubs.includes(c)),
+    MAJOR_CLUB_IDS.filter(
+      (c) => !playerMatchesCriterion(player, { type: 'club', value: c })
+    ),
     rng
   ).slice(0, 3);
 
@@ -142,6 +165,7 @@ function buildClubPlayedQuestion(
       labelPl: meta?.name ?? clubId,
       labelEn: meta?.name ?? clubId,
       badge: meta?.flag ?? '⚽',
+      badgeKind: 'club',
     };
   };
 
@@ -162,7 +186,8 @@ function buildClubPlayedQuestion(
 
 function buildTrophyWinnerQuestion(
   rng: () => number,
-  seq: number
+  seq: number,
+  pool: readonly GamePlayer[]
 ): SprintQuestion | null {
   const trophySpecs: readonly {
     id: GameTrophyId;
@@ -177,8 +202,12 @@ function buildTrophyWinnerQuestion(
   ];
   const spec = pickRandom(trophySpecs, rng);
 
-  const winners = GAMES_PLAYERS.filter((p) => p.trophies.includes(spec.id));
-  const nonWinners = GAMES_PLAYERS.filter((p) => !p.trophies.includes(spec.id));
+  const winners = pool.filter((p) =>
+    playerMatchesCriterion(p, { type: 'trophy', value: spec.id })
+  );
+  const nonWinners = pool.filter(
+    (p) => !playerMatchesCriterion(p, { type: 'trophy', value: spec.id })
+  );
   if (winners.length === 0 || nonWinners.length < 3) return null;
 
   const correctPlayer = pickRandom(winners, rng);
@@ -189,6 +218,7 @@ function buildTrophyWinnerQuestion(
     labelPl: p.name,
     labelEn: p.name,
     badge: p.nationality.flag,
+    badgeKind: 'player',
   });
 
   const options = shuffleArray(
@@ -208,9 +238,10 @@ function buildTrophyWinnerQuestion(
 
 function buildNationalityQuestion(
   rng: () => number,
-  seq: number
+  seq: number,
+  pool: readonly GamePlayer[]
 ): SprintQuestion | null {
-  const player = pickRandom(GAMES_PLAYERS, rng);
+  const player = pickRandom(pool, rng);
   const distractors = shuffleArray(
     ALL_NATIONALITIES.filter((n) => n.code !== player.nationality.code),
     rng
@@ -222,6 +253,7 @@ function buildNationalityQuestion(
     labelPl: n.namePl,
     labelEn: n.nameEn,
     badge: n.flag,
+    badgeKind: 'nation',
   });
 
   const options = shuffleArray(
@@ -241,20 +273,29 @@ function buildNationalityQuestion(
 
 function buildBothClubsQuestion(
   rng: () => number,
-  seq: number
+  seq: number,
+  pool: readonly GamePlayer[]
 ): SprintQuestion | null {
-  if (DUAL_CLUB_PAIRS.length === 0) return null;
-  const pair = pickRandom(DUAL_CLUB_PAIRS, rng);
+  const poolIds = new Set(pool.map((p) => p.id));
+  const filteredPairs = DUAL_CLUB_PAIRS.map((pair) => ({
+    ...pair,
+    matches: pair.matches.filter((m) => poolIds.has(m.id)),
+  })).filter((pair) => pair.matches.length >= 1);
+  const activePairs = filteredPairs.length > 0 ? filteredPairs : DUAL_CLUB_PAIRS;
+  if (activePairs.length === 0) return null;
+
+  const pair = pickRandom(activePairs, rng);
   const correctPlayer = pickRandom(pair.matches, rng);
 
-  // Prefer smart distractors who played for exactly ONE of the two clubs
-  const oneClubOnly = GAMES_PLAYERS.filter((p) => {
-    const hasA = p.clubs.includes(pair.clubA);
-    const hasB = p.clubs.includes(pair.clubB);
+  const oneClubOnly = pool.filter((p) => {
+    const hasA = playerMatchesCriterion(p, { type: 'club', value: pair.clubA });
+    const hasB = playerMatchesCriterion(p, { type: 'club', value: pair.clubB });
     return (hasA && !hasB) || (!hasA && hasB);
   });
-  const neitherClub = GAMES_PLAYERS.filter(
-    (p) => !p.clubs.includes(pair.clubA) && !p.clubs.includes(pair.clubB)
+  const neitherClub = pool.filter(
+    (p) =>
+      !playerMatchesCriterion(p, { type: 'club', value: pair.clubA }) &&
+      !playerMatchesCriterion(p, { type: 'club', value: pair.clubB })
   );
 
   const distractorPool = [
@@ -280,6 +321,7 @@ function buildBothClubsQuestion(
     labelPl: p.name,
     labelEn: p.name,
     badge: p.nationality.flag,
+    badgeKind: 'player',
   });
 
   const options = shuffleArray(
@@ -303,8 +345,10 @@ function buildBothClubsQuestion(
 export function generateSprintQuestion(
   seq: number,
   rng: () => number = Math.random,
-  forcedType?: SprintQuestionType
+  forcedType?: SprintQuestionType,
+  difficulty: GameDifficulty = 'medium'
 ): SprintQuestion {
+  const pool = getPoolForDifficulty(difficulty);
   const types: readonly SprintQuestionType[] = [
     'club_played',
     'trophy_winner',
@@ -314,16 +358,16 @@ export function generateSprintQuestion(
   const type = forcedType ?? types[Math.floor(rng() * types.length)];
 
   const builders: Record<SprintQuestionType, () => SprintQuestion | null> = {
-    club_played: () => buildClubPlayedQuestion(rng, seq),
-    trophy_winner: () => buildTrophyWinnerQuestion(rng, seq),
-    nationality: () => buildNationalityQuestion(rng, seq),
-    both_clubs: () => buildBothClubsQuestion(rng, seq),
+    club_played: () => buildClubPlayedQuestion(rng, seq, pool),
+    trophy_winner: () => buildTrophyWinnerQuestion(rng, seq, pool),
+    nationality: () => buildNationalityQuestion(rng, seq, pool),
+    both_clubs: () => buildBothClubsQuestion(rng, seq, pool),
   };
 
   return (
     builders[type]() ??
-    buildNationalityQuestion(rng, seq) ??
-    buildClubPlayedQuestion(rng, seq)!
+    buildNationalityQuestion(rng, seq, pool) ??
+    buildClubPlayedQuestion(rng, seq, GAMES_PLAYERS)!
   );
 }
 

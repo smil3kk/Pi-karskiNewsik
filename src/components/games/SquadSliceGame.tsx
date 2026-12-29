@@ -37,15 +37,22 @@ import {
   type SquadPlayerSlot,
 } from '../../data/gamesExtendedData';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
-import { ConfettiBurst, PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
+import {
+  ConfettiBurst,
+  NationBadge,
+  PlayerSearchInput,
+  type CustomPlayerSearchItem,
+} from './ui';
 
 type SquadSliceMode = 'daily' | 'random';
 
@@ -86,9 +93,26 @@ interface FeedbackBanner {
   text: string;
 }
 
-const MAX_LIVES = 5;
-const MAX_HINTS = 2;
-const DAILY_SQUADSLICE_STORAGE_KEY = 'vg_games_squadslice_daily_v1';
+function getSquadSliceDifficultyConfig(difficulty: GameDifficulty = 'medium'): {
+  maxLives: number;
+  maxHints: number;
+  showFlagsOnPitch: boolean;
+} {
+  if (difficulty === 'easy') {
+    return { maxLives: 5, maxHints: 3, showFlagsOnPitch: true };
+  }
+  if (difficulty === 'hard') {
+    return { maxLives: 2, maxHints: 0, showFlagsOnPitch: false };
+  }
+  return { maxLives: 4, maxHints: 2, showFlagsOnPitch: true };
+}
+
+function getDailySquadSliceStorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_squadslice_daily_v1'
+    : `vg_games_squadslice_daily_v1_${difficulty}`;
+}
+
 const PLAYED_RANDOM_STORAGE_KEY = 'vg_games_squadslice_played_v1';
 
 const SURNAME_PARTICLES = new Set([
@@ -253,10 +277,12 @@ function pickRandomUnplayedSquad(
 function readPersistedDailySquadSlice(
   todayKey: string,
   expectedSquadId: string,
-  slotCount: number
+  slotCount: number,
+  difficulty: GameDifficulty
 ): PersistedDailySquadSliceState | null {
+  const { maxHints } = getSquadSliceDifficultyConfig(difficulty);
   const raw = safeGetJson<Partial<PersistedDailySquadSliceState> | null>(
-    DAILY_SQUADSLICE_STORAGE_KEY,
+    getDailySquadSliceStorageKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || raw.squadId !== expectedSquadId) {
@@ -288,7 +314,7 @@ function readPersistedDailySquadSlice(
               idx < slotCount
           )
         )
-      ).slice(0, MAX_HINTS)
+      ).slice(0, maxHints)
     : [];
 
   const wrongGuesses: WrongGuessRecord[] = Array.isArray(raw.wrongGuesses)
@@ -656,10 +682,14 @@ function buildSquadSliceShareText(params: {
 export const SquadSliceGame = memo(function SquadSliceGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
   onBack,
 }: LazyGameComponentProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const { maxLives, maxHints, showFlagsOnPitch } =
+    getSquadSliceDifficultyConfig(difficulty);
   const dailySquad = useMemo(() => pickDailySquad(todayKey), [todayKey]);
 
   const [mode, setMode] = useState<SquadSliceMode>('daily');
@@ -675,8 +705,14 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const totalSlots = activeSquad.players.length;
 
   const initialDaily = useMemo(
-    () => readPersistedDailySquadSlice(todayKey, dailySquad.id, dailySquad.players.length),
-    [todayKey, dailySquad.id, dailySquad.players.length]
+    () =>
+      readPersistedDailySquadSlice(
+        todayKey,
+        dailySquad.id,
+        dailySquad.players.length,
+        difficulty
+      ),
+    [todayKey, dailySquad.id, dailySquad.players.length, difficulty]
   );
 
   const [guessedIndices, setGuessedIndices] = useState<number[]>(
@@ -700,39 +736,47 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const lastDailyKeyRef = useRef(todayKey);
+  const lastStateKeyRef = useRef(`${todayKey}:${difficulty}`);
 
-  // Sync if midnight rolls over in Europe/Warsaw while tab stays open
+  // Sync if midnight rolls over or difficulty changes while tab stays open
   useEffect(() => {
-    if (lastDailyKeyRef.current === todayKey) return;
-    lastDailyKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (lastStateKeyRef.current === key) return;
+    lastStateKeyRef.current = key;
+    setTargetedSlotIndex(null);
+    setInspectedSlotIndex(null);
+    setLastHitSlotIndex(null);
+    setFeedback(null);
+    setQuery('');
 
     if (mode === 'daily') {
       const saved = readPersistedDailySquadSlice(
         todayKey,
         dailySquad.id,
-        dailySquad.players.length
+        dailySquad.players.length,
+        difficulty
       );
       setGuessedIndices(saved?.guessedIndices ?? []);
       setHintedIndices(saved?.hintedIndices ?? []);
       setWrongGuesses(saved?.wrongGuesses ?? []);
       setGaveUp(saved?.gaveUp ?? false);
       setRecordedCompletion(saved?.recordedCompletion ?? false);
-      setTargetedSlotIndex(null);
-      setInspectedSlotIndex(null);
-      setLastHitSlotIndex(null);
-      setFeedback(null);
-      setQuery('');
+    } else {
+      setGuessedIndices([]);
+      setHintedIndices([]);
+      setWrongGuesses([]);
+      setGaveUp(false);
+      setRecordedCompletion(false);
     }
-  }, [todayKey, mode, dailySquad.id, dailySquad.players.length]);
+  }, [todayKey, difficulty, mode, dailySquad.id, dailySquad.players.length]);
 
   const guessedSet = useMemo(() => new Set(guessedIndices), [guessedIndices]);
   const hintedSet = useMemo(() => new Set(hintedIndices), [hintedIndices]);
   const wrongKeySet = useMemo(() => new Set(wrongGuesses.map((w) => w.key)), [wrongGuesses]);
 
   const guessedCount = guessedSet.size;
-  const livesLeft = Math.max(0, MAX_LIVES - wrongGuesses.length);
-  const hintsLeft = Math.max(0, MAX_HINTS - hintedIndices.length);
+  const livesLeft = Math.max(0, maxLives - wrongGuesses.length);
+  const hintsLeft = Math.max(0, maxHints - hintedIndices.length);
   const isWon = guessedCount >= totalSlots;
   const isLost = !isWon && (livesLeft <= 0 || gaveUp);
   const isGameOver = isWon || isLost;
@@ -761,7 +805,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_SQUADSLICE_STORAGE_KEY, {
+    safeSetJson(getDailySquadSliceStorageKey(difficulty), {
       dateKey: todayKey,
       squadId: dailySquad.id,
       guessedIndices,
@@ -773,6 +817,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   }, [
     mode,
     todayKey,
+    difficulty,
     dailySquad.id,
     guessedIndices,
     hintedIndices,
@@ -825,10 +870,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
           id: candidate.id,
           name: candidate.displayName,
           player: candidate.player,
-          nationality: candidate.player?.nationality ?? candidate.flag,
-          primaryClub: candidate.primaryClub,
-          position: candidate.position,
-          subtitle: lang === 'pl' ? candidate.metaPl : candidate.metaEn,
+          position: difficulty === 'easy' ? candidate.position : undefined,
           disabled: status !== 'available',
           badgeLabel:
             status === 'guessed'
@@ -851,7 +893,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
           testId: `squadslice-option-${idx}`,
         };
       }),
-    [suggestions, getCandidateStatus, lang]
+    [suggestions, getCandidateStatus, lang, difficulty]
   );
 
   const registerHit = useCallback(
@@ -914,7 +956,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         return;
       }
 
-      const nextLives = Math.max(0, MAX_LIVES - (wrongGuesses.length + 1));
+      const nextLives = Math.max(0, maxLives - (wrongGuesses.length + 1));
       triggerHaptic(nextLives === 0 ? 22 : 16);
 
       setWrongGuesses((prev) => [...prev, { key: dedupKey, name: displayName, flag }]);
@@ -926,12 +968,12 @@ export const SquadSliceGame = memo(function SquadSliceGame({
               ? `${displayName} nie grał w tym składzie. Koniec żyć — odsłaniamy brakujących graczy!`
               : `${displayName} wasn’t in this XI. Out of lives — revealing the remaining starters!`
             : lang === 'pl'
-              ? `${displayName} nie wystąpił w tej jedenastce · Pozostało żyć: ${nextLives}/${MAX_LIVES}`
-              : `${displayName} wasn’t in this Starting XI · Lives left: ${nextLives}/${MAX_LIVES}`,
+              ? `${displayName} nie wystąpił w tej jedenastce · Pozostało żyć: ${nextLives}/${maxLives}`
+              : `${displayName} wasn’t in this Starting XI · Lives left: ${nextLives}/${maxLives}`,
       });
       setQuery('');
     },
-    [lang, wrongGuesses.length, wrongKeySet]
+    [lang, maxLives, wrongGuesses.length, wrongKeySet]
   );
 
   const handleSelectCandidate = useCallback(
@@ -1070,8 +1112,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       tone: 'hint',
       text:
         lang === 'pl'
-          ? `Podpowiedź (${slot.position} ${slot.flag}): pierwsze 2 litery to „${prefix}…”`
-          : `Hint (${slot.position} ${slot.flag}): starts with “${prefix}…”`,
+          ? `Podpowiedź (${slot.position}): pierwsze 2 litery to „${prefix}…”`
+          : `Hint (${slot.position}): starts with “${prefix}…”`,
     });
     inputRef.current?.focus();
   }, [
@@ -1104,7 +1146,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-        setTargetedSlotIndex(null);
+      setTargetedSlotIndex(null);
       setInspectedSlotIndex(null);
       setLastHitSlotIndex(null);
       setFeedback(null);
@@ -1113,7 +1155,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         const saved = readPersistedDailySquadSlice(
           todayKey,
           dailySquad.id,
-          dailySquad.players.length
+          dailySquad.players.length,
+          difficulty
         );
         setMode('daily');
         setGuessedIndices(saved?.guessedIndices ?? []);
@@ -1140,7 +1183,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         setRecordedCompletion(false);
       }
     },
-    [mode, todayKey, dailySquad.id, dailySquad.players.length]
+    [mode, todayKey, dailySquad.id, dailySquad.players.length, difficulty]
   );
 
   const handleNextRandomSquad = useCallback(() => {
@@ -1346,17 +1389,17 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         {/* Status & Controls Bar: 5 Lives + 2 Letter Hints + Give Up */}
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            {/* 5 Lives Indicator */}
+            {/* Lives Indicator */}
             <div
               data-testid="squadslice-lives-pill"
               aria-label={
                 lang === 'pl'
-                  ? `Pozostałe życia: ${livesLeft} z ${MAX_LIVES}`
-                  : `Lives remaining: ${livesLeft} of ${MAX_LIVES}`
+                  ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
+                  : `Lives remaining: ${livesLeft} of ${maxLives}`
               }
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border bg-[#FF375F]/10 border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-bold"
             >
-              {Array.from({ length: MAX_LIVES }, (_, idx) => {
+              {Array.from({ length: maxLives }, (_, idx) => {
                 const alive = idx < livesLeft;
                 return (
                   <Heart
@@ -1371,11 +1414,11 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                 );
               })}
               <span className="ml-1 font-mono-num text-[11px]">
-                {livesLeft}/{MAX_LIVES}
+                {livesLeft}/{maxLives}
               </span>
             </div>
 
-            {/* Slice Hint Button: 2 × "💡 Odkryj literę" */}
+            {/* Slice Hint Button: "💡 Odkryj literę" */}
             {!isGameOver && (
               <button
                 type="button"
@@ -1393,7 +1436,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                   {lang === 'pl' ? '💡 Odkryj literę' : '💡 Reveal letters'}
                 </span>
                 <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10">
-                  {hintsLeft}/{MAX_HINTS}
+                  {hintsLeft}/{maxHints}
                 </span>
               </button>
             )}
@@ -1455,8 +1498,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                 <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
                   {isWon
                     ? lang === 'pl'
-                      ? `Pozostałe życia: ${livesLeft}/${MAX_LIVES} · Użyte podpowiedzi: ${hintedIndices.length}/${MAX_HINTS}`
-                      : `Lives left: ${livesLeft}/${MAX_LIVES} · Hints used: ${hintedIndices.length}/${MAX_HINTS}`
+                      ? `Pozostałe życia: ${livesLeft}/${maxLives} · Użyte podpowiedzi: ${hintedIndices.length}/${maxHints}`
+                      : `Lives left: ${livesLeft}/${maxLives} · Hints used: ${hintedIndices.length}/${maxHints}`
                     : lang === 'pl'
                       ? 'Brakujący piłkarze zostali odsłonięci na boisku w bursztynowym kolorze.'
                       : 'Missing players are revealed in amber on the pitch below.'}
@@ -1511,7 +1554,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         </motion.section>
       )}
 
-      {/* Smart Global Input + Visual Autocomplete Combobox */}
+      {/* Smart Global Input + Visual Autocomplete Combobox (Spoiler-free!) */}
       {!isGameOver && (
         <div className="relative z-20 max-w-[540px] mx-auto w-full space-y-2">
           <PlayerSearchInput
@@ -1530,6 +1573,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
             submitLabel={lang === 'pl' ? 'Sprawdź' : 'Guess'}
             submitTestId="squadslice-submit-btn"
             accent="emerald"
+            hideSpoilers
+            showPositionHint={difficulty === 'easy'}
             minChars={2}
             label={
               lang === 'pl'
@@ -1550,8 +1595,11 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0A84FF]/15 border border-[#0A84FF]/38 text-[#0071E3] dark:text-[#5AC8FA] text-[11px] font-bold hover:bg-[#0A84FF]/22 transition-colors cursor-pointer"
                 >
                   <Crosshair className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  {showFlagsOnPitch && (
+                    <NationBadge nationality={targetedSlot.flag} size="xs" lang={lang} />
+                  )}
                   <span>
-                    {targetedSlot.flag} {targetedSlot.position}
+                    {targetedSlot.position}
                     {POSITION_LABELS[targetedSlot.position]
                       ? ` · ${
                           lang === 'pl'
@@ -1570,8 +1618,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
             placeholder={
               targetedSlot
                 ? lang === 'pl'
-                  ? `Zgadnij ${targetedSlot.position} (${targetedSlot.flag}) lub dowolnego gracza…`
-                  : `Guess ${targetedSlot.position} (${targetedSlot.flag}) or any starter…`
+                  ? `Zgadnij ${targetedSlot.position} lub dowolnego gracza…`
+                  : `Guess ${targetedSlot.position} or any starter…`
                 : lang === 'pl'
                   ? 'Wpisz nazwisko (np. Kroos, Lewandowski, Mbappe)…'
                   : 'Type surname or full name (e.g. Kroos, Bellingham)…'
@@ -1840,9 +1888,14 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                               : 'bg-[#04180F]/82 border-white/28 text-emerald-50/95 group-hover:border-[#34D399]/80 group-hover:bg-[#07291A]/90 shadow-md'
                     }`}
                   >
-                    <span className="text-[13px] sm:text-[15px] leading-none shrink-0" aria-hidden="true">
-                      {slot.flag}
-                    </span>
+                    {(showFlagsOnPitch || isGuessed || isMissedReveal || isHinted) && (
+                      <NationBadge
+                        nationality={slot.flag}
+                        size="xs"
+                        lang={lang}
+                        className="shrink-0"
+                      />
+                    )}
                     <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
                       {slot.position}
                     </span>
@@ -1892,9 +1945,12 @@ export const SquadSliceGame = memo(function SquadSliceGame({
             className="mt-2.5 px-3.5 py-2.5 rounded-2xl glass-card flex items-center justify-between gap-2 text-xs"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base leading-none shrink-0" aria-hidden="true">
-                {inspectedSlot.flag}
-              </span>
+              <NationBadge
+                nationality={inspectedSlot.flag}
+                size="xs"
+                lang={lang}
+                className="shrink-0"
+              />
               <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[#15803D] dark:text-[#34D399] shrink-0">
                 {inspectedSlot.position}
               </span>
@@ -1917,8 +1973,8 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         >
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
             {lang === 'pl'
-              ? `Nietrafione typy (${wrongGuesses.length}/${MAX_LIVES})`
-              : `Missed guesses (${wrongGuesses.length}/${MAX_LIVES})`}
+              ? `Nietrafione typy (${wrongGuesses.length}/${maxLives})`
+              : `Missed guesses (${wrongGuesses.length}/${maxLives})`}
           </p>
           <div className="flex flex-wrap gap-1.5">
             {wrongGuesses.map((item) => (
@@ -1926,7 +1982,16 @@ export const SquadSliceGame = memo(function SquadSliceGame({
                 key={item.key}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FF375F]/10 border border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-semibold"
               >
-                <span aria-hidden="true">{item.flag}</span>
+                {item.flag && item.flag !== '⚽' ? (
+                  <NationBadge
+                    nationality={item.flag}
+                    size="xs"
+                    lang={lang}
+                    className="shrink-0"
+                  />
+                ) : (
+                  <X className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
                 <span>{item.name}</span>
               </span>
             ))}

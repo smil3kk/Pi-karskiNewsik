@@ -14,27 +14,44 @@ import {
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import {
-  BINGO_DECK_SIZE,
+  GAMES_PLAYERS_BY_ID,
+  type GamePlayer,
+  type GameTrophyId,
+} from '../../data/gamesPlayers';
+import {
   buildBingoShareText,
   compactBingoSurname,
   evaluateBingoBoard,
   formatBingoDatePl,
   generateBingoSession,
+  getBingoDeckSize,
   playerMatchesBingoCriterion,
+  type BingoCriterion,
   type BingoSession,
   type FilledBingoSquare,
 } from './futbolBingoEngine';
+import {
+  ClubBadge,
+  LeagueBadge,
+  NationBadge,
+  PlayerAvatar,
+  TrophyBadge,
+} from './ui';
 import { ConfettiBurst } from './ui/ConfettiBurst';
 
 export interface FutbolBingoGameProps {
   lang: Language;
   todayKey: string;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -49,7 +66,11 @@ interface PersistedDailyBingoState {
   recordedCompletion: boolean;
 }
 
-const DAILY_BINGO_STORAGE_KEY = 'vg_games_bingo_daily_v1';
+function getDailyBingoKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_bingo_daily_v2'
+    : `vg_games_bingo_daily_v2_${difficulty}`;
+}
 
 function createEmptyBoard(): (FilledBingoSquare | null)[] {
   return Array.from({ length: 16 }, () => null);
@@ -61,10 +82,12 @@ function createUnlimitedSeed(): string {
 }
 
 function readPersistedDailyBingo(
-  todayKey: string
+  todayKey: string,
+  difficulty: GameDifficulty
 ): PersistedDailyBingoState | null {
+  const deckSize = getBingoDeckSize(difficulty);
   const raw = safeGetJson<Partial<PersistedDailyBingoState> | null>(
-    DAILY_BINGO_STORAGE_KEY,
+    getDailyBingoKey(difficulty),
     null
   );
   if (
@@ -79,7 +102,7 @@ function readPersistedDailyBingo(
     dateKey: todayKey,
     deckIndex:
       typeof raw.deckIndex === 'number' && Number.isFinite(raw.deckIndex)
-        ? Math.max(0, Math.min(BINGO_DECK_SIZE, Math.floor(raw.deckIndex)))
+        ? Math.max(0, Math.min(deckSize, Math.floor(raw.deckIndex)))
         : 0,
     filled: raw.filled.map((c) =>
       c && typeof c === 'object' ? (c as FilledBingoSquare) : null
@@ -89,12 +112,79 @@ function readPersistedDailyBingo(
   };
 }
 
+function explainBingoMismatch(
+  player: GamePlayer,
+  criterion: BingoCriterion,
+  lang: Language
+): string {
+  const label = lang === 'pl' ? criterion.labelPl : criterion.labelEn;
+  switch (criterion.kind) {
+    case 'club':
+      return lang === 'pl'
+        ? `${player.name} nie grał w klubie ${label}`
+        : `${player.name} never played for ${label}`;
+    case 'league':
+      return criterion.value === 'Emerytura'
+        ? lang === 'pl'
+          ? `${player.name} nadal jest aktywnym piłkarzem`
+          : `${player.name} is still active`
+        : lang === 'pl'
+        ? `${player.name} nigdy nie grał w lidze ${label}`
+        : `${player.name} never played in ${label}`;
+    case 'nationality':
+      return lang === 'pl'
+        ? `${player.name} nie reprezentuje kraju: ${label}`
+        : `${player.name} does not represent ${label}`;
+    case 'trophy':
+      return lang === 'pl'
+        ? `${player.name} nie zdobył trofeum: ${label}`
+        : `${player.name} hasn't won ${label}`;
+    case 'position':
+      return lang === 'pl'
+        ? `${player.name} nie występuje jako ${label.toLowerCase()}`
+        : `${player.name} is not a ${label.toLowerCase()}`;
+  }
+}
+
+function renderBingoCriterionBadge(criterion: BingoCriterion, lang: Language) {
+  if (criterion.kind === 'club') {
+    return <ClubBadge clubId={criterion.value} size="sm" />;
+  }
+  if (criterion.kind === 'nationality') {
+    return <NationBadge nationality={criterion.value} size="sm" lang={lang} />;
+  }
+  if (criterion.kind === 'league') {
+    return <LeagueBadge league={criterion.value} size="sm" />;
+  }
+  if (criterion.kind === 'trophy') {
+    return <TrophyBadge trophyId={criterion.value as GameTrophyId} size="sm" lang={lang} />;
+  }
+  const posColors: Record<string, string> = {
+    GK: 'bg-amber-500/20 border-amber-400/45 text-amber-700 dark:text-amber-300',
+    DEF: 'bg-sky-500/20 border-sky-400/45 text-sky-700 dark:text-sky-300',
+    MID: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-700 dark:text-emerald-300',
+    FWD: 'bg-rose-500/20 border-rose-400/45 text-rose-700 dark:text-rose-300',
+  };
+  return (
+    <span
+      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[10px] font-mono-num font-extrabold tracking-wide ${
+        posColors[criterion.value] ?? 'apple-meta-tag'
+      }`}
+    >
+      {criterion.value}
+    </span>
+  );
+}
+
 export const FutbolBingoGame = memo(function FutbolBingoGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: FutbolBingoGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const deckSize = getBingoDeckSize(difficulty);
   const [mode, setMode] = useState<BingoMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
     createUnlimitedSeed()
@@ -102,13 +192,13 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
 
   const activeSeed = mode === 'daily' ? `${todayKey}:bingo` : unlimitedSeed;
   const session: BingoSession = useMemo(
-    () => generateBingoSession(activeSeed),
-    [activeSeed]
+    () => generateBingoSession(activeSeed, difficulty),
+    [activeSeed, difficulty]
   );
 
   const initialDaily = useMemo(
-    () => readPersistedDailyBingo(todayKey),
-    [todayKey]
+    () => readPersistedDailyBingo(todayKey, difficulty),
+    [todayKey, difficulty]
   );
 
   const [deckIndex, setDeckIndex] = useState<number>(
@@ -127,22 +217,31 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     idx: number;
     nonce: number;
   } | null>(null);
+  const [mismatchText, setMismatchText] = useState<string | null>(null);
 
-  // Roll over daily state if Europe/Warsaw date changes while mounted
-  const prevTodayKeyRef = useRef(todayKey);
+  // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== key) {
+      prevStateKeyRef.current = key;
+      setWrongFlash(null);
+      setMismatchText(null);
       if (mode === 'daily') {
-        const saved = readPersistedDailyBingo(todayKey);
+        const saved = readPersistedDailyBingo(todayKey, difficulty);
         setDeckIndex(saved?.deckIndex ?? 0);
         setFilled(saved?.filled ?? createEmptyBoard());
         setFinishedEarly(saved?.finishedEarly ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setWrongFlash(null);
+      } else {
+        setUnlimitedSeed(createUnlimitedSeed());
+        setDeckIndex(0);
+        setFilled(createEmptyBoard());
+        setFinishedEarly(false);
+        setRecordedCompletion(false);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const evaluation = useMemo(() => evaluateBingoBoard(filled), [filled]);
   const isFullCard = evaluation.filledCount === 16;
@@ -170,7 +269,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     }
   }, [evaluation.completedLines.length, isFullCard, lang, onNotify]);
 
-  // Persist Daily progress & record completion in gamesEngine once game finishes (or first Bingo reached on exit/end)
+  // Persist Daily progress & record completion in gamesEngine once game finishes
   useEffect(() => {
     if (mode !== 'daily') return;
 
@@ -187,7 +286,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_BINGO_STORAGE_KEY, {
+    safeSetJson(getDailyBingoKey(difficulty), {
       dateKey: todayKey,
       deckIndex,
       filled,
@@ -197,6 +296,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
   }, [
     mode,
     todayKey,
+    difficulty,
     deckIndex,
     filled,
     finishedEarly,
@@ -213,6 +313,12 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     return () => window.clearTimeout(timer);
   }, [wrongFlash]);
 
+  useEffect(() => {
+    if (!mismatchText) return;
+    const timer = window.setTimeout(() => setMismatchText(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [mismatchText]);
+
   const handleTapSquare = useCallback(
     (idx: number) => {
       if (isGameOver || !currentPlayer || filled[idx] !== null) return;
@@ -223,11 +329,12 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
 
       if (isMatch) {
         triggerHaptic(12);
+        setMismatchText(null);
         const placed: FilledBingoSquare = {
           playerId: currentPlayer.id,
           playerName: currentPlayer.name,
           shortName: compactBingoSurname(currentPlayer.name),
-          flag: currentPlayer.nationality.flag,
+          flag: currentPlayer.nationality.code,
         };
         setFilled((prev) => {
           const next = [...prev];
@@ -236,18 +343,21 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         });
         setDeckIndex((prev) => prev + 1);
       } else {
-        // Wrong placement: gentle red shake + drawn player moves to next card
+        // Wrong placement: gentle red shake + clear 1-line explanation + drawn player moves to next card
         triggerHaptic(24);
+        const reason = explainBingoMismatch(currentPlayer, criterion, lang);
         setWrongFlash({ idx, nonce: Date.now() });
+        setMismatchText(reason);
         setDeckIndex((prev) => prev + 1);
       }
     },
-    [isGameOver, currentPlayer, filled, session.squares]
+    [isGameOver, currentPlayer, filled, session.squares, lang]
   );
 
   const handleSkipPlayer = useCallback(() => {
     if (isGameOver || !currentPlayer) return;
     triggerHaptic(8);
+    setMismatchText(null);
     setDeckIndex((prev) => prev + 1);
   }, [isGameOver, currentPlayer]);
 
@@ -256,8 +366,9 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
       if (nextMode === mode) return;
       triggerHaptic(10);
       setWrongFlash(null);
+      setMismatchText(null);
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyBingo(todayKey);
+        const saved = readPersistedDailyBingo(todayKey, difficulty);
         setMode('daily');
         setDeckIndex(saved?.deckIndex ?? 0);
         setFilled(saved?.filled ?? createEmptyBoard());
@@ -272,7 +383,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         setRecordedCompletion(false);
       }
     },
-    [mode, todayKey]
+    [mode, todayKey, difficulty]
   );
 
   const handleStartNewUnlimited = useCallback(() => {
@@ -284,6 +395,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
     setFinishedEarly(false);
     setRecordedCompletion(false);
     setWrongFlash(null);
+    setMismatchText(null);
   }, []);
 
   const handleShare = useCallback(async () => {
@@ -354,11 +466,11 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
             <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
               {mode === 'daily'
                 ? lang === 'pl'
-                  ? `Wyzwanie dnia · ${formatBingoDatePl(todayKey)} · Talia ${BINGO_DECK_SIZE} piłkarzy`
-                  : `Daily challenge · ${formatBingoDatePl(todayKey)} · ${BINGO_DECK_SIZE}-player deck`
+                  ? `Wyzwanie dnia · ${formatBingoDatePl(todayKey)} · Talia ${deckSize} piłkarzy`
+                  : `Daily challenge · ${formatBingoDatePl(todayKey)} · ${deckSize}-player deck`
                 : lang === 'pl'
-                ? 'Tryb Nieskończony · ułóż linię lub pełną kartę 16/16'
-                : 'Unlimited Mode · hit a line or go for Full Card 16/16'}
+                ? `Tryb Nieskończony · talia ${deckSize} piłkarzy · ułóż linię lub 16/16`
+                : `Unlimited Mode · ${deckSize}-player deck · hit a line or 16/16`}
             </p>
           </div>
 
@@ -471,9 +583,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
             transition={{ duration: 0.18 }}
             className="relative z-10 flex items-center gap-3.5 min-w-0"
           >
-            <div className="w-12 h-12 rounded-2xl bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.11] flex items-center justify-center text-2xl shrink-0">
-              <span aria-hidden="true">{currentPlayer.nationality.flag}</span>
-            </div>
+            <PlayerAvatar player={currentPlayer} size="md" />
 
             <div className="min-w-0">
               <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA] font-mono-num">
@@ -481,9 +591,12 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                   ? `Karta ${deckIndex + 1} z ${session.deck.length} · Wybierz pasujące pole`
                   : `Card ${deckIndex + 1} of ${session.deck.length} · Tap a matching square`}
               </p>
-              <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] truncate mt-0.5">
-                {currentPlayer.name}
-              </h2>
+              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                <NationBadge nationality={currentPlayer.nationality} size="xs" lang={lang} />
+                <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                  {currentPlayer.name}
+                </h2>
+              </div>
             </div>
           </motion.div>
 
@@ -503,6 +616,17 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         </section>
       )}
 
+      {/* Instant 1-line Mismatch Feedback Banner */}
+      {mismatchText && !isGameOver && (
+        <div
+          role="alert"
+          data-testid="bingo-mismatch-feedback"
+          className="max-w-2xl mx-auto rounded-2xl px-4 py-2.5 text-center text-xs sm:text-sm font-bold bg-[#FF375F]/14 border border-[#FF375F]/35 text-[#D70039] dark:text-[#FF8DA1]"
+        >
+          {mismatchText}
+        </div>
+      )}
+
       {/* 4×4 Interactive Bingo Grid */}
       <section
         aria-label={lang === 'pl' ? 'Plansza Bingo 4 na 4' : '4 by 4 Bingo board'}
@@ -514,6 +638,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
         >
           {session.squares.map((criterion, idx) => {
             const placed = filled[idx];
+            const placedPlayer = placed ? GAMES_PLAYERS_BY_ID[placed.playerId] : undefined;
             const isShaking = wrongFlash?.idx === idx;
             const isInWinningLine = evaluation.winningCellIndices.has(idx);
             const label = lang === 'pl' ? criterion.labelPl : criterion.labelEn;
@@ -534,7 +659,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                 aria-label={
                   placed ? `${label}: ${placed.playerName}` : label
                 }
-                className={`relative rounded-[14px] sm:rounded-[18px] min-h-[78px] sm:min-h-[96px] p-1.5 sm:p-2.5 flex flex-col items-center justify-center text-center gap-1 select-none transition-all focus-visible:outline-[#0A84FF] ${
+                className={`relative rounded-[14px] sm:rounded-[18px] min-h-[82px] sm:min-h-[98px] p-1.5 sm:p-2.5 flex flex-col items-center justify-center text-center gap-1 select-none transition-all focus-visible:outline-[#0A84FF] ${
                   placed
                     ? isFullCard
                       ? 'bg-[#FFB340]/18 dark:bg-[#FFB340]/20 border border-[#FFB340]/55 shadow-[0_0_24px_-12px_rgba(255,179,64,0.85)] cursor-default'
@@ -550,13 +675,15 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
               >
                 {placed ? (
                   <>
-                    <span className="text-[9px] sm:text-[10px] font-semibold text-[#15803D] dark:text-[#6EE7B7] leading-none truncate max-w-full opacity-85">
+                    <span className="text-[8.5px] sm:text-[10px] font-semibold text-[#15803D] dark:text-[#6EE7B7] leading-none truncate max-w-full opacity-85">
                       {label}
                     </span>
-                    <span className="text-sm sm:text-base leading-none" aria-hidden="true">
-                      {placed.flag}
-                    </span>
-                    <span className="font-display font-bold text-[10.5px] sm:text-xs leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] truncate max-w-full px-0.5">
+                    {placedPlayer ? (
+                      <PlayerAvatar player={placedPlayer} size="xs" className="ring-1 ring-[#30D158]/50" />
+                    ) : (
+                      <NationBadge nationality={placed.flag} size="xs" lang={lang} />
+                    )}
+                    <span className="font-display font-bold text-[10px] sm:text-xs leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] truncate max-w-full px-0.5">
                       {placed.shortName}
                     </span>
                   </>
@@ -569,9 +696,7 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                   </div>
                 ) : (
                   <>
-                    <span className="text-base sm:text-lg leading-none" aria-hidden="true">
-                      {criterion.badge}
-                    </span>
+                    {renderBingoCriterionBadge(criterion, lang)}
                     <span className="font-display font-bold text-[10px] sm:text-xs leading-[1.15] text-[#1D1D1F] dark:text-[#F5F5F7] break-words w-full">
                       {label}
                     </span>
@@ -627,8 +752,8 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
 
               <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
                 {lang === 'pl'
-                  ? `Ułożone linie: ${evaluation.completedLines.length} · Wykorzystane karty: ${deckIndex}/${BINGO_DECK_SIZE}`
-                  : `Completed lines: ${evaluation.completedLines.length} · Cards used: ${deckIndex}/${BINGO_DECK_SIZE}`}
+                  ? `Ułożone linie: ${evaluation.completedLines.length} · Wykorzystane karty: ${deckIndex}/${deckSize}`
+                  : `Completed lines: ${evaluation.completedLines.length} · Cards used: ${deckIndex}/${deckSize}`}
               </p>
             </div>
 

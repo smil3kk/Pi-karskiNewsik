@@ -9,7 +9,7 @@ import {
   type GamePlayer,
   type GamePlayerPosition,
 } from '../../data/gamesPlayers';
-import { seededRandom } from '../../utils/gamesEngine';
+import { seededRandom, type GameDifficulty } from '../../utils/gamesEngine';
 
 export type FeedbackTone = 'exact' | 'close' | 'miss';
 
@@ -35,16 +35,35 @@ export interface CareerGuessFeedback {
 
 export const CAREER_MAX_ATTEMPTS = 6;
 
+export function getCareerMaxAttempts(difficulty: GameDifficulty = 'medium'): number {
+  if (difficulty === 'easy') return 7;
+  if (difficulty === 'hard') return 5;
+  return 6;
+}
+
 const ELIGIBLE_CAREER_PLAYERS: readonly GamePlayer[] = GAMES_PLAYERS.filter(
   (p) => p.clubs.length >= 3
 );
 
 /**
- * Selects a deterministic secret footballer with >= 3 senior clubs for Career Path.
+ * Selects a deterministic secret footballer with >= 3 senior clubs for Career Path,
+ * filtered by difficulty (`easy` = tier 1, `medium` = tier 1-2, `hard` = tier 1-3).
  */
-export function selectCareerTarget(seed: string): GamePlayer {
-  const rng = seededRandom(seed);
-  const pool = ELIGIBLE_CAREER_PLAYERS.length > 0 ? ELIGIBLE_CAREER_PLAYERS : GAMES_PLAYERS;
+export function selectCareerTarget(
+  seed: string,
+  difficulty: GameDifficulty = 'medium'
+): GamePlayer {
+  const rng = seededRandom(`${seed}:${difficulty}`);
+  const maxTier = difficulty === 'easy' ? 1 : difficulty === 'medium' ? 2 : 3;
+  const filtered = ELIGIBLE_CAREER_PLAYERS.filter(
+    (p) => p.popularityTier <= maxTier
+  );
+  const pool =
+    filtered.length > 0
+      ? filtered
+      : ELIGIBLE_CAREER_PLAYERS.length > 0
+        ? ELIGIBLE_CAREER_PLAYERS
+        : GAMES_PLAYERS;
   const idx = Math.floor(rng() * pool.length);
   return pool[idx] ?? pool[0];
 }

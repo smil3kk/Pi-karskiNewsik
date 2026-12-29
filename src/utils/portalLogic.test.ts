@@ -2515,6 +2515,106 @@ test('Task 23: unified game visual assets (PlayerAvatar, ClubBadge, NationBadge,
   }
 });
 
+test('Games Engine Overhaul: historical club-to-league matching, 3 difficulty Grid guarantee (10 seeds), and Link BFS across difficulties', async () => {
+  const [playersMod, gridMod, linkMod] = await Promise.all([
+    import('../data/gamesPlayers.ts'),
+    import('../components/games/futbolGridEngine.ts'),
+    import('../components/games/LinkGame.tsx'),
+  ]);
+
+  // 1. Historical club-to-league matching: Chiesa, Salah, and Alisson ALL match BOTH Serie A AND Liverpool
+  const serieACriterion = { type: 'league' as const, value: 'Serie A' };
+  const liverpoolCriterion = { type: 'club' as const, value: 'liverpool' };
+
+  for (const playerId of ['federico_chiesa', 'mohamed_salah', 'alisson_becker']) {
+    const player = playersMod.GAMES_PLAYERS_BY_ID[playerId];
+    assert.ok(player, `Expected player ${playerId} in GAMES_PLAYERS_BY_ID`);
+    const historicalLeagues = playersMod.getPlayerHistoricalLeagues(player);
+    assert.ok(
+      historicalLeagues.includes('Serie A'),
+      `${player.name} must include Serie A in historical leagues, got: ${historicalLeagues.join(', ')}`
+    );
+    assert.equal(
+      playersMod.playerMatchesCriterion(player, serieACriterion),
+      true,
+      `${player.name} must match league: Serie A`
+    );
+    assert.equal(
+      playersMod.playerMatchesCriterion(player, liverpoolCriterion),
+      true,
+      `${player.name} must match club: liverpool`
+    );
+  }
+
+  // 2. Robert Lewandowski matches Ekstraklasa, Bundesliga, AND La Liga historically
+  const lewy = playersMod.GAMES_PLAYERS_BY_ID['robert_lewandowski'];
+  assert.ok(lewy, 'Expected robert_lewandowski in GAMES_PLAYERS_BY_ID');
+  const lewyLeagues = playersMod.getPlayerHistoricalLeagues(lewy);
+  for (const expectedLeague of ['Ekstraklasa', 'Bundesliga', 'La Liga']) {
+    assert.ok(
+      lewyLeagues.includes(expectedLeague),
+      `Lewandowski historical leagues must include ${expectedLeague}, got: ${lewyLeagues.join(', ')}`
+    );
+    assert.equal(
+      playersMod.playerMatchesCriterion(lewy, { type: 'league', value: expectedLeague }),
+      true,
+      `Lewandowski must match league: ${expectedLeague}`
+    );
+  }
+
+  // 3. FutbolGrid generator on 'easy', 'medium', and 'hard' across 10 random seeds -> 0 impossible boards, every cell >= 2 valid players
+  const difficulties = ['easy', 'medium', 'hard'] as const;
+  for (const difficulty of difficulties) {
+    const minExpected = difficulty === 'easy' ? 6 : difficulty === 'medium' ? 3 : 2;
+    for (let i = 0; i < 10; i += 1) {
+      const seed = `strict-grid-${difficulty}-seed-${i + 1}`;
+      const board = gridMod.generateFutbolGridBoard(seed, difficulty);
+      assert.equal(board.rows.length, 3, `Board ${seed} must have 3 rows`);
+      assert.equal(board.cols.length, 3, `Board ${seed} must have 3 cols`);
+      for (let r = 0; r < 3; r += 1) {
+        for (let c = 0; c < 3; c += 1) {
+          const validPlayers = gridMod.getMatchingPlayersForCell(board.rows[r], board.cols[c]);
+          assert.ok(
+            validPlayers.length >= minExpected,
+            `Impossible/weak cell (${r},${c}) [${board.rows[r].id} x ${board.cols[c].id}] on ${seed}: got ${validPlayers.length} valid players (need >= ${minExpected})`
+          );
+        }
+      }
+    }
+  }
+
+  // 4. Link BFS solver on 'easy', 'medium', and 'hard' -> valid solvable path returned every time
+  for (const difficulty of difficulties) {
+    for (let i = 0; i < 5; i += 1) {
+      const seed = `strict-link-${difficulty}-seed-${i + 1}`;
+      const puzzle = linkMod.generateLinkPuzzle(seed, { difficulty });
+      assert.equal(
+        puzzle.optimalPath.solvable,
+        true,
+        `Link puzzle ${seed} (${difficulty}) must be solvable`
+      );
+      assert.ok(
+        puzzle.optimalPath.distance >= 1 && puzzle.optimalPath.distance <= 5,
+        `Link puzzle ${seed} distance out of range: ${puzzle.optimalPath.distance}`
+      );
+      assert.equal(puzzle.optimalPath.steps.length, puzzle.optimalPath.distance);
+      assert.equal(puzzle.optimalPath.playerIds[0], puzzle.startPlayer.id);
+      assert.equal(
+        puzzle.optimalPath.playerIds[puzzle.optimalPath.playerIds.length - 1],
+        puzzle.targetPlayer.id
+      );
+
+      // Independently re-verify with findShortestClubLinkPath
+      const verified = linkMod.findShortestClubLinkPath(
+        puzzle.startPlayer.id,
+        puzzle.targetPlayer.id
+      );
+      assert.equal(verified.solvable, true);
+      assert.equal(verified.distance, puzzle.optimalPath.distance);
+    }
+  }
+});
+
 
 
 

@@ -4,6 +4,7 @@
  */
 
 import { GAMES_PLAYERS, type GamePlayer } from '../../data/gamesPlayers';
+import type { GameDifficulty } from '../../utils/gamesEngine';
 
 export type HigherLowerMetric = 'goals' | 'caps';
 export type HigherLowerChoice = 'higher' | 'lower';
@@ -17,26 +18,36 @@ export function getPlayerMetricValue(
 
 export function getEligibleHigherLowerPool(
   metric: HigherLowerMetric,
-  players: readonly GamePlayer[] = GAMES_PLAYERS
+  players: readonly GamePlayer[] = GAMES_PLAYERS,
+  difficulty: GameDifficulty = 'medium'
 ): GamePlayer[] {
-  if (metric === 'goals') {
-    return players.filter((p) => p.careerGoalsApprox >= 10);
+  const base =
+    metric === 'goals'
+      ? players.filter((p) => p.careerGoalsApprox >= 10)
+      : players.filter((p) => p.intlCapsApprox >= 10);
+  if (difficulty === 'easy') {
+    const stars = base.filter((p) => p.popularityTier === 1);
+    return stars.length >= 20 ? stars : base;
   }
-  return players.filter((p) => p.intlCapsApprox >= 10);
+  return base;
 }
 
 /**
  * Picks a challenger strictly differing in metric value from `anchor` and
- * avoiding any player ID in `recentIds` (unless the pool is completely exhausted).
+ * avoiding any player ID in `recentIds`, shaped by difficulty:
+ * - easy: global superstars with clearer gaps (ratio >= 1.45)
+ * - medium: balanced mix
+ * - hard: tighter margins (ratio <= 1.55) across the full database
  */
 export function pickNextChallenger(
   anchor: GamePlayer,
   metric: HigherLowerMetric,
   recentIds: ReadonlySet<string>,
   rng: () => number = Math.random,
-  players: readonly GamePlayer[] = GAMES_PLAYERS
+  players: readonly GamePlayer[] = GAMES_PLAYERS,
+  difficulty: GameDifficulty = 'medium'
 ): GamePlayer {
-  const pool = getEligibleHigherLowerPool(metric, players);
+  const pool = getEligibleHigherLowerPool(metric, players, difficulty);
   const anchorVal = getPlayerMetricValue(anchor, metric);
 
   const strictFresh = pool.filter(
@@ -55,8 +66,25 @@ export function pickNextChallenger(
     return pool.find((p) => p.id !== anchor.id) ?? anchor;
   }
 
-  // 55% of the time, bias slightly toward closer matchups for thrilling duels
-  if (rng() < 0.55) {
+  if (difficulty === 'easy') {
+    const clearGap = candidates.filter((p) => {
+      const v = getPlayerMetricValue(p, metric);
+      const ratio = Math.max(v, anchorVal) / Math.max(1, Math.min(v, anchorVal));
+      return ratio >= 1.45 && Math.abs(v - anchorVal) >= 20;
+    });
+    if (clearGap.length > 0) {
+      return clearGap[Math.floor(rng() * clearGap.length)];
+    }
+  } else if (difficulty === 'hard') {
+    const tight = candidates.filter((p) => {
+      const v = getPlayerMetricValue(p, metric);
+      const ratio = Math.max(v, anchorVal) / Math.max(1, Math.min(v, anchorVal));
+      return ratio <= 1.55;
+    });
+    if (tight.length > 0 && rng() < 0.8) {
+      return tight[Math.floor(rng() * tight.length)];
+    }
+  } else if (rng() < 0.55) {
     const close = candidates.filter((p) => {
       const v = getPlayerMetricValue(p, metric);
       const ratio = Math.max(v, anchorVal) / Math.max(1, Math.min(v, anchorVal));
@@ -76,10 +104,10 @@ export function pickNextChallenger(
 export function pickInitialDuel(
   metric: HigherLowerMetric,
   rng: () => number = Math.random,
-  players: readonly GamePlayer[] = GAMES_PLAYERS
+  players: readonly GamePlayer[] = GAMES_PLAYERS,
+  difficulty: GameDifficulty = 'medium'
 ): [GamePlayer, GamePlayer] {
-  const pool = getEligibleHigherLowerPool(metric, players);
-  // Start with a recognizable high-profile footballer for Player A
+  const pool = getEligibleHigherLowerPool(metric, players, difficulty);
   const highProfile = pool.filter(
     (p) =>
       metric === 'goals'
@@ -93,7 +121,8 @@ export function pickInitialDuel(
     metric,
     new Set([playerA.id]),
     rng,
-    players
+    players,
+    difficulty
   );
   return [playerA, playerB];
 }

@@ -40,14 +40,18 @@ import {
   getEffectiveCurrentStreak,
   getTodayDateKey,
   isGameCompletedToday,
+  readGameDifficulty,
   readGamesStats,
   shareGameResult,
   VERIFIED_GAMES_PLAYERS_COUNT,
+  writeGameDifficulty,
   type DailyCountdown,
+  type GameDifficulty,
   type GameId,
   type GamesStatsState,
 } from '../../utils/gamesEngine';
 
+import { DifficultySelector } from './ui/DifficultySelector';
 import { GameCardArtwork } from './ui/GameCardArtwork';
 
 // Lazy-loaded 6 Classic Games — keeps GamesHubView lightweight and gamesPlayers.ts in its own shared lazy chunk
@@ -394,6 +398,9 @@ export const GamesHubView = memo(function GamesHubView({
   );
   const [activeGameId, setActiveGameId] = useState<GameId | null>(null);
   const [activeFilter, setActiveFilter] = useState<HubFilterId>('all');
+  const [difficulty, setDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
   const ringUid = useId().replace(/:/g, '');
 
   // Live 1s countdown to Europe/Warsaw midnight reset (auto-pauses when tab hidden)
@@ -516,6 +523,11 @@ export const GamesHubView = memo(function GamesHubView({
     setStats(readGamesStats());
   }, []);
 
+  const handleDifficultyChange = useCallback((next: GameDifficulty) => {
+    setDifficulty(next);
+    writeGameDifficulty(next);
+  }, []);
+
   const handleShareDailySummary = useCallback(async () => {
     triggerHaptic(10);
     const recapText = buildDailyHubShareText(stats, todayKey, lang);
@@ -527,31 +539,37 @@ export const GamesHubView = memo(function GamesHubView({
 
     return (
       <div className="space-y-5" data-testid={`game-stage-${activeGame.id}`}>
-        {/* Sticky Apple Glass Back Bar */}
-        <div className="sticky top-[74px] sm:top-[82px] z-30 flex items-center justify-between gap-3 rounded-2xl px-3 py-2 bg-white/85 dark:bg-[#12131A]/85 backdrop-blur-xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_10px_28px_-16px_rgba(0,0,0,0.65)]">
+        {/* Sticky Apple Glass Back Bar + Live 3-Level Difficulty Switcher */}
+        <div className="sticky top-[74px] sm:top-[82px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 bg-white/88 dark:bg-[#12131A]/88 backdrop-blur-xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_10px_28px_-16px_rgba(0,0,0,0.65)]">
           <button
             type="button"
             data-testid="games-back-btn"
             onClick={handleBackToHub}
-            className="inline-flex items-center gap-2 min-h-[40px] px-3.5 rounded-xl bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
+            className="inline-flex items-center gap-2 min-h-[38px] px-3 rounded-xl bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{lang === 'pl' ? 'Wszystkie gry' : 'All games'}</span>
           </button>
 
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <DifficultySelector
+              value={difficulty}
+              onChange={handleDifficultyChange}
+              lang={lang}
+              compact
+            />
             {activeGame.isExclusive && (
-              <span className="hidden xs:inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-violet-500/20 via-fuchsia-500/16 to-amber-400/20 border border-amber-400/45 text-amber-800 dark:text-amber-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+              <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-violet-500/20 via-fuchsia-500/16 to-amber-400/20 border border-amber-400/45 text-amber-800 dark:text-amber-200 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
                 {lang === 'pl' ? '⭐ TYLKO NA VELOGOAL' : '⭐ ONLY ON VELOGOAL'}
               </span>
             )}
             {isCompleted && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#30D158]/15 border border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158] text-[11px] font-bold whitespace-nowrap">
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#30D158]/15 border border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158] text-[11px] font-bold whitespace-nowrap">
                 <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
                 <span>{lang === 'pl' ? 'Ukończono dziś' : 'Completed today'}</span>
               </span>
             )}
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full apple-meta-tag font-mono-num text-[11px] font-semibold whitespace-nowrap">
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full apple-meta-tag font-mono-num text-[11px] font-semibold whitespace-nowrap">
               <Clock className="w-3 h-3 text-[#0A84FF]" aria-hidden="true" />
               <span>{countdown.formatted}</span>
             </span>
@@ -564,6 +582,8 @@ export const GamesHubView = memo(function GamesHubView({
             <FutbolGridGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -572,6 +592,8 @@ export const GamesHubView = memo(function GamesHubView({
             <FutbolConnectionsGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -580,6 +602,8 @@ export const GamesHubView = memo(function GamesHubView({
             <CareerPathGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -588,6 +612,8 @@ export const GamesHubView = memo(function GamesHubView({
             <FutbolBingoGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -595,6 +621,8 @@ export const GamesHubView = memo(function GamesHubView({
           {activeGame.id === 'higher_lower' && (
             <HigherLowerGame
               lang={lang}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -602,6 +630,8 @@ export const GamesHubView = memo(function GamesHubView({
           {activeGame.id === 'sprint' && (
             <FootballSprintGame
               lang={lang}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
             />
@@ -610,6 +640,8 @@ export const GamesHubView = memo(function GamesHubView({
             <Top10Game
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -619,6 +651,8 @@ export const GamesHubView = memo(function GamesHubView({
             <LegacyGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -628,6 +662,8 @@ export const GamesHubView = memo(function GamesHubView({
             <LinkGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -637,6 +673,8 @@ export const GamesHubView = memo(function GamesHubView({
             <SquadSliceGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -646,6 +684,8 @@ export const GamesHubView = memo(function GamesHubView({
             <TacticalIQGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -655,6 +695,8 @@ export const GamesHubView = memo(function GamesHubView({
             <MemoryXIGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -664,6 +706,8 @@ export const GamesHubView = memo(function GamesHubView({
             <StadiumDetectiveGame
               lang={lang}
               todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
               onNotify={onNotify}
               onStatsUpdated={handleRefreshStats}
               onBack={handleBackToHub}
@@ -714,6 +758,18 @@ export const GamesHubView = memo(function GamesHubView({
                 </time>
               </div>
             </div>
+          </div>
+
+          {/* Global 3-Level Difficulty Selector Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+              {lang === 'pl' ? 'Poziom trudności wszystkich gier' : 'Global game difficulty'}
+            </span>
+            <DifficultySelector
+              value={difficulty}
+              onChange={handleDifficultyChange}
+              lang={lang}
+            />
           </div>
 
           {/* Mini-Profile Compact 4-Stat Strip: Streak Flame + Circular Daily Progress Ring SVG (X/13) */}

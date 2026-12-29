@@ -32,6 +32,7 @@ import {
   type SquadPlayerSlot,
 } from '../../data/gamesExtendedData';
 import {
+  readGameDifficulty,
   readGamesStats,
   recordGameCompletion,
   seededRandom,
@@ -39,11 +40,12 @@ import {
   shareGameResult,
   VELOGOAL_SHARE_URL,
   writeGamesStats,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
-import { ConfettiBurst } from './ui/ConfettiBurst';
+import { ConfettiBurst, NationBadge } from './ui';
 
 // ============================================================================
 // TYPES & CONSTANTS
@@ -53,9 +55,22 @@ type MemoryMode = 'daily' | 'unlimited';
 type MemoryDifficulty = 'easy' | 'normal' | 'expert';
 type MemoryPhase = 'setup' | 'study' | 'recall' | 'summary';
 
+function mapGlobalToMemoryDifficulty(diff: GameDifficulty): MemoryDifficulty {
+  if (diff === 'easy') return 'easy';
+  if (diff === 'hard') return 'expert';
+  return 'normal';
+}
+
+function mapMemoryToGlobalDifficulty(diff: MemoryDifficulty): GameDifficulty {
+  if (diff === 'easy') return 'easy';
+  if (diff === 'expert') return 'hard';
+  return 'medium';
+}
+
 interface DifficultyConfig {
   id: MemoryDifficulty;
   seconds: number;
+  maxLives: number;
   labelPl: string;
   labelEn: string;
   shortLabelPl: string;
@@ -88,7 +103,6 @@ interface FloatingScoreFeedback {
   text: string;
 }
 
-const MAX_LIVES = 3;
 const TOTAL_PLAYERS = 11;
 const BASE_HIT_POINTS = 100;
 const RETRY_HIT_POINTS = 50;
@@ -103,12 +117,13 @@ const DIFFICULTIES: readonly DifficultyConfig[] = [
   {
     id: 'easy',
     seconds: 14,
+    maxLives: 4,
     labelPl: 'Łatwy: 14s',
     labelEn: 'Easy: 14s',
     shortLabelPl: '14s · Łatwy',
     shortLabelEn: '14s · Easy',
-    descPl: '14 sekund + podpowiedź pozycji na zakrytych kartach (×1.0)',
-    descEn: '14 seconds + position badge shown on face-down cards (×1.0)',
+    descPl: '14 sekund + podpowiedź pozycji na zakrytych kartach + 4 życia (×1.0)',
+    descEn: '14 seconds + position badge shown on face-down cards + 4 lives (×1.0)',
     multiplier: 1.0,
     showPositionHint: true,
     accentClass: 'text-[#1D9A43] dark:text-[#34D399]',
@@ -118,12 +133,13 @@ const DIFFICULTIES: readonly DifficultyConfig[] = [
   {
     id: 'normal',
     seconds: 10,
-    labelPl: 'Normalny: 10s',
-    labelEn: 'Normal: 10s',
-    shortLabelPl: '10s · Normalny',
-    shortLabelEn: '10s · Normal',
-    descPl: '10 sekund · czyste karty „?” bez podpowiedzi pozycji (×1.2)',
-    descEn: '10 seconds · pure “?” cards with no position clues (×1.2)',
+    maxLives: 3,
+    labelPl: 'Średni: 10s',
+    labelEn: 'Medium: 10s',
+    shortLabelPl: '10s · Średni',
+    shortLabelEn: '10s · Medium',
+    descPl: '10 sekund · czyste karty „?” · 3 życia (×1.2)',
+    descEn: '10 seconds · pure “?” cards · 3 lives (×1.2)',
     multiplier: 1.2,
     showPositionHint: false,
     accentClass: 'text-[#0071E3] dark:text-[#5AC8FA]',
@@ -133,12 +149,13 @@ const DIFFICULTIES: readonly DifficultyConfig[] = [
   {
     id: 'expert',
     seconds: 6,
-    labelPl: 'Ekspert: 6s',
-    labelEn: 'Expert: 6s',
-    shortLabelPl: '6s · Ekspert',
-    shortLabelEn: '6s · Expert',
-    descPl: '6 sekund · błyskawiczna pamięć fotograficzna, maks. punkty (×1.5)',
-    descEn: '6 seconds · lightning flash-memory mode, max points (×1.5)',
+    maxLives: 2,
+    labelPl: 'Trudny: 6s',
+    labelEn: 'Hard: 6s',
+    shortLabelPl: '6s · Trudny',
+    shortLabelEn: '6s · Hard',
+    descPl: '6 sekund · błyskawiczna pamięć · 2 życia, maks. punkty (×1.5)',
+    descEn: '6 seconds · lightning flash-memory · 2 lives, max points (×1.5)',
     multiplier: 1.5,
     showPositionHint: false,
     accentClass: 'text-[#D70039] dark:text-[#FF6482]',
@@ -295,7 +312,7 @@ function readPersistedDailyState(
         : 0,
     livesLeft:
       typeof obj.livesLeft === 'number' && Number.isFinite(obj.livesLeft)
-        ? Math.max(0, Math.min(MAX_LIVES, Math.floor(obj.livesLeft)))
+        ? Math.max(0, Math.min(DIFFICULTY_BY_ID[diff].maxLives, Math.floor(obj.livesLeft)))
         : 0,
     skippedSeconds:
       typeof obj.skippedSeconds === 'number' &&
@@ -374,9 +391,10 @@ function buildMemoryShareText(params: {
 function getMemoryGrade(
   recalledCount: number,
   livesLeft: number,
-  lang: Language
+  lang: Language,
+  maxLives: number = 3
 ): { title: string; subtitle: string } {
-  if (recalledCount === TOTAL_PLAYERS && livesLeft === MAX_LIVES) {
+  if (recalledCount === TOTAL_PLAYERS && livesLeft === maxLives) {
     return lang === 'pl'
       ? {
           title: 'Fotograficzna Pamięć! 11/11 bez błędu',
@@ -384,7 +402,7 @@ function getMemoryGrade(
         }
       : {
           title: 'Photographic Memory! Flawless 11/11',
-          subtitle: 'Every starter nailed with all 3 lives intact.',
+          subtitle: `Every starter nailed with all ${maxLives} lives intact.`,
         };
   }
   if (recalledCount === TOTAL_PLAYERS) {
@@ -427,6 +445,8 @@ function getMemoryGrade(
 export const MemoryXIGame = memo(function MemoryXIGame({
   lang,
   todayKey,
+  difficulty: globalDifficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
   onBack,
@@ -434,8 +454,22 @@ export const MemoryXIGame = memo(function MemoryXIGame({
   const dailySquad = useMemo(() => pickDailySquad(todayKey), [todayKey]);
 
   const [mode, setMode] = useState<MemoryMode>('daily');
-  const [difficulty, setDifficulty] = useState<MemoryDifficulty>('normal');
+  const [difficulty, setDifficulty] = useState<MemoryDifficulty>(() =>
+    mapGlobalToMemoryDifficulty(globalDifficultyProp ?? readGameDifficulty())
+  );
   const [phase, setPhase] = useState<MemoryPhase>('setup');
+
+  // Sync when global difficulty selector changes in sticky back bar
+  useEffect(() => {
+    if (!globalDifficultyProp) return;
+    const mapped = mapGlobalToMemoryDifficulty(globalDifficultyProp);
+    setDifficulty((prev) => {
+      if (prev === mapped) return prev;
+      setPhase('setup');
+      setLivesLeft(DIFFICULTY_BY_ID[mapped].maxLives);
+      return mapped;
+    });
+  }, [globalDifficultyProp]);
 
   const [unlimitedSquad, setUnlimitedSquad] = useState<FamousSquad>(() => {
     const played = readPlayedUnlimitedIds();
@@ -456,6 +490,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
 
   // Study phase countdown state (ms precision for smooth progress bar)
   const diffConfig = DIFFICULTY_BY_ID[difficulty];
+  const maxLives = diffConfig.maxLives;
   const studyTotalMs = diffConfig.seconds * 1000;
   const [studyRemainingMs, setStudyRemainingMs] = useState<number>(studyTotalMs);
   const [skippedSeconds, setSkippedSeconds] = useState<number>(0);
@@ -468,7 +503,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
   const [slotOutcomes, setSlotOutcomes] = useState<
     Record<number, 'perfect' | 'retry'>
   >({});
-  const [livesLeft, setLivesLeft] = useState<number>(MAX_LIVES);
+  const [livesLeft, setLivesLeft] = useState<number>(maxLives);
   const [streak, setStreak] = useState<number>(0);
   const [maxStreak, setMaxStreak] = useState<number>(0);
   const [score, setScore] = useState<number>(0);
@@ -605,7 +640,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
     };
   }, [phase, difficulty, clearStudyInterval, enterRecallPhase]);
 
-  // Finalize a finished run (victory or 3 mistakes), save best score & daily state
+  // Finalize a finished run (victory or mistakes), save best score & daily state
   const finalizeRun = useCallback(
     (params: {
       finalRecalledIndices: number[];
@@ -634,7 +669,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
           ? Math.round(skippedSec * SKIP_POINTS_PER_SECOND * (count / TOTAL_PLAYERS))
           : 0;
       const perfBonus =
-        isWon && finalLivesLeft === MAX_LIVES ? PERFECT_BOARD_BONUS : 0;
+        isWon && finalLivesLeft === maxLives ? PERFECT_BOARD_BONUS : 0;
       const grandTotal = finalBaseScore + skipBonus + perfBonus;
 
       setSkipBonusAwarded(skipBonus);
@@ -654,7 +689,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
         const updatedStats = recordGameCompletion('memory_xi', {
           won: isWon,
           score: grandTotal,
-          attempts: count + (MAX_LIVES - finalLivesLeft),
+          attempts: count + (maxLives - finalLivesLeft),
         });
         nextBest = updatedStats.perGame.memory_xi.bestScore;
 
@@ -715,6 +750,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
       clearAllTransientTimers,
       clearStudyInterval,
       difficulty,
+      maxLives,
       mode,
       onStatsUpdated,
       playedUnlimitedIds,
@@ -741,7 +777,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
       setCurrentOrderIdx(0);
       setRecalledIndices([]);
       setSlotOutcomes({});
-      setLivesLeft(MAX_LIVES);
+      setLivesLeft(DIFFICULTY_BY_ID[difficulty].maxLives);
       setStreak(0);
       setMaxStreak(0);
       setScore(0);
@@ -988,8 +1024,8 @@ export const MemoryXIGame = memo(function MemoryXIGame({
             tone: 'miss',
             text:
               lang === 'pl'
-                ? `Pudło! -1 życie · Zostało ${nextLives}/${MAX_LIVES} — spróbuj ponownie`
-                : `Miss! -1 life · ${nextLives}/${MAX_LIVES} left — try again`,
+                ? `Pudło! -1 życie · Zostało ${nextLives}/${maxLives} — spróbuj ponownie`
+                : `Miss! -1 life · ${nextLives}/${maxLives} left — try again`,
           });
         }
       }
@@ -1002,6 +1038,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
       lang,
       livesLeft,
       madeMistakeOnCurrent,
+      maxLives,
       maxStreak,
       phase,
       recallOrder.length,
@@ -1068,7 +1105,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
   const currentComboMultiplier = getComboMultiplier(streak);
   const recalledCount = recalledIndices.length;
   const accuracyPct = Math.round((recalledCount / TOTAL_PLAYERS) * 100);
-  const summaryGrade = getMemoryGrade(recalledCount, livesLeft, lang);
+  const summaryGrade = getMemoryGrade(recalledCount, livesLeft, lang, maxLives);
   const inspectedPlayer =
     inspectedSlotIdx !== null
       ? activeSquad.players[inspectedSlotIdx] ?? null
@@ -1372,6 +1409,8 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                     onClick={() => {
                       triggerHaptic(8);
                       setDifficulty(item.id);
+                      setLivesLeft(DIFFICULTY_BY_ID[item.id].maxLives);
+                      onDifficultyChange?.(mapMemoryToGlobalDifficulty(item.id));
                     }}
                     className={`min-h-[46px] px-2.5 py-2 rounded-2xl border text-xs sm:text-[13px] font-extrabold transition-all active:scale-[0.97] cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
                       selected
@@ -1569,17 +1608,17 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                     {Math.min(recalledCount + 1, TOTAL_PLAYERS)}/{TOTAL_PLAYERS}
                   </span>
 
-                  {/* 3 Lives Hearts */}
+                  {/* Dynamic Lives Hearts */}
                   <div
                     data-testid="memory-xi-lives"
                     aria-label={
                       lang === 'pl'
-                        ? `Pozostałe życia: ${livesLeft} z ${MAX_LIVES}`
-                        : `Lives remaining: ${livesLeft} of ${MAX_LIVES}`
+                        ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
+                        : `Lives remaining: ${livesLeft} of ${maxLives}`
                     }
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FF375F]/10 border border-[#FF375F]/30"
                   >
-                    {Array.from({ length: MAX_LIVES }, (_, idx) => {
+                    {Array.from({ length: maxLives }, (_, idx) => {
                       const alive = idx < livesLeft;
                       return (
                         <Heart
@@ -1632,11 +1671,14 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                   <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0071E3] dark:text-[#64D2FF]">
                     {lang === 'pl' ? 'Kliknij, gdzie stał:' : 'Tap where played:'}
                   </p>
-                  <p className="font-display font-extrabold text-lg sm:text-xl leading-tight text-[#1D1D1F] dark:text-white truncate mt-0.5">
-                    <span className="mr-1.5" aria-hidden="true">
-                      {currentTargetPlayer.flag}
-                    </span>
-                    <span>{currentTargetPlayer.name}</span>
+                  <p className="font-display font-extrabold text-lg sm:text-xl leading-tight text-[#1D1D1F] dark:text-white flex items-center gap-2 min-w-0 mt-0.5">
+                    <NationBadge
+                      nationality={currentTargetPlayer.flag}
+                      size="xs"
+                      lang={lang}
+                      className="shrink-0"
+                    />
+                    <span className="truncate">{currentTargetPlayer.name}</span>
                   </p>
                 </div>
 
@@ -2032,12 +2074,12 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                                   : 'bg-[#04180F]/88 border-[#34D399]/60 text-white'
                             }`}
                           >
-                            <span
-                              className="text-[13px] sm:text-[15px] leading-none shrink-0"
-                              aria-hidden="true"
-                            >
-                              {slot.flag}
-                            </span>
+                            <NationBadge
+                              nationality={slot.flag}
+                              size="xs"
+                              lang={lang}
+                              className="shrink-0"
+                            />
                             <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
                               {slot.position}
                             </span>
@@ -2108,9 +2150,12 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                 className="mt-2.5 px-3.5 py-2.5 rounded-2xl glass-card flex items-center justify-between gap-2 text-xs"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-base leading-none shrink-0" aria-hidden="true">
-                    {inspectedPlayer.flag}
-                  </span>
+                  <NationBadge
+                    nationality={inspectedPlayer.flag}
+                    size="xs"
+                    lang={lang}
+                    className="shrink-0"
+                  />
                   <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[#15803D] dark:text-[#34D399] shrink-0">
                     {inspectedPlayer.position}
                   </span>

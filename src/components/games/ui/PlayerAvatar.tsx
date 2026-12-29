@@ -16,6 +16,7 @@ export interface PlayerAvatarPlayer {
   id?: string;
   name: string;
   espnId?: number;
+  photoUrl?: string;
   primaryClub?: string;
   nationality?: Pick<GamePlayerNationality, 'code' | 'flag' | 'namePl' | 'nameEn'>;
   position?: GamePlayerPosition;
@@ -26,6 +27,8 @@ export interface PlayerAvatarProps {
   size?: PlayerAvatarSize;
   /** Mystery cutout mode (dark glowing silhouette + '?' badge) for unsolved Legacy & Career Path puzzles. */
   silhouette?: boolean;
+  /** When true (e.g. spoiler-free autocomplete), fallback monogram uses neutral slate instead of club colors. */
+  neutralFallback?: boolean;
   className?: string;
 }
 
@@ -63,24 +66,39 @@ const QUESTION_BADGE_CLASSES: Record<PlayerAvatarSize, string> = {
 
 /**
  * Unified lazy-loaded player avatar for VeloGoal Games Hub.
- * - Loads crisp transparent ESPN headshots (`loading="lazy" decoding="async" referrerpolicy="no-referrer"`).
+ * - Prefers verified HTTP-200 portrait URLs (`player.photoUrl`), then ESPN headshots (`player.espnId`).
  * - Tracks failed URLs in memory (`FAILED_ASSET_URLS`) and instantly renders a custom SVG
  *   football kit / monogram crest tinted in the player's `primaryClub` color — zero broken icons ever.
- * - Supports `silhouette={true}` mystery cutout mode with zero spoiler leakage before solving.
+ * - Supports `silhouette={true}` mystery cutout mode and `neutralFallback={true}` spoiler-free mode.
  */
 export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   player,
   size = 'md',
   silhouette = false,
+  neutralFallback = false,
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
-  const url = silhouette ? null : getPlayerHeadshotUrl(player?.espnId);
-  const [imgFailed, setImgFailed] = useState<boolean>(() => hasAssetUrlFailed(url));
+  const primaryPhotoUrl = silhouette ? null : player?.photoUrl ?? null;
+  const espnUrl = silhouette ? null : getPlayerHeadshotUrl(player?.espnId);
+  const [primaryFailed, setPrimaryFailed] = useState<boolean>(() =>
+    hasAssetUrlFailed(primaryPhotoUrl)
+  );
+  const [espnFailed, setEspnFailed] = useState<boolean>(() =>
+    hasAssetUrlFailed(espnUrl)
+  );
 
   useEffect(() => {
-    setImgFailed(hasAssetUrlFailed(url));
-  }, [url]);
+    setPrimaryFailed(hasAssetUrlFailed(primaryPhotoUrl));
+    setEspnFailed(hasAssetUrlFailed(espnUrl));
+  }, [primaryPhotoUrl, espnUrl]);
+
+  const activeUrl =
+    primaryPhotoUrl && !primaryFailed
+      ? primaryPhotoUrl
+      : espnUrl && !espnFailed
+        ? espnUrl
+        : null;
 
   const sizeClass = SIZE_CLASSES[size];
   const dim = PIXEL_DIMS[size];
@@ -144,34 +162,39 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     );
   }
 
-  const clubVisual = player?.primaryClub
-    ? resolveGameClubVisual(player.primaryClub)
-    : null;
+  const clubVisual =
+    !neutralFallback && player?.primaryClub
+      ? resolveGameClubVisual(player.primaryClub)
+      : null;
 
-  const nationMeta: NationMetadata | undefined = player?.nationality?.code
-    ? (NATION_METADATA as Record<string, NationMetadata | undefined>)[
-        player.nationality.code.toUpperCase()
-      ]
-    : undefined;
+  const nationMeta: NationMetadata | undefined =
+    !neutralFallback && player?.nationality?.code
+      ? (NATION_METADATA as Record<string, NationMetadata | undefined>)[
+          player.nationality.code.toUpperCase()
+        ]
+      : undefined;
 
-  const primaryColor = clubVisual?.primaryColor ?? nationMeta?.primaryColor ?? '#0A84FF';
-  const secondaryColor =
-    clubVisual?.secondaryColor ?? (isHexColorLight(primaryColor) ? '#0F172A' : '#FFFFFF');
+  const primaryColor = neutralFallback
+    ? '#334155'
+    : clubVisual?.primaryColor ?? nationMeta?.primaryColor ?? '#0A84FF';
+  const secondaryColor = neutralFallback
+    ? '#94A3B8'
+    : clubVisual?.secondaryColor ?? (isHexColorLight(primaryColor) ? '#0F172A' : '#FFFFFF');
 
-  const canShowImage = Boolean(url && !imgFailed);
-
-  if (canShowImage && url) {
+  if (activeUrl) {
     return (
       <span
         data-testid="player-avatar-img"
         className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/10 dark:ring-white/15 shadow-sm ${sizeClass} ${className}`}
         style={{
-          background: `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
+          background: neutralFallback
+            ? 'radial-gradient(circle at 50% 28%, rgba(51,65,85,0.5) 0%, rgba(15,23,42,0.92) 100%)'
+            : `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
         }}
         title={player?.name}
       >
         <img
-          src={url}
+          src={activeUrl}
           alt={player?.name ?? 'Player'}
           width={dim}
           height={dim}
@@ -179,8 +202,12 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => {
-            markAssetUrlFailed(url);
-            setImgFailed(true);
+            markAssetUrlFailed(activeUrl);
+            if (activeUrl === primaryPhotoUrl) {
+              setPrimaryFailed(true);
+            } else {
+              setEspnFailed(true);
+            }
           }}
           className="w-full h-full object-cover object-top"
         />

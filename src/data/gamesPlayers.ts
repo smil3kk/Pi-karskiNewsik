@@ -13,6 +13,7 @@ import {
   CLUB_METADATA,
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
+  getClubLeague,
   NATION_METADATA,
   type ClubMetadata,
   type CompactPlayerTuple,
@@ -36,6 +37,7 @@ export {
   CLUB_METADATA,
   GAME_CLUBS,
   GAME_TROPHY_LABELS,
+  getClubLeague,
   NATION_METADATA,
   type ClubMetadata,
   type GameClubMeta,
@@ -76,6 +78,89 @@ export const GAMES_PLAYERS_COUNT = GAMES_PLAYERS.length;
 export const GAMES_PLAYERS_BY_ID: Record<string, GamePlayer> = Object.fromEntries(
   GAMES_PLAYERS.map((p) => [p.id, p])
 );
+
+function canonicalizeLeagueName(league: string): string {
+  const trimmed = league.trim();
+  if (trimmed === 'Liga Portugal') return 'Primeira Liga';
+  return trimmed;
+}
+
+const HISTORICAL_LEAGUES_CACHE = new WeakMap<GamePlayer, string[]>();
+
+/**
+ * Returns the deduplicated union of EVERY league a footballer has played in:
+ *  (a) `CLUB_METADATA[clubId].league` (and extra club leagues) for EVERY club in `player.clubs`
+ *  (b) `player.currentLeague` (if not `'Emerytura'`).
+ */
+export function getPlayerHistoricalLeagues(player: GamePlayer): string[] {
+  const cached = HISTORICAL_LEAGUES_CACHE.get(player);
+  if (cached) return cached;
+
+  const leagues = new Set<string>();
+  for (const clubId of player.clubs) {
+    const lg = CLUB_METADATA[clubId]?.league ?? getClubLeague(clubId);
+    if (lg) {
+      leagues.add(canonicalizeLeagueName(lg));
+    }
+  }
+  if (player.currentLeague && player.currentLeague !== 'Emerytura') {
+    leagues.add(canonicalizeLeagueName(player.currentLeague));
+  }
+
+  const list = Array.from(leagues);
+  HISTORICAL_LEAGUES_CACHE.set(player, list);
+  return list;
+}
+
+export type CanonicalCriterionType =
+  | 'league'
+  | 'club'
+  | 'nation'
+  | 'nationality'
+  | 'trophy'
+  | 'position';
+
+export interface CanonicalPlayerCriterion {
+  type: CanonicalCriterionType;
+  value: string;
+}
+
+/**
+ * Single canonical matcher used across Siatka 3×3, Bingo 4×4, Sprint, Connections & Link.
+ * Always evaluates full career club & historical league history (never currentLeague-only!).
+ */
+export function playerMatchesCriterion(
+  player: GamePlayer,
+  criterion: CanonicalPlayerCriterion
+): boolean {
+  switch (criterion.type) {
+    case 'league': {
+      const target = canonicalizeLeagueName(criterion.value);
+      if (target === 'Emerytura') {
+        return player.currentLeague === 'Emerytura';
+      }
+      return getPlayerHistoricalLeagues(player).includes(target);
+    }
+    case 'club':
+      return player.clubs.includes(criterion.value);
+    case 'nation':
+    case 'nationality': {
+      const raw = criterion.value.trim();
+      if (!raw) return false;
+      if (player.nationality.code.toUpperCase() === raw.toUpperCase()) return true;
+      if (player.nationality.flag === raw) return true;
+      const normTarget = normalizePlayerQuery(raw);
+      return (
+        normalizePlayerQuery(player.nationality.namePl) === normTarget ||
+        normalizePlayerQuery(player.nationality.nameEn) === normTarget
+      );
+    }
+    case 'trophy':
+      return player.trophies.includes(criterion.value as GameTrophyId);
+    case 'position':
+      return player.position === (criterion.value as GamePlayerPosition);
+  }
+}
 
 /**
  * Normalizes strings for diacritic-insensitive Polish/European football search.

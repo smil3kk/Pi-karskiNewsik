@@ -34,11 +34,13 @@ import {
   type TacticalScenario,
 } from '../../data/gamesExtendedData';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   seededShuffle,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
@@ -89,8 +91,34 @@ interface CoachRankInfo {
 
 const ROUNDS_PER_GAME = 5;
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
-const DAILY_TACTICAL_STORAGE_KEY = 'vg_games_tactical_iq_daily_v1';
 const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_tactical_iq_unlimited_v1';
+
+function getDailyTacticalStorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_tactical_iq_daily_v1'
+    : `vg_games_tactical_iq_daily_v1_${difficulty}`;
+}
+
+function getTacticalPoolForDifficulty(
+  difficulty: GameDifficulty = 'medium'
+): readonly TacticalScenario[] {
+  if (difficulty === 'easy') {
+    const easyPool = TACTICAL_SCENARIOS.filter(
+      (s) => s.category === 'formations' || s.category === 'roles'
+    );
+    return easyPool.length >= ROUNDS_PER_GAME ? easyPool : TACTICAL_SCENARIOS;
+  }
+  if (difficulty === 'hard') {
+    const hardPool = TACTICAL_SCENARIOS.filter(
+      (s) =>
+        s.category === 'pressing' ||
+        s.category === 'transitions' ||
+        s.category === 'history'
+    );
+    return hardPool.length >= ROUNDS_PER_GAME ? hardPool : TACTICAL_SCENARIOS;
+  }
+  return TACTICAL_SCENARIOS;
+}
 
 const CATEGORY_META: Record<
   TacticalCategory,
@@ -147,13 +175,19 @@ function formatSeconds(ms: number): string {
 }
 
 /**
- * Deterministically picks today's 5-scenario coach pack using `todayKey + ':tactical'`.
+ * Deterministically picks today's 5-scenario coach pack using `todayKey + ':tactical:' + difficulty`.
  */
-function buildDailyPack(todayKey: string): PreparedRound[] {
-  const packRng = seededRandom(`${todayKey}:tactical`);
-  const shuffled = seededShuffle(TACTICAL_SCENARIOS, packRng);
+function buildDailyPack(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): PreparedRound[] {
+  const pool = getTacticalPoolForDifficulty(difficulty);
+  const packRng = seededRandom(`${todayKey}:tactical:${difficulty}`);
+  const shuffled = seededShuffle(pool, packRng);
   const picked = shuffled.slice(0, ROUNDS_PER_GAME);
-  return picked.map((scenario) => prepareRound(scenario, `${todayKey}:tactical:${scenario.id}`));
+  return picked.map((scenario) =>
+    prepareRound(scenario, `${todayKey}:tactical:${difficulty}:${scenario.id}`)
+  );
 }
 
 /**
@@ -192,15 +226,17 @@ function savePlayedUnlimitedIds(ids: string[]): void {
 function buildUnlimitedPack(
   excludeIds: string[],
   playedIds: string[],
-  sessionToken: string
+  sessionToken: string,
+  difficulty: GameDifficulty = 'medium'
 ): { rounds: PreparedRound[]; nextPlayedIds: string[]; resetHistory: boolean } {
+  const basePool = getTacticalPoolForDifficulty(difficulty);
   const excludeSet = new Set(excludeIds);
   const playedSet = new Set(playedIds);
-  const freshPool = TACTICAL_SCENARIOS.filter(
+  const freshPool = basePool.filter(
     (sc) => !playedSet.has(sc.id) && !excludeSet.has(sc.id)
   );
 
-  const rng = seededRandom(`unlimited:${sessionToken}`);
+  const rng = seededRandom(`unlimited:${sessionToken}:${difficulty}`);
   let selected: TacticalScenario[] = [];
   let resetHistory = false;
 
@@ -210,7 +246,7 @@ function buildUnlimitedPack(
     resetHistory = true;
     const picked = seededShuffle(freshPool, rng);
     const pickedIds = new Set(picked.map((s) => s.id));
-    const remainder = TACTICAL_SCENARIOS.filter((sc) => !pickedIds.has(sc.id));
+    const remainder = basePool.filter((sc) => !pickedIds.has(sc.id));
     selected = [...picked, ...seededShuffle(remainder, rng)].slice(0, ROUNDS_PER_GAME);
   }
 
@@ -226,9 +262,10 @@ function buildUnlimitedPack(
 
 function readPersistedDailyState(
   todayKey: string,
-  expectedScenarioIds: string[]
+  expectedScenarioIds: string[],
+  difficulty: GameDifficulty
 ): PersistedDailyTacticalState | null {
-  const raw = safeGetJson<unknown>(DAILY_TACTICAL_STORAGE_KEY, null);
+  const raw = safeGetJson<unknown>(getDailyTacticalStorageKey(difficulty), null);
   if (!raw || typeof raw !== 'object') return null;
 
   const obj = raw as Partial<PersistedDailyTacticalState>;
@@ -1183,19 +1220,24 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
 export const TacticalIQGame = memo(function TacticalIQGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
   onBack,
 }: LazyGameComponentProps) {
-  const dailyPack = useMemo(() => buildDailyPack(todayKey), [todayKey]);
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const dailyPack = useMemo(
+    () => buildDailyPack(todayKey, difficulty),
+    [todayKey, difficulty]
+  );
   const dailyScenarioIds = useMemo(
     () => dailyPack.map((r) => r.scenario.id),
     [dailyPack]
   );
 
   const initialDaily = useMemo(
-    () => readPersistedDailyState(todayKey, dailyScenarioIds),
-    [todayKey, dailyScenarioIds]
+    () => readPersistedDailyState(todayKey, dailyScenarioIds, difficulty),
+    [todayKey, dailyScenarioIds, difficulty]
   );
 
   const [mode, setMode] = useState<TacticalMode>('daily');
@@ -1203,7 +1245,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     const { rounds } = buildUnlimitedPack(
       dailyScenarioIds,
       readPlayedUnlimitedIds(),
-      `init:${todayKey}`
+      `init:${todayKey}`,
+      difficulty
     );
     return rounds;
   });
@@ -1231,25 +1274,39 @@ export const TacticalIQGame = memo(function TacticalIQGame({
   const currentAnswer = answers[currentRoundIndex] ?? null;
   const isCurrentAnswered = currentAnswer !== null;
 
-  // Reset Daily state cleanly if Warsaw midnight ticks over while view is open
-  const prevTodayKeyRef = useRef<string>(todayKey);
+  // Reset Daily or Unlimited state cleanly if Warsaw midnight ticks over or difficulty changes
+  const prevStateKeyRef = useRef<string>(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current === todayKey) return;
-    prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current === key) return;
+    prevStateKeyRef.current = key;
+    setReviewRoundIndex(null);
+    roundStartRef.current = Date.now();
+    setLiveElapsedMs(0);
 
     if (mode === 'daily') {
-      const saved = readPersistedDailyState(todayKey, dailyScenarioIds);
+      const saved = readPersistedDailyState(todayKey, dailyScenarioIds, difficulty);
       setCurrentRoundIndex(saved?.currentRoundIndex ?? 0);
       setAnswers(
         saved?.answers ?? Array<RoundAnswerRecord | null>(ROUNDS_PER_GAME).fill(null)
       );
       setIsFinished(saved?.isFinished ?? false);
       setRecordedCompletion(saved?.recordedCompletion ?? false);
-      setReviewRoundIndex(null);
-      roundStartRef.current = Date.now();
-      setLiveElapsedMs(0);
+    } else {
+      const played = readPlayedUnlimitedIds();
+      const { rounds } = buildUnlimitedPack(
+        dailyScenarioIds,
+        played,
+        `${Date.now()}:${difficulty}`,
+        difficulty
+      );
+      setUnlimitedPack(rounds);
+      setCurrentRoundIndex(0);
+      setAnswers(Array<RoundAnswerRecord | null>(ROUNDS_PER_GAME).fill(null));
+      setIsFinished(false);
+      setRecordedCompletion(false);
     }
-  }, [todayKey, dailyScenarioIds, mode]);
+  }, [todayKey, difficulty, dailyScenarioIds, mode]);
 
   // Manage live stopwatch for the active unanswered round
   useEffect(() => {
@@ -1307,7 +1364,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_TACTICAL_STORAGE_KEY, {
+    safeSetJson(getDailyTacticalStorageKey(difficulty), {
       dateKey: todayKey,
       scenarioIds: dailyScenarioIds,
       currentRoundIndex,
@@ -1318,6 +1375,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
   }, [
     mode,
     todayKey,
+    difficulty,
     dailyScenarioIds,
     currentRoundIndex,
     answers,
@@ -1418,7 +1476,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
       setReviewRoundIndex(null);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyState(todayKey, dailyScenarioIds);
+        const saved = readPersistedDailyState(todayKey, dailyScenarioIds, difficulty);
         setMode('daily');
         setCurrentRoundIndex(saved?.currentRoundIndex ?? 0);
         setAnswers(
@@ -1433,7 +1491,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
         const { rounds, nextPlayedIds } = buildUnlimitedPack(
           dailyScenarioIds,
           played,
-          `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`
+          `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+          difficulty
         );
         savePlayedUnlimitedIds(nextPlayedIds);
         setUnlimitedPack(rounds);
@@ -1446,7 +1505,7 @@ export const TacticalIQGame = memo(function TacticalIQGame({
         setLiveElapsedMs(0);
       }
     },
-    [mode, todayKey, dailyScenarioIds]
+    [mode, todayKey, dailyScenarioIds, difficulty]
   );
 
   const handleStartNewUnlimitedPack = useCallback(() => {
@@ -1456,7 +1515,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
     const { rounds, nextPlayedIds } = buildUnlimitedPack(
       currentIds,
       played,
-      `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`
+      `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      difficulty
     );
     savePlayedUnlimitedIds(nextPlayedIds);
     setUnlimitedPack(rounds);

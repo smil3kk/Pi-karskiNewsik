@@ -35,8 +35,10 @@ import {
   type PlayerAvatarPlayer,
 } from './ui';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
@@ -44,6 +46,8 @@ import { triggerHaptic } from '../../utils/haptics';
 export interface FutbolConnectionsGameProps {
   lang: Language;
   todayKey: string;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
 }
@@ -60,8 +64,17 @@ interface PersistedDailyConnectionsState {
   recordedCompletion: boolean;
 }
 
-const DAILY_CONNECTIONS_STORAGE_KEY = 'vg_games_connections_daily_v1';
-const MAX_LIVES = 4;
+const DAILY_CONNECTIONS_STORAGE_KEY = 'vg_games_connections_daily_v2';
+
+function getConnectionsMaxLives(difficulty: GameDifficulty): number {
+  if (difficulty === 'easy') return 6;
+  if (difficulty === 'hard') return 3;
+  return 4;
+}
+
+function getDailyConnectionsKey(difficulty: GameDifficulty): string {
+  return `${DAILY_CONNECTIONS_STORAGE_KEY}_${difficulty}`;
+}
 
 // Precomputed normalized-name lookup for crisp ESPN portraits & club-tinted kits on every Connections tile
 const CONNECTIONS_PLAYER_LOOKUP: Map<string, GamePlayer> = (() => {
@@ -151,10 +164,12 @@ function splitTileDisplayName(fullName: string): { top: string | null; main: str
 
 function readPersistedDailyConnections(
   todayKey: string,
-  expectedPuzzleId: string
+  expectedPuzzleId: string,
+  difficulty: GameDifficulty
 ): PersistedDailyConnectionsState | null {
+  const maxLives = getConnectionsMaxLives(difficulty);
   const raw = safeGetJson<Partial<PersistedDailyConnectionsState> | null>(
-    DAILY_CONNECTIONS_STORAGE_KEY,
+    getDailyConnectionsKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || raw.puzzleId !== expectedPuzzleId) {
@@ -168,8 +183,8 @@ function readPersistedDailyConnections(
       : [],
     livesLeft:
       typeof raw.livesLeft === 'number' && Number.isFinite(raw.livesLeft)
-        ? Math.max(0, Math.min(MAX_LIVES, Math.floor(raw.livesLeft)))
-        : MAX_LIVES,
+        ? Math.max(0, Math.min(maxLives, Math.floor(raw.livesLeft)))
+        : maxLives,
     guessEmojiRows: Array.isArray(raw.guessEmojiRows)
       ? raw.guessEmojiRows.filter((row): row is string => typeof row === 'string')
       : [],
@@ -183,9 +198,12 @@ function readPersistedDailyConnections(
 export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: FutbolConnectionsGameProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const maxLives = getConnectionsMaxLives(difficulty);
   const [mode, setMode] = useState<ConnectionsMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
     createUnlimitedSeed()
@@ -208,15 +226,15 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     mode === 'daily' ? `${todayKey}:connections` : unlimitedSeed;
 
   const initialDaily = useMemo(
-    () => readPersistedDailyConnections(todayKey, dailyPuzzle.id),
-    [todayKey, dailyPuzzle.id]
+    () => readPersistedDailyConnections(todayKey, dailyPuzzle.id, difficulty),
+    [todayKey, dailyPuzzle.id, difficulty]
   );
 
   const [solvedGroupIds, setSolvedGroupIds] = useState<string[]>(
     () => initialDaily?.solvedGroupIds ?? []
   );
   const [livesLeft, setLivesLeft] = useState<number>(
-    () => initialDaily?.livesLeft ?? MAX_LIVES
+    () => initialDaily?.livesLeft ?? maxLives
   );
   const [guessEmojiRows, setGuessEmojiRows] = useState<string[]>(
     () => initialDaily?.guessEmojiRows ?? []
@@ -227,6 +245,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
+  const [easyHintUsed, setEasyHintUsed] = useState<boolean>(false);
 
   const [tileOrder, setTileOrder] = useState<string[]>(() =>
     getInitialShuffledTiles(activePuzzle, activeSeed)
@@ -241,26 +260,31 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     tone: 'amber' | 'rose';
   } | null>(null);
 
-  // Reset if Warsaw date rolls over while mounted in Daily mode
-  const prevTodayKeyRef = useRef(todayKey);
+  // Reset if Warsaw date OR difficulty changes while mounted
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== key) {
+      prevStateKeyRef.current = key;
+      const nextMaxLives = getConnectionsMaxLives(difficulty);
+      setSelectedPlayers([]);
+      setInlineHint(null);
+      setShakeState(null);
+      setEasyHintUsed(false);
       if (mode === 'daily') {
         const nextDaily = getDailyConnectionsPuzzle(todayKey);
-        const saved = readPersistedDailyConnections(todayKey, nextDaily.id);
+        const saved = readPersistedDailyConnections(todayKey, nextDaily.id, difficulty);
         setSolvedGroupIds(saved?.solvedGroupIds ?? []);
-        setLivesLeft(saved?.livesLeft ?? MAX_LIVES);
+        setLivesLeft(saved?.livesLeft ?? nextMaxLives);
         setGuessEmojiRows(saved?.guessEmojiRows ?? []);
         setSubmittedCombos(saved?.submittedCombos ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
         setTileOrder(getInitialShuffledTiles(nextDaily, `${todayKey}:connections`));
-        setSelectedPlayers([]);
-        setInlineHint(null);
-        setShakeState(null);
+      } else {
+        setLivesLeft(nextMaxLives);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const solvedGroupIdSet = useMemo(
     () => new Set(solvedGroupIds),
@@ -319,7 +343,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_CONNECTIONS_STORAGE_KEY, {
+    safeSetJson(getDailyConnectionsKey(difficulty), {
       dateKey: todayKey,
       puzzleId: activePuzzle.id,
       solvedGroupIds,
@@ -331,6 +355,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   }, [
     mode,
     todayKey,
+    difficulty,
     activePuzzle.id,
     solvedGroupIds,
     livesLeft,
@@ -458,6 +483,24 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     onNotify,
   ]);
 
+  const handleUseEasyHint = useCallback(() => {
+    if (difficulty !== 'easy' || easyHintUsed || isGameOver || unsolvedGroups.length === 0) {
+      return;
+    }
+    const targetGroup = unsolvedGroups[0];
+    if (!targetGroup) return;
+    triggerHaptic(12);
+    setEasyHintUsed(true);
+    setSelectedPlayers(targetGroup.players.slice(0, 2));
+    const title = lang === 'pl' ? targetGroup.titlePl : targetGroup.titleEn;
+    const hintMsg =
+      lang === 'pl'
+        ? `Podpowiedź: zaznaczono 2 graczy z grupy „${title}”`
+        : `Hint: 2 players from "${title}" selected`;
+    setInlineHint({ text: hintMsg, tone: 'amber' });
+    onNotify?.(hintMsg, 'gold');
+  }, [difficulty, easyHintUsed, isGameOver, unsolvedGroups, lang, onNotify]);
+
   const handleSwitchMode = useCallback(
     (nextMode: ConnectionsMode) => {
       if (nextMode === mode) return;
@@ -465,12 +508,13 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       setSelectedPlayers([]);
       setInlineHint(null);
       setShakeState(null);
+      setEasyHintUsed(false);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyConnections(todayKey, dailyPuzzle.id);
+        const saved = readPersistedDailyConnections(todayKey, dailyPuzzle.id, difficulty);
         setMode('daily');
         setSolvedGroupIds(saved?.solvedGroupIds ?? []);
-        setLivesLeft(saved?.livesLeft ?? MAX_LIVES);
+        setLivesLeft(saved?.livesLeft ?? maxLives);
         setGuessEmojiRows(saved?.guessEmojiRows ?? []);
         setSubmittedCombos(saved?.submittedCombos ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
@@ -481,14 +525,14 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
         setMode('unlimited');
         setUnlimitedSeed(nextSeed);
         setSolvedGroupIds([]);
-        setLivesLeft(MAX_LIVES);
+        setLivesLeft(maxLives);
         setGuessEmojiRows([]);
         setSubmittedCombos([]);
         setRecordedCompletion(false);
         setTileOrder(getInitialShuffledTiles(nextPuzzle, nextSeed));
       }
     },
-    [mode, todayKey, dailyPuzzle]
+    [mode, todayKey, dailyPuzzle, difficulty, maxLives]
   );
 
   const handleStartNewUnlimited = useCallback(() => {
@@ -498,15 +542,16 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     setMode('unlimited');
     setUnlimitedSeed(nextSeed);
     setSolvedGroupIds([]);
-    setLivesLeft(MAX_LIVES);
+    setLivesLeft(maxLives);
     setGuessEmojiRows([]);
     setSubmittedCombos([]);
     setRecordedCompletion(false);
     setSelectedPlayers([]);
     setInlineHint(null);
     setShakeState(null);
+    setEasyHintUsed(false);
     setTileOrder(getInitialShuffledTiles(nextPuzzle, nextSeed));
-  }, []);
+  }, [maxLives]);
 
   const handleShare = useCallback(async () => {
     triggerHaptic(10);
@@ -592,15 +637,15 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               data-testid="connections-lives"
               aria-label={
                 lang === 'pl'
-                  ? `Pozostałe szanse: ${livesLeft} z ${MAX_LIVES}`
-                  : `Lives remaining: ${livesLeft} of ${MAX_LIVES}`
+                  ? `Pozostałe szanse: ${livesLeft} z ${maxLives}`
+                  : `Lives remaining: ${livesLeft} of ${maxLives}`
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full apple-meta-tag"
             >
               <span className="text-[11px] font-bold text-[#515154] dark:text-[#A1A1AA] mr-0.5">
                 {lang === 'pl' ? 'Szanse:' : 'Lives:'}
               </span>
-              {Array.from({ length: MAX_LIVES }, (_, idx) => {
+              {Array.from({ length: maxLives }, (_, idx) => {
                 const active = idx < livesLeft;
                 return (
                   <Heart
@@ -829,6 +874,27 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               <span>{lang === 'pl' ? 'Odznacz' : 'Deselect'}</span>
             </button>
 
+            {difficulty === 'easy' && (
+              <button
+                type="button"
+                data-testid="connections-easy-hint-btn"
+                disabled={easyHintUsed || unsolvedGroups.length === 0}
+                onClick={handleUseEasyHint}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#FFB340]/16 hover:bg-[#FFB340]/26 border border-[#FFB340]/40 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[#92400E] dark:text-[#FFD685] transition-all active:scale-[0.97] cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {easyHintUsed
+                    ? lang === 'pl'
+                      ? 'Podpowiedź użyta'
+                      : 'Hint used'
+                    : lang === 'pl'
+                    ? 'Podpowiedź grupy (1)'
+                    : 'Group hint (1)'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="connections-submit-btn"
@@ -873,7 +939,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                   <>
                     <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
                     <span>
-                      {livesLeft === MAX_LIVES
+                      {livesLeft === maxLives
                         ? lang === 'pl'
                           ? 'Bezbłędnie!'
                           : 'Flawless!'
@@ -895,8 +961,8 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
 
               <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
                 {lang === 'pl'
-                  ? `Liczba prób: ${guessEmojiRows.length} · Zachowane szanse: ${livesLeft}/${MAX_LIVES}`
-                  : `Attempts: ${guessEmojiRows.length} · Lives left: ${livesLeft}/${MAX_LIVES}`}
+                  ? `Liczba prób: ${guessEmojiRows.length} · Zachowane szanse: ${livesLeft}/${maxLives}`
+                  : `Attempts: ${guessEmojiRows.length} · Lives left: ${livesLeft}/${maxLives}`}
               </p>
             </div>
 

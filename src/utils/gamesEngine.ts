@@ -11,9 +11,63 @@ import {
 } from './safeStorage';
 
 export const GAMES_STATS_STORAGE_KEY = 'vg_games_stats_v1';
+export const GAMES_DIFFICULTY_STORAGE_KEY = 'vg_games_difficulty_v1';
 export const GAMES_TIMEZONE = 'Europe/Warsaw';
 export const VELOGOAL_SHARE_URL = 'velogoal.vercel.app';
 export const VERIFIED_GAMES_PLAYERS_COUNT = 932;
+
+export type GameDifficulty = 'easy' | 'medium' | 'hard';
+
+export const GAME_DIFFICULTY_OPTIONS: readonly {
+  id: GameDifficulty;
+  dot: string;
+  labelPl: string;
+  labelEn: string;
+  hintPl: string;
+  hintEn: string;
+}[] = [
+  {
+    id: 'easy',
+    dot: '🟢',
+    labelPl: 'Łatwy',
+    labelEn: 'Easy',
+    hintPl: 'Więcej prób, top gwiazdy i podpowiedzi',
+    hintEn: 'More tries, global stars & hints',
+  },
+  {
+    id: 'medium',
+    dot: '🟡',
+    labelPl: 'Średni',
+    labelEn: 'Medium',
+    hintPl: 'Zbalansowane codzienne wyzwanie',
+    hintEn: 'Balanced daily challenge',
+  },
+  {
+    id: 'hard',
+    dot: '🔴',
+    labelPl: 'Trudny',
+    labelEn: 'Hard',
+    hintPl: 'Mniej szans, bez podpowiedzi i głębsza baza',
+    hintEn: 'Fewer lives, no hints & deeper pool',
+  },
+] as const;
+
+export function readGameDifficulty(storage?: PartialStorageLike | null): GameDifficulty {
+  const raw = safeGetJson<unknown>(GAMES_DIFFICULTY_STORAGE_KEY, 'medium', storage);
+  if (raw === 'easy' || raw === 'medium' || raw === 'hard') return raw;
+  return 'medium';
+}
+
+export function writeGameDifficulty(
+  difficulty: GameDifficulty,
+  storage?: StorageLike | null
+): void {
+  safeSetJson(
+    GAMES_DIFFICULTY_STORAGE_KEY,
+    difficulty,
+    storage !== undefined ? { storage } : undefined
+  );
+}
 
 export type GameId =
   | 'grid'

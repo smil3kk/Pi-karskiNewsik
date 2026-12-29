@@ -37,18 +37,27 @@ import {
   type Top10List,
 } from '../../data/gamesExtendedData';
 import {
+  readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
-import { ConfettiBurst, PlayerSearchInput, type CustomPlayerSearchItem } from './ui';
+import {
+  ConfettiBurst,
+  NationBadge,
+  PlayerSearchInput,
+  type CustomPlayerSearchItem,
+} from './ui';
 
 export interface LazyGameComponentProps {
   lang: Language;
   todayKey: string;
+  difficulty?: GameDifficulty;
+  onDifficultyChange?: (next: GameDifficulty) => void;
   onNotify?: (text: string, tone?: 'sapphire' | 'gold') => void;
   onStatsUpdated?: () => void;
   onBack?: () => void;
@@ -94,9 +103,26 @@ interface GuessFeedbackBanner {
   text: string;
 }
 
-const MAX_LIVES = 3;
-const MAX_HINTS = 2;
-const DAILY_TOP10_STORAGE_KEY = 'vg_games_top10_daily_v1';
+function getTop10DifficultyConfig(difficulty: GameDifficulty = 'medium'): {
+  maxLives: number;
+  maxHints: number;
+  defaultShowFlags: boolean;
+} {
+  if (difficulty === 'easy') {
+    return { maxLives: 5, maxHints: 3, defaultShowFlags: true };
+  }
+  if (difficulty === 'hard') {
+    return { maxLives: 2, maxHints: 0, defaultShowFlags: false };
+  }
+  return { maxLives: 4, maxHints: 2, defaultShowFlags: true };
+}
+
+function getDailyTop10StorageKey(difficulty: GameDifficulty): string {
+  return difficulty === 'medium'
+    ? 'vg_games_top10_daily_v1'
+    : `vg_games_top10_daily_v1_${difficulty}`;
+}
+
 const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_top10_played_v1';
 
 const CATEGORY_LABELS: Record<Top10Category, { pl: string; en: string }> = {
@@ -164,10 +190,12 @@ function pickRandomUnplayedList(
 
 function readPersistedDailyTop10(
   todayKey: string,
-  expectedListId: string
+  expectedListId: string,
+  difficulty: GameDifficulty
 ): PersistedDailyTop10State | null {
+  const { maxHints } = getTop10DifficultyConfig(difficulty);
   const raw = safeGetJson<Partial<PersistedDailyTop10State> | null>(
-    DAILY_TOP10_STORAGE_KEY,
+    getDailyTop10StorageKey(difficulty),
     null
   );
   if (!raw || raw.dateKey !== todayKey || raw.listId !== expectedListId) {
@@ -191,7 +219,7 @@ function readPersistedDailyTop10(
             (r): r is number => typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 10
           )
         )
-      ).slice(0, MAX_HINTS)
+      ).slice(0, maxHints)
     : [];
 
   const wrongGuesses: WrongGuessRecord[] = Array.isArray(raw.wrongGuesses)
@@ -555,14 +583,17 @@ function getRankBadgeClass(
 export const Top10Game = memo(function Top10Game({
   lang,
   todayKey,
+  difficulty: difficultyProp,
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
+  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const { maxLives, maxHints, defaultShowFlags } = getTop10DifficultyConfig(difficulty);
   const dailyList = useMemo(() => pickDailyTop10List(todayKey), [todayKey]);
 
   const initialDaily = useMemo(
-    () => readPersistedDailyTop10(todayKey, dailyList.id),
-    [todayKey, dailyList.id]
+    () => readPersistedDailyTop10(todayKey, dailyList.id, difficulty),
+    [todayKey, dailyList.id, difficulty]
   );
 
   const [mode, setMode] = useState<Top10Mode>('daily');
@@ -592,7 +623,7 @@ export const Top10Game = memo(function Top10Game({
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
-  const [showFlags, setShowFlags] = useState<boolean>(true);
+  const [showFlags, setShowFlags] = useState<boolean>(defaultShowFlags);
   const [lastHitRank, setLastHitRank] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<GuessFeedbackBanner | null>(null);
 
@@ -601,26 +632,35 @@ export const Top10Game = memo(function Top10Game({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
-  // Roll over daily state if Europe/Warsaw date changes while mounted
-  const prevTodayKeyRef = useRef(todayKey);
+  // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
+  const prevStateKeyRef = useRef(`${todayKey}:${difficulty}`);
   useEffect(() => {
-    if (prevTodayKeyRef.current !== todayKey) {
-      prevTodayKeyRef.current = todayKey;
+    const key = `${todayKey}:${difficulty}`;
+    if (prevStateKeyRef.current !== key) {
+      prevStateKeyRef.current = key;
+      const cfg = getTop10DifficultyConfig(difficulty);
+      setShowFlags(cfg.defaultShowFlags);
+      setLastHitRank(null);
+      setFeedback(null);
+      setQuery('');
       if (mode === 'daily') {
         const nextList = pickDailyTop10List(todayKey);
-        const saved = readPersistedDailyTop10(todayKey, nextList.id);
+        const saved = readPersistedDailyTop10(todayKey, nextList.id, difficulty);
         setGuessedRanks(saved?.guessedRanks ?? []);
         setHintedRanks(saved?.hintedRanks ?? []);
         setWrongGuesses(saved?.wrongGuesses ?? []);
         setCasualMode(saved?.casualMode ?? false);
         setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setLastHitRank(null);
-        setFeedback(null);
-        setQuery('');
+      } else {
+        setGuessedRanks([]);
+        setHintedRanks([]);
+        setWrongGuesses([]);
+        setGaveUp(false);
+        setRecordedCompletion(false);
       }
     }
-  }, [todayKey, mode]);
+  }, [todayKey, difficulty, mode]);
 
   const guessedRankSet = useMemo(() => new Set(guessedRanks), [guessedRanks]);
   const hintedRankSet = useMemo(() => new Set(hintedRanks), [hintedRanks]);
@@ -630,8 +670,8 @@ export const Top10Game = memo(function Top10Game({
   );
 
   const guessedCount = guessedRanks.length;
-  const livesLeft = Math.max(0, MAX_LIVES - wrongGuesses.length);
-  const hintsLeft = Math.max(0, MAX_HINTS - hintedRanks.length);
+  const livesLeft = Math.max(0, maxLives - wrongGuesses.length);
+  const hintsLeft = Math.max(0, maxHints - hintedRanks.length);
   const isWon = guessedCount >= activeList.entries.length;
   const isLost = !isWon && (gaveUp || (!casualMode && livesLeft === 0));
   const isGameOver = isWon || isLost;
@@ -660,7 +700,7 @@ export const Top10Game = memo(function Top10Game({
       onStatsUpdated?.();
     }
 
-    safeSetJson(DAILY_TOP10_STORAGE_KEY, {
+    safeSetJson(getDailyTop10StorageKey(difficulty), {
       dateKey: todayKey,
       listId: dailyList.id,
       guessedRanks,
@@ -673,6 +713,7 @@ export const Top10Game = memo(function Top10Game({
   }, [
     mode,
     todayKey,
+    difficulty,
     dailyList.id,
     activeList.entries.length,
     guessedRanks,
@@ -726,10 +767,7 @@ export const Top10Game = memo(function Top10Game({
           id: candidate.id,
           name: candidate.displayName,
           player: candidate.player,
-          nationality: candidate.player?.nationality ?? candidate.flag,
-          primaryClub: candidate.primaryClub,
-          position: candidate.position,
-          subtitle: lang === 'pl' ? candidate.metaPl : candidate.metaEn,
+          position: difficulty === 'easy' ? candidate.position : undefined,
           disabled: status !== 'available',
           badgeLabel:
             status === 'guessed'
@@ -752,7 +790,7 @@ export const Top10Game = memo(function Top10Game({
           testId: `top10-option-${idx}`,
         };
       }),
-    [suggestions, getCandidateStatus, lang]
+    [suggestions, getCandidateStatus, lang, difficulty]
   );
 
   const applyHit = useCallback(
@@ -936,29 +974,29 @@ export const Top10Game = memo(function Top10Game({
 
   const handleToggleCasualMode = useCallback(() => {
     if (isGameOver) return;
-    if (casualMode && wrongGuesses.length >= MAX_LIVES) {
+    if (casualMode && wrongGuesses.length >= maxLives) {
       onNotify?.(
         lang === 'pl'
-          ? 'Masz już 3+ pomyłki w tej rundzie — dokończ ją w trybie Treningu.'
-          : 'You already have 3+ misses this round — finish it in Casual mode.',
+          ? `Masz już ${maxLives}+ pomyłki w tej rundzie — dokończ ją w trybie Treningu.`
+          : `You already have ${maxLives}+ misses this round — finish it in Casual mode.`,
         'gold'
       );
       return;
     }
     triggerHaptic(10);
     setCasualMode((prev) => !prev);
-  }, [isGameOver, casualMode, wrongGuesses.length, lang, onNotify]);
+  }, [isGameOver, casualMode, wrongGuesses.length, maxLives, lang, onNotify]);
 
   const handleSwitchMode = useCallback(
     (nextMode: Top10Mode) => {
       if (nextMode === mode) return;
       triggerHaptic(10);
       setQuery('');
-        setLastHitRank(null);
+      setLastHitRank(null);
       setFeedback(null);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyTop10(todayKey, dailyList.id);
+        const saved = readPersistedDailyTop10(todayKey, dailyList.id, difficulty);
         setMode('daily');
         setGuessedRanks(saved?.guessedRanks ?? []);
         setHintedRanks(saved?.hintedRanks ?? []);
@@ -985,7 +1023,7 @@ export const Top10Game = memo(function Top10Game({
         setRecordedCompletion(false);
       }
     },
-    [mode, todayKey, dailyList.id]
+    [mode, todayKey, dailyList.id, difficulty]
   );
 
   const handleNextUnlimitedList = useCallback(() => {
@@ -1187,8 +1225,8 @@ export const Top10Game = memo(function Top10Game({
                     ? 'Tryb treningowy bez limitu błędów'
                     : 'Casual practice mode with unlimited guesses'
                   : lang === 'pl'
-                    ? `Pozostałe życia: ${livesLeft} z ${MAX_LIVES}`
-                    : `Lives remaining: ${livesLeft} of ${MAX_LIVES}`
+                    ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
+                    : `Lives remaining: ${livesLeft} of ${maxLives}`
               }
             >
               {casualMode ? (
@@ -1203,10 +1241,10 @@ export const Top10Game = memo(function Top10Game({
               ) : (
                 <>
                   <span className="sr-only">
-                    {lang === 'pl' ? `Życia: ${livesLeft}/${MAX_LIVES}` : `Lives: ${livesLeft}/${MAX_LIVES}`}
+                    {lang === 'pl' ? `Życia: ${livesLeft}/${maxLives}` : `Lives: ${livesLeft}/${maxLives}`}
                   </span>
                   <span className="inline-flex items-center gap-1" aria-hidden="true">
-                    {Array.from({ length: MAX_LIVES }, (_, idx) => {
+                    {Array.from({ length: maxLives }, (_, idx) => {
                       const alive = idx < livesLeft;
                       return (
                         <Heart
@@ -1221,13 +1259,13 @@ export const Top10Game = memo(function Top10Game({
                     })}
                   </span>
                   <span className="font-mono-num text-[11px] opacity-80">
-                    {livesLeft}/{MAX_LIVES}
+                    {livesLeft}/{maxLives}
                   </span>
                 </>
               )}
             </div>
 
-            {/* Casual / 3-Lives Toggle */}
+            {/* Casual / Lives Toggle */}
             {!isGameOver && (
               <button
                 type="button"
@@ -1273,7 +1311,7 @@ export const Top10Game = memo(function Top10Game({
             </button>
           </div>
 
-          {/* Right Controls: 2 Hint Tokens + Give Up */}
+          {/* Right Controls: Hint Tokens + Give Up */}
           {!isGameOver && (
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1392,7 +1430,7 @@ export const Top10Game = memo(function Top10Game({
         </section>
       )}
 
-      {/* Fast Diacritic-Insensitive Visual Autocomplete Input (placed above list for clean iPhone Safari keyboard UX) */}
+      {/* Fast Diacritic-Insensitive Visual Autocomplete Input (Spoiler-free!) */}
       {!isGameOver && (
         <div className="max-w-3xl mx-auto relative z-20 space-y-2">
           <PlayerSearchInput
@@ -1411,6 +1449,8 @@ export const Top10Game = memo(function Top10Game({
             submitLabel={lang === 'pl' ? 'Zgadnij' : 'Guess'}
             submitTestId="top10-submit-btn"
             accent="blue"
+            hideSpoilers
+            showPositionHint={difficulty === 'easy'}
             labelSrOnly
             label={
               lang === 'pl'
@@ -1518,12 +1558,11 @@ export const Top10Game = memo(function Top10Game({
                     </span>
 
                     {showRowFlag ? (
-                      <span
-                        className="text-base sm:text-lg leading-none shrink-0"
-                        aria-hidden="true"
-                      >
-                        {entry.nationalityFlag}
-                      </span>
+                      <NationBadge
+                        nationality={entry.nationalityFlag}
+                        size="sm"
+                        lang={lang}
+                      />
                     ) : (
                       <span
                         className="w-5 h-5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.09] flex items-center justify-center text-[10px] text-[#86868B] dark:text-[#636366] shrink-0"
@@ -1615,7 +1654,7 @@ export const Top10Game = memo(function Top10Game({
                 key={item.key}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FF375F]/10 border border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-semibold"
               >
-                <span aria-hidden="true">{item.flag}</span>
+                <NationBadge nationality={item.flag} size="xs" lang={lang} />
                 <span>{item.name}</span>
               </span>
             ))}

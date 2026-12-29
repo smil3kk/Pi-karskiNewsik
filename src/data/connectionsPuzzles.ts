@@ -3,7 +3,11 @@
  * Connections (4×4) Puzzle Engine for VeloGoal Games Hub.
  */
 
-import { GAMES_PLAYERS, type GamePlayer } from './gamesPlayers';
+import {
+  GAMES_PLAYERS,
+  playerMatchesCriterion,
+  type GamePlayer,
+} from './gamesPlayers';
 import { seededRandom, seededShuffle } from '../utils/gamesEngine';
 
 export type ConnectionsDifficulty = 'yellow' | 'green' | 'blue' | 'purple';
@@ -910,10 +914,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
     titlePl: 'Polacy w klubach Serie A',
     titleEn: 'Polish Players in Serie A Clubs',
     matches: (p) =>
-      p.nationality.code === 'PL' &&
-      p.clubs.some((c) =>
-        ['juventus', 'ac_milan', 'inter', 'napoli', 'roma', 'fiorentina', 'bologna', 'torino', 'udinese', 'genoa', 'sampdoria', 'spezia'].includes(c)
-      ),
+      playerMatchesCriterion(p, { type: 'nation', value: 'PL' }) &&
+      playerMatchesCriterion(p, { type: 'league', value: 'Serie A' }),
   },
 
   // Blue (Hard)
@@ -922,27 +924,21 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
     difficulty: 'blue',
     titlePl: 'Zdobywcy Złotej Piłki',
     titleEn: "Ballon d'Or Winners",
-    matches: (p) => p.trophies.includes('ballon_dor'),
+    matches: (p) => playerMatchesCriterion(p, { type: 'trophy', value: 'ballon_dor' }),
   },
   {
     id: 'b_saudi',
     difficulty: 'blue',
     titlePl: 'Występowali w Saudi Pro League',
     titleEn: 'Played in the Saudi Pro League',
-    matches: (p) =>
-      p.clubs.some((c) =>
-        ['al_nassr', 'al_hilal', 'al_ittihad', 'al_ahli', 'al_shabab', 'al_qadsiah'].includes(c)
-      ),
+    matches: (p) => playerMatchesCriterion(p, { type: 'league', value: 'Saudi Pro League' }),
   },
   {
     id: 'b_mls',
     difficulty: 'blue',
     titlePl: 'Występowali w MLS',
     titleEn: 'Played in MLS',
-    matches: (p) =>
-      p.clubs.some((c) =>
-        ['inter_miami', 'la_galaxy', 'lafc', 'ny_red_bulls', 'nycfc', 'chicago_fire', 'charlotte_fc'].includes(c)
-      ),
+    matches: (p) => playerMatchesCriterion(p, { type: 'league', value: 'MLS' }),
   },
   {
     id: 'b_world_cup',

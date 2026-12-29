@@ -102,6 +102,13 @@ export interface PlayerSearchInputProps {
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Optional slot rendered right next to the label (e.g., targeted pitch slot pill) */
   labelTrailing?: React.ReactNode;
+  /**
+   * Hides club crest, league name, nationality flag, and birth year in dropdown rows so
+   * guessing games never leak answers before the user picks a player (default true).
+   */
+  hideSpoilers?: boolean;
+  /** Optional subtle position pill in spoiler-free mode (e.g. Easy difficulty). */
+  showPositionHint?: boolean;
   /** Extra classes on outer wrapper */
   className?: string;
   disabled?: boolean;
@@ -223,6 +230,8 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
   optionTestIdPrefix = 'player-option-',
   inputRef: externalInputRef,
   labelTrailing,
+  hideSpoilers = true,
+  showPositionHint = false,
   className = '',
   disabled = false,
 }) => {
@@ -458,35 +467,48 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            {/* 1. PlayerAvatar (xs) */}
-            <PlayerAvatar player={avatarPlayer} size="xs" />
+            {/* 1. PlayerAvatar (xs) — neutral fallback in spoiler-free mode so club colors never leak */}
+            <PlayerAvatar
+              player={avatarPlayer}
+              size="xs"
+              neutralFallback={hideSpoilers}
+            />
 
-            {/* 2. Name + NationBadge + ClubBadge (xs) + Position Pill */}
+            {/* 2. Name (+ optional subtle position pill in spoiler-free mode; full metadata only when hideSpoilers=false) */}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                   {item.name}
                 </p>
-                {nationInput && (
-                  <NationBadge nationality={nationInput} size="xs" lang={lang} />
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                {clubId && <ClubBadge clubId={clubId} size="xs" />}
-                {posLabel && (
+                {hideSpoilers && showPositionHint && posLabel && (
                   <span
                     className={`inline-flex items-center px-1.5 py-[1px] rounded-md border font-mono-num text-[10px] font-extrabold leading-tight shrink-0 ${theme.positionPill}`}
                   >
                     {posLabel}
                   </span>
                 )}
-                {item.subtitle && (
-                  <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                    {item.subtitle}
-                  </span>
+                {!hideSpoilers && nationInput && (
+                  <NationBadge nationality={nationInput} size="xs" lang={lang} />
                 )}
               </div>
+
+              {!hideSpoilers && (
+                <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                  {clubId && <ClubBadge clubId={clubId} size="xs" />}
+                  {posLabel && (
+                    <span
+                      className={`inline-flex items-center px-1.5 py-[1px] rounded-md border font-mono-num text-[10px] font-extrabold leading-tight shrink-0 ${theme.positionPill}`}
+                    >
+                      {posLabel}
+                    </span>
+                  )}
+                  {item.subtitle && (
+                    <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                      {item.subtitle}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -554,7 +576,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
             <input
               id={inputId}
               ref={activeInputRef}
-              type={submitLabel ? 'text' : 'search'}
+              type="text"
               name={inputName}
               role="combobox"
               aria-expanded={isDropdownVisible && normalizedItems.length > 0}
