@@ -2,25 +2,12 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { motion } from 'motion/react';
-import {
-  Check,
-  Eye,
-  EyeOff,
-  Flag,
-  Infinity as InfinityIcon,
-  Plus,
-  Share2,
-  Shuffle,
-  Sparkles,
-  Trophy,
-  X,
-} from 'lucide-react';
+import { Flag, Plus, Shuffle, Sparkles, X } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
   GAMES_PLAYERS_BY_ID,
@@ -28,14 +15,16 @@ import {
   type GameTrophyId,
 } from '../../data/gamesPlayers';
 import {
-  ClubBadge,
   ClubKitIcon,
   ConfettiBurst,
+  DifficultySelector,
+  GameArena,
   getLeagueAmbientHex,
   LeagueBadge,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
+  ShareResultBar,
   TrophyBadge,
   resolveGameClubVisual,
   resolveNationVisual,
@@ -44,6 +33,7 @@ import {
   readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  writeGameDifficulty,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
@@ -84,7 +74,17 @@ interface PersistedDailyGridState {
   recordedCompletion: boolean;
 }
 
-const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v3';
+interface StatusBanner {
+  tone: 'emerald' | 'rose' | 'cyan';
+  text: string;
+}
+
+interface PendingPlacement {
+  player: GamePlayer;
+  matchingCellIndices: number[];
+}
+
+const DAILY_GRID_STORAGE_KEY = 'vg_games_grid_daily_v4';
 
 function getDailyGridStorageKey(difficulty: GameDifficulty): string {
   return `${DAILY_GRID_STORAGE_KEY}_${difficulty}`;
@@ -102,7 +102,12 @@ function readPersistedDailyGrid(
     getDailyGridStorageKey(difficulty),
     null
   );
-  if (!raw || raw.dateKey !== todayKey || !Array.isArray(raw.cells) || raw.cells.length !== 9) {
+  if (
+    !raw ||
+    raw.dateKey !== todayKey ||
+    !Array.isArray(raw.cells) ||
+    raw.cells.length !== 9
+  ) {
     return null;
   }
   return {
@@ -113,15 +118,17 @@ function readPersistedDailyGrid(
       typeof raw.guessesUsed === 'number' && Number.isFinite(raw.guessesUsed)
         ? Math.max(0, Math.floor(raw.guessesUsed))
         : 0,
-    cells: raw.cells.map((c) => (c && typeof c === 'object' ? (c as FilledGridCell) : null)),
+    cells: raw.cells.map((c) =>
+      c && typeof c === 'object' ? (c as FilledGridCell) : null
+    ),
     gaveUp: Boolean(raw.gaveUp),
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
 }
 
-function createUnlimitedSeed(): string {
+function createUnlimitedSeed(difficulty: GameDifficulty): string {
   const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
-  return `unlimited:${Date.now().toString(36)}:${rand}:grid`;
+  return `unlimited:${Date.now().toString(36)}:${rand}:grid:${difficulty}`;
 }
 
 function getCriterionAmbientHex(criterion: GridCriterion): string {
@@ -134,23 +141,108 @@ function getCriterionAmbientHex(criterion: GridCriterion): string {
   if (criterion.type === 'nationality') {
     return resolveNationVisual(criterion.value).primaryColor;
   }
-  if (criterion.value === 'ucl' || criterion.value === 'euro' || criterion.value === 'bundesliga') {
+  if (
+    criterion.value === 'ucl' ||
+    criterion.value === 'euro' ||
+    criterion.value === 'bundesliga'
+  ) {
     return '#38BDF8';
   }
   return '#FFB340';
 }
 
+/**
+ * Futbol11-style square header tile with crisp full-size visual (flag / kit+crest / league / trophy)
+ * and bright cyan bottom label strip.
+ */
+const GridHeaderTile = memo(function GridHeaderTile({
+  criterion,
+  lang,
+  testId,
+  highlighted,
+}: {
+  criterion: GridCriterion;
+  lang: Language;
+  testId: string;
+  highlighted?: boolean;
+}) {
+  const ambientHex = getCriterionAmbientHex(criterion);
+  const label = lang === 'pl' ? criterion.labelPl : criterion.labelEn;
+
+  return (
+    <div
+      data-testid={testId}
+      className={`relative aspect-square rounded-2xl overflow-hidden flex flex-col bg-[#0E1A36] border transition-colors select-none shadow-[0_8px_22px_-12px_rgba(2,8,23,0.75)] ${
+        highlighted
+          ? 'border-cyan-300 ring-2 ring-cyan-400/50'
+          : 'border-cyan-400/25'
+      }`}
+    >
+      {/* Visual center with subtle club/nation/league ambient glow */}
+      <div className="relative flex-1 w-full flex items-center justify-center p-1 sm:p-2 overflow-hidden">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `radial-gradient(circle at 50% 42%, ${ambientHex}42 0%, ${ambientHex}14 52%, transparent 82%)`,
+          }}
+        />
+        <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]">
+          {criterion.type === 'club' ? (
+            <ClubKitIcon
+              clubId={criterion.value}
+              size="lg"
+              showCrest
+              className="scale-[0.78] sm:scale-100"
+            />
+          ) : criterion.type === 'league' ? (
+            <LeagueBadge
+              league={criterion.value}
+              size="lg"
+              className="scale-[0.88] sm:scale-110"
+            />
+          ) : criterion.type === 'nationality' ? (
+            <NationBadge
+              nationality={criterion.value}
+              variant="rect"
+              size="lg"
+              lang={lang}
+            />
+          ) : (
+            <TrophyBadge
+              trophyId={criterion.value as GameTrophyId}
+              size="lg"
+              lang={lang}
+              className="scale-[0.9] sm:scale-110"
+            />
+          )}
+        </span>
+      </div>
+
+      {/* Bright Cyan Bottom Label Bar */}
+      <div className="relative z-10 w-full shrink-0 bg-cyan-400 text-slate-950 font-extrabold uppercase tracking-wide text-[10px] sm:text-xs py-1 px-1 text-center leading-tight truncate">
+        {label}
+      </div>
+    </div>
+  );
+});
+
 export const FutbolGridGame = memo(function FutbolGridGame({
   lang,
   todayKey,
   difficulty: difficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
 }: FutbolGridGameProps) {
-  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const [localDifficulty, setLocalDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
+  const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
+
   const [mode, setMode] = useState<GridMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
-    createUnlimitedSeed()
+    createUnlimitedSeed(difficulty)
   );
 
   // Restore today's daily state for the active difficulty
@@ -179,23 +271,25 @@ export const FutbolGridGame = memo(function FutbolGridGame({
   );
 
   const [selectedCellIdx, setSelectedCellIdx] = useState<number | null>(null);
+  const [pendingPlacement, setPendingPlacement] =
+    useState<PendingPlacement | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
   const [wrongFlashCell, setWrongFlashCell] = useState<{
     idx: number;
     nonce: number;
   } | null>(null);
-  const [mismatchMessage, setMismatchMessage] = useState<string | null>(null);
-  const [showSampleAnswers, setShowSampleAnswers] = useState<boolean>(false);
+  const [wrongSearchFlash, setWrongSearchFlash] = useState<boolean>(false);
   const [newlySolvedIndices, setNewlySolvedIndices] = useState<Set<number>>(
     () => new Set()
   );
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const dialogTitleId = useId();
 
-  // Active deterministic 3×3 board for current seed & difficulty
-  const activeSeed = mode === 'daily' ? `${todayKey}:grid` : unlimitedSeed;
+  // Seed daily puzzle strictly by `todayKey + ':grid:' + difficulty` so Easy, Medium & Hard have totally different daily boards
+  const activeSeed =
+    mode === 'daily' ? `${todayKey}:grid:${difficulty}` : unlimitedSeed;
+
   const board: FutbolGridBoard = useMemo(
     () => generateFutbolGridBoard(activeSeed, difficulty),
     [activeSeed, difficulty]
@@ -206,11 +300,12 @@ export const FutbolGridGame = memo(function FutbolGridGame({
   // Reset / reload cleanly if Warsaw date rolls over OR difficulty changes
   useEffect(() => {
     if (loadedStateKey !== activeStateKey) {
-      setShowSampleAnswers(false);
       setSelectedCellIdx(null);
+      setPendingPlacement(null);
       setSearchQuery('');
+      setStatusBanner(null);
       setWrongFlashCell(null);
-      setMismatchMessage(null);
+      setWrongSearchFlash(false);
       setNewlySolvedIndices(new Set());
       if (mode === 'daily') {
         const fresh = readPersistedDailyGrid(todayKey, difficulty);
@@ -220,6 +315,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
         setGaveUp(fresh?.gaveUp ?? false);
         setRecordedCompletion(fresh?.recordedCompletion ?? false);
       } else {
+        setUnlimitedSeed(createUnlimitedSeed(difficulty));
         setGuessBudget(getGridGuessBudget(difficulty));
         setGuessesUsed(0);
         setCells(createEmptyCells());
@@ -230,10 +326,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     }
   }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
 
-  const solvedCount = useMemo(
-    () => cells.filter(Boolean).length,
-    [cells]
-  );
+  const solvedCount = useMemo(() => cells.filter(Boolean).length, [cells]);
   const guessesLeft = Math.max(0, guessBudget - guessesUsed);
   const isGameOver = solvedCount === 9 || guessesLeft === 0 || gaveUp;
 
@@ -249,9 +342,31 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     () => cells.reduce((sum, cell) => sum + (cell ? cell.rarityPct : 0), 0),
     [cells]
   );
-  const averageRarity = solvedCount > 0 ? Math.round(totalRarityFilled / solvedCount) : 0;
+  const averageRarity =
+    solvedCount > 0 ? Math.round(totalRarityFilled / solvedCount) : 0;
 
-  // Persist Daily progress & record completion in gamesEngine on finish (only when state matches activeStateKey)
+  // Compute unique real example portraits for every missed cell on Game Over / Give Up
+  const missedExampleByCell = useMemo<Record<number, GamePlayer>>(() => {
+    if (!isGameOver) return {};
+    const assigned: Record<number, GamePlayer> = {};
+    const taken = new Set<string>(usedPlayerIds);
+    for (let idx = 0; idx < 9; idx += 1) {
+      if (cells[idx] !== null) continue;
+      const samples = getSampleAnswersForCell(
+        board.cellCandidates[idx] ?? [],
+        taken,
+        1
+      );
+      const pick = samples[0] ?? board.cellCandidates[idx]?.[0];
+      if (pick) {
+        assigned[idx] = pick;
+        taken.add(pick.id);
+      }
+    }
+    return assigned;
+  }, [isGameOver, cells, board.cellCandidates, usedPlayerIds]);
+
+  // Persist Daily progress & record completion in gamesEngine on finish
   useEffect(() => {
     if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
@@ -298,163 +413,224 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     if (!wrongFlashCell) return;
     const timer = window.setTimeout(() => {
       setWrongFlashCell(null);
-    }, 750);
+    }, 700);
     return () => window.clearTimeout(timer);
   }, [wrongFlashCell]);
 
-  // Open / close native <dialog> via showModal() + light-dismiss fallback for Safari
+  // Clear search bar invalid shake briefly
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!wrongSearchFlash) return;
+    const timer = window.setTimeout(() => {
+      setWrongSearchFlash(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [wrongSearchFlash]);
 
-    if (selectedCellIdx !== null) {
-      if (!dialog.open) {
-        try {
-          dialog.showModal();
-        } catch {
-          // Fallback if browser rejects showModal
-          dialog.setAttribute('open', '');
-        }
+  // Escape clears pre-selected cell or pending multi-cell placement
+  useEffect(() => {
+    if (selectedCellIdx === null && pendingPlacement === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedCellIdx(null);
+        setPendingPlacement(null);
       }
-      // Focus search input cleanly on next frame
-      const rafId = window.requestAnimationFrame(() => {
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedCellIdx, pendingPlacement]);
+
+  const placePlayerInCell = useCallback(
+    (player: GamePlayer, cellIdx: number) => {
+      const validList = board.cellCandidates[cellIdx] ?? [];
+      const rarityPct = computePickRarityPct(player, validList);
+      const filled: FilledGridCell = {
+        playerId: player.id,
+        playerName: player.name,
+        displaySurname: getCompactPlayerSurname(player.name),
+        flag: player.nationality.flag,
+        rarityPct,
+      };
+      setGuessesUsed((prev) => prev + 1);
+      setCells((prev) => {
+        const next = [...prev];
+        next[cellIdx] = filled;
+        return next;
+      });
+      setNewlySolvedIndices((prev) => {
+        const next = new Set(prev);
+        next.add(cellIdx);
+        return next;
+      });
+      setSelectedCellIdx(null);
+      setPendingPlacement(null);
+      setWrongSearchFlash(false);
+      setStatusBanner({
+        tone: 'emerald',
+        text:
+          lang === 'pl'
+            ? `✓ Dodano: ${player.name}`
+            : `✓ Added: ${player.name}`,
+      });
+      triggerHaptic(12);
+
+      // Keep rapid-fire focus on top search bar if board still has empty cells
+      window.requestAnimationFrame(() => {
         searchInputRef.current?.focus({ preventScroll: true });
       });
-      return () => window.cancelAnimationFrame(rafId);
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [selectedCellIdx]);
-
-  // Safari light-dismiss fallback when closedby="any" is unsupported
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
-      return;
-    }
-
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const onPointerDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) {
-        dialog.close();
-      }
-    };
-
-    dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onPointerDown);
-      dialog.removeEventListener('pointerup', onPointerUp);
-    };
-  }, []);
-
-  const handleClosePicker = useCallback(() => {
-    setSelectedCellIdx(null);
-    setSearchQuery('');
-  }, []);
-
-  const handleOpenCell = useCallback(
-    (idx: number) => {
-      if (isGameOver || cells[idx] !== null) return;
-      triggerHaptic(8);
-      setSearchQuery('');
-      setSelectedCellIdx(idx);
     },
-    [isGameOver, cells]
+    [board.cellCandidates, lang]
   );
 
   const handleSelectPlayer = useCallback(
     (player: GamePlayer) => {
-      if (selectedCellIdx === null || isGameOver) return;
+      if (isGameOver) return;
+
       if (usedPlayerIds.has(player.id)) {
         triggerHaptic(15);
-        onNotify?.(
-          lang === 'pl'
-            ? 'Ten piłkarz został już użyty na tej planszy!'
-            : 'This player is already used on this board!',
-          'gold'
-        );
+        setStatusBanner({
+          tone: 'rose',
+          text:
+            lang === 'pl'
+              ? `✗ ${player.name} jest już na planszy`
+              : `✗ ${player.name} is already on the board`,
+        });
         return;
       }
 
-      const cellIdx = selectedCellIdx;
-      const validList = board.cellCandidates[cellIdx] ?? [];
-      const isValid = validList.some((p) => p.id === player.id);
+      setPendingPlacement(null);
 
-      setGuessesUsed((prev) => prev + 1);
-      handleClosePicker();
+      // Case 1: User pre-selected a specific empty cell -> validate & place directly into that cell
+      if (selectedCellIdx !== null && cells[selectedCellIdx] === null) {
+        const targetIdx = selectedCellIdx;
+        const validList = board.cellCandidates[targetIdx] ?? [];
+        const isValid = validList.some((p) => p.id === player.id);
 
-      if (isValid) {
-        triggerHaptic(12);
-        setMismatchMessage(null);
-        const rarityPct = computePickRarityPct(player, validList);
-        const filled: FilledGridCell = {
-          playerId: player.id,
-          playerName: player.name,
-          displaySurname: getCompactPlayerSurname(player.name),
-          flag: player.nationality.flag,
-          rarityPct,
-        };
-        setCells((prev) => {
-          const next = [...prev];
-          next[cellIdx] = filled;
-          return next;
+        if (isValid) {
+          placePlayerInCell(player, targetIdx);
+        } else {
+          setGuessesUsed((prev) => prev + 1);
+          setSelectedCellIdx(null);
+          setWrongFlashCell({ idx: targetIdx, nonce: Date.now() });
+          setWrongSearchFlash(true);
+          triggerHaptic(24);
+          const rowCrit = board.rows[Math.floor(targetIdx / 3)];
+          const colCrit = board.cols[targetIdx % 3];
+          const reason =
+            rowCrit && colCrit
+              ? `✗ ${explainGridMismatch(player, rowCrit, colCrit, lang)}`
+              : lang === 'pl'
+                ? '✗ Nie pasuje do wybranego pola'
+                : '✗ Does not match the selected cell';
+          setStatusBanner({ tone: 'rose', text: reason });
+        }
+        return;
+      }
+
+      // Case 2: Futbol11 AUTO-PLACE — check all empty cells on the board!
+      const matchingEmptyCells: number[] = [];
+      for (let idx = 0; idx < 9; idx += 1) {
+        if (cells[idx] !== null) continue;
+        const candidates = board.cellCandidates[idx] ?? [];
+        if (candidates.some((p) => p.id === player.id)) {
+          matchingEmptyCells.push(idx);
+        }
+      }
+
+      if (matchingEmptyCells.length === 1) {
+        // Unique match -> IMMEDIATELY snap full portrait into that cell!
+        placePlayerInCell(player, matchingEmptyCells[0]);
+      } else if (matchingEmptyCells.length >= 2) {
+        // Multiple empty matches -> pulse matching cells in bright cyan so user taps one
+        triggerHaptic(10);
+        setPendingPlacement({
+          player,
+          matchingCellIndices: matchingEmptyCells,
         });
-        setNewlySolvedIndices((prev) => {
-          const next = new Set(prev);
-          next.add(cellIdx);
-          return next;
+        setStatusBanner({
+          tone: 'cyan',
+          text:
+            lang === 'pl'
+              ? `⚡ ${player.name} pasuje do ${matchingEmptyCells.length} pól — kliknij podświetlone pole`
+              : `⚡ ${player.name} matches ${matchingEmptyCells.length} cells — tap a highlighted cell`,
         });
       } else {
+        // Zero empty matches -> deduct 1 try & show crisp Polish error message
+        setGuessesUsed((prev) => prev + 1);
+        setWrongSearchFlash(true);
         triggerHaptic(24);
-        setWrongFlashCell({ idx: cellIdx, nonce: Date.now() });
-        const rowCrit = board.rows[Math.floor(cellIdx / 3)];
-        const colCrit = board.cols[cellIdx % 3];
-        if (rowCrit && colCrit) {
-          const reason = explainGridMismatch(player, rowCrit, colCrit, lang);
-          setMismatchMessage(reason);
-          onNotify?.(reason, 'gold');
-        }
+        setStatusBanner({
+          tone: 'rose',
+          text:
+            lang === 'pl'
+              ? '✗ Nie pasuje do żadnego wolnego pola'
+              : '✗ Does not match any open cell',
+        });
       }
     },
     [
-      selectedCellIdx,
       isGameOver,
       usedPlayerIds,
+      selectedCellIdx,
+      cells,
       board.cellCandidates,
       board.rows,
       board.cols,
-      handleClosePicker,
+      placePlayerInCell,
       lang,
-      onNotify,
     ]
+  );
+
+  const handleCellClick = useCallback(
+    (cellIdx: number) => {
+      if (isGameOver || cells[cellIdx] !== null) return;
+
+      // If disambiguating a multi-match auto-place player:
+      if (pendingPlacement) {
+        if (pendingPlacement.matchingCellIndices.includes(cellIdx)) {
+          placePlayerInCell(pendingPlacement.player, cellIdx);
+          return;
+        }
+        // User tapped a different empty cell instead -> cancel pending & select this cell
+        setPendingPlacement(null);
+      }
+
+      triggerHaptic(8);
+      if (selectedCellIdx === cellIdx) {
+        setSelectedCellIdx(null);
+        return;
+      }
+
+      setSelectedCellIdx(cellIdx);
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      });
+    },
+    [isGameOver, cells, pendingPlacement, selectedCellIdx, placePlayerInCell]
+  );
+
+  const handleDifficultySelect = useCallback(
+    (next: GameDifficulty) => {
+      if (next === difficulty) return;
+      writeGameDifficulty(next);
+      setLocalDifficulty(next);
+      onDifficultyChange?.(next);
+    },
+    [difficulty, onDifficultyChange]
   );
 
   const handleSwitchMode = useCallback(
     (nextMode: GridMode) => {
-      if (nextMode === mode) return;
       triggerHaptic(10);
       setSelectedCellIdx(null);
-      setShowSampleAnswers(false);
+      setPendingPlacement(null);
+      setSearchQuery('');
+      setStatusBanner(null);
       setWrongFlashCell(null);
-      setMismatchMessage(null);
+      setWrongSearchFlash(false);
       setNewlySolvedIndices(new Set());
 
       if (nextMode === 'daily') {
+        if (mode === 'daily') return;
         const saved = readPersistedDailyGrid(todayKey, difficulty);
         setMode('daily');
         setGuessBudget(saved?.guessBudget ?? getGridGuessBudget(difficulty));
@@ -463,8 +639,9 @@ export const FutbolGridGame = memo(function FutbolGridGame({
         setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
       } else {
+        // Clicking "♾️ Losuj" always starts a fresh unlimited board
         setMode('unlimited');
-        setUnlimitedSeed(createUnlimitedSeed());
+        setUnlimitedSeed(createUnlimitedSeed(difficulty));
         setGuessBudget(getGridGuessBudget(difficulty));
         setGuessesUsed(0);
         setCells(createEmptyCells());
@@ -475,33 +652,23 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     [mode, todayKey, difficulty]
   );
 
-  const handleStartNewUnlimited = useCallback(() => {
-    triggerHaptic(12);
-    setMode('unlimited');
-    setUnlimitedSeed(createUnlimitedSeed());
-    setGuessBudget(getGridGuessBudget(difficulty));
-    setGuessesUsed(0);
-    setCells(createEmptyCells());
-    setGaveUp(false);
-    setRecordedCompletion(false);
-    setShowSampleAnswers(false);
-    setWrongFlashCell(null);
-    setMismatchMessage(null);
+  const handleGiveUp = useCallback(() => {
+    if (isGameOver) return;
+    triggerHaptic(14);
     setSelectedCellIdx(null);
-    setNewlySolvedIndices(new Set());
-  }, [difficulty]);
-
-  const handleToggleBudget = useCallback(
-    (nextBudget: GuessBudget) => {
-      if (guessesUsed > 0 || isGameOver) return;
-      triggerHaptic(8);
-      setGuessBudget(nextBudget);
-    },
-    [guessesUsed, isGameOver]
-  );
+    setPendingPlacement(null);
+    setSearchQuery('');
+    setGaveUp(true);
+    setStatusBanner({
+      tone: 'rose',
+      text:
+        lang === 'pl'
+          ? 'Poddano grę — odkryto przykładowych piłkarzy na wolnych polach'
+          : 'Game ended — sample players revealed on open cells',
+    });
+  }, [isGameOver, lang]);
 
   const handleShare = useCallback(async () => {
-    triggerHaptic(10);
     const shareText = buildGridShareText({
       mode,
       dateKey: todayKey,
@@ -511,50 +678,61 @@ export const FutbolGridGame = memo(function FutbolGridGame({
     await shareGameResult(shareText, onNotify, lang);
   }, [mode, todayKey, cells, lang, onNotify]);
 
-  const activeRow =
-    selectedCellIdx !== null ? board.rows[Math.floor(selectedCellIdx / 3)] : null;
-  const activeCol =
+  const selectedRow =
+    selectedCellIdx !== null
+      ? board.rows[Math.floor(selectedCellIdx / 3)]
+      : null;
+  const selectedCol =
     selectedCellIdx !== null ? board.cols[selectedCellIdx % 3] : null;
 
-  return (
-    <div className="space-y-5" data-testid="futbol-grid-game">
-      {/* Top Controls: Daily vs Unlimited + Easy 12-Guess Toggle + Live Stats */}
-      <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-              {lang === 'pl' ? 'Siatka Piłkarska (3×3)' : 'Football Grid (3×3)'}
-            </h1>
-            <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-              {mode === 'daily'
-                ? lang === 'pl'
-                  ? `Wyzwanie dnia · ${formatDateKeyPolish(todayKey)}`
-                  : `Daily challenge · ${formatDateKeyPolish(todayKey)}`
-                : lang === 'pl'
-                ? 'Tryb Nieskończony · losowa 100% rozwiązywalna plansza'
-                : 'Unlimited Mode · random 100% solvable board'}
-            </p>
-          </div>
+  const pulsingSet = useMemo(
+    () => new Set(pendingPlacement?.matchingCellIndices ?? []),
+    [pendingPlacement]
+  );
 
-          {/* Mode Segmented Pill */}
+  return (
+    <GameArena testId="futbol-grid-game">
+      {/* Victory Confetti Burst on 9/9 win */}
+      <ConfettiBurst active={solvedCount === 9} />
+
+      {/* Scoped compositor-only CSS flip/pop animation respecting prefers-reduced-motion */}
+      <style>{`@keyframes vg-grid-flip-pop{0%{opacity:0;transform:perspective(560px) rotateY(-82deg) scale(.86)}58%{opacity:1;transform:perspective(560px) rotateY(8deg) scale(1.03)}100%{opacity:1;transform:perspective(560px) rotateY(0deg) scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-grid-tile-pop{animation:vg-grid-flip-pop .44s cubic-bezier(.22,1,.36,1) both}}`}</style>
+
+      {/* 1. CLEAN CENTERED FUTBOL11 HEADER */}
+      <header className="max-w-[620px] mx-auto text-center space-y-3">
+        <div className="space-y-1">
+          <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight uppercase text-slate-900 dark:text-white leading-none">
+            {lang === 'pl' ? 'VELOGOAL SIATKA' : 'VELOGOAL GRID'}
+          </h1>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {mode === 'daily'
+              ? `${lang === 'pl' ? 'Wyzwanie dnia' : 'Daily challenge'} · ${formatDateKeyPolish(todayKey)}`
+              : lang === 'pl'
+                ? 'Tryb losowy · 100% rozwiązywalna siatka 3×3'
+                : 'Random mode · 100% solvable 3×3 grid'}
+          </p>
+        </div>
+
+        {/* Mode Pills + 3-Tier Difficulty Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
             role="group"
             aria-label={lang === 'pl' ? 'Tryb gry' : 'Game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto"
+            className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-[#0B1224]/90 border border-black/[0.08] dark:border-white/[0.12] shadow-inner"
           >
             <button
               type="button"
               data-testid="grid-mode-daily"
               onClick={() => handleSwitchMode('daily')}
               aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'daily'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.7)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Dzienny' : 'Daily'}</span>
+              <span aria-hidden="true">📅</span>
+              <span>{lang === 'pl' ? 'Dzień' : 'Daily'}</span>
             </button>
 
             <button
@@ -562,284 +740,300 @@ export const FutbolGridGame = memo(function FutbolGridGame({
               data-testid="grid-mode-unlimited"
               onClick={() => handleSwitchMode('unlimited')}
               aria-pressed={mode === 'unlimited'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'unlimited'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.7)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
+              <span aria-hidden="true">♾️</span>
+              <span>{lang === 'pl' ? 'Losuj' : 'Random'}</span>
             </button>
           </div>
+
+          <DifficultySelector
+            value={difficulty}
+            onChange={handleDifficultySelect}
+            lang={lang}
+            compact
+          />
         </div>
 
-        {/* Status HUD + Easy Mode Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              data-testid="grid-guesses-left"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold font-mono-num border ${
-                guessesLeft <= 2 && !isGameOver
-                  ? 'bg-[#FF375F]/14 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
-                  : 'apple-meta-tag'
-              }`}
-            >
-              {lang === 'pl' ? 'Próby:' : 'Guesses:'} {guessesLeft}/{guessBudget}
-            </span>
+        {/* Crisp Guesses Counter + Score + Rarity HUD */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span
+            data-testid="grid-guesses-left"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold font-mono-num border ${
+              guessesLeft <= 2 && !isGameOver
+                ? 'bg-rose-500/15 border-rose-400/50 text-rose-700 dark:text-rose-300'
+                : 'bg-slate-900/[0.05] dark:bg-white/[0.07] border-slate-300/70 dark:border-white/[0.12] text-slate-800 dark:text-slate-100'
+            }`}
+          >
+            {lang === 'pl' ? 'Próby:' : 'Guesses:'} {guessesLeft}/{guessBudget}
+          </span>
 
-            <span
-              data-testid="grid-score-pill"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#30D158]/14 border border-[#30D158]/32 text-[#1D9A43] dark:text-[#30D158] text-xs font-bold font-mono-num"
-            >
-              {lang === 'pl' ? 'Trafienia:' : 'Score:'} {solvedCount}/9
-            </span>
+          <span
+            data-testid="grid-score-pill"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold font-mono-num"
+          >
+            {lang === 'pl' ? 'Trafienia:' : 'Score:'} {solvedCount}/9
+          </span>
 
-            {solvedCount > 0 && (
-              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFB340]/14 border border-[#FFB340]/30 text-[#B45309] dark:text-[#FFB340] text-xs font-bold font-mono-num">
-                <Sparkles className="w-3 h-3" aria-hidden="true" />
-                <span>
-                  {lang === 'pl'
-                    ? `Rzadkość: ${totalRarityFilled}%`
-                    : `Rarity: ${totalRarityFilled}%`}
-                </span>
+          {solvedCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-800 dark:text-amber-300 text-xs font-extrabold font-mono-num">
+              <Sparkles className="w-3 h-3" aria-hidden="true" />
+              <span>
+                {lang === 'pl'
+                  ? `Rzadkość: ${totalRarityFilled}%`
+                  : `Rarity: ${totalRarityFilled}%`}
               </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Easy Toggle (9 vs 12 guesses — available before first guess) */}
-            {!isGameOver && guessesUsed === 0 && (
-              <div
-                role="group"
-                aria-label={lang === 'pl' ? 'Poziom trudności' : 'Difficulty'}
-                className="inline-flex items-center p-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
-              >
-                <button
-                  type="button"
-                  data-testid="grid-budget-9"
-                  onClick={() => handleToggleBudget(9)}
-                  aria-pressed={guessBudget === 9}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                    guessBudget === 9
-                      ? 'bg-[#1D1D1F] dark:bg-white text-white dark:text-[#050507]'
-                      : 'text-[#6E6E73] dark:text-[#A1A1AA]'
-                  }`}
-                >
-                  {lang === 'pl' ? '9 prób' : '9 tries'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="grid-budget-12"
-                  onClick={() => handleToggleBudget(12)}
-                  aria-pressed={guessBudget === 12}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                    guessBudget === 12
-                      ? 'bg-[#30D158] text-[#050507]'
-                      : 'text-[#6E6E73] dark:text-[#A1A1AA]'
-                  }`}
-                >
-                  {lang === 'pl' ? 'Łatwy (12)' : 'Easy (12)'}
-                </button>
-              </div>
-            )}
-
-            {mode === 'unlimited' && (
-              <button
-                type="button"
-                data-testid="grid-new-unlimited-btn"
-                onClick={handleStartNewUnlimited}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
-              >
-                <Shuffle className="w-3.5 h-3.5 text-[#0A84FF]" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Nowa plansza' : 'New board'}</span>
-              </button>
-            )}
-
-            {!isGameOver && guessesUsed > 0 && (
-              <button
-                type="button"
-                data-testid="grid-give-up-btn"
-                onClick={() => {
-                  triggerHaptic(12);
-                  setGaveUp(true);
-                }}
-                className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full bg-[#FF375F]/10 hover:bg-[#FF375F]/18 border border-[#FF375F]/25 text-[#D70039] dark:text-[#FF6482] text-xs font-semibold transition-all active:scale-[0.97] cursor-pointer"
-              >
-                <Flag className="w-3 h-3" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Zakończ' : 'Give up'}</span>
-              </button>
-            )}
-          </div>
+            </span>
+          )}
         </div>
-      </section>
+      </header>
 
-      {/* Victory Confetti Burst on 9/9 win */}
-      <ConfettiBurst active={solvedCount === 9} />
+      {/* 2. TOP AUTO-PLACE BRIGHT WHITE SEARCH BAR + DARK ROUNDED "PODDAJ SIĘ" BUTTON */}
+      <div className="max-w-[620px] mx-auto space-y-2">
+        <div className="flex items-stretch gap-2">
+          <div className="flex-1 min-w-0">
+            <PlayerSearchInput
+              lang={lang}
+              value={searchQuery}
+              onValueChange={(next) => {
+                setSearchQuery(next);
+                if (next.trim().length > 0 && pendingPlacement) {
+                  setPendingPlacement(null);
+                }
+              }}
+              onSelectPlayer={handleSelectPlayer}
+              inputRef={searchInputRef}
+              inputName="futbol-grid-player-search"
+              inputTestId="grid-player-search-input"
+              optionTestIdPrefix="grid-search-option-"
+              label={lang === 'pl' ? 'Szukaj piłkarza' : 'Search footballer'}
+              labelSrOnly
+              accent="blue"
+              dropdownMode="popover"
+              floatingDropdown
+              hideSpoilers
+              invalid={wrongSearchFlash}
+              disabled={isGameOver}
+              maxResults={8}
+              placeholder={
+                selectedRow && selectedCol
+                  ? lang === 'pl'
+                    ? `${selectedRow.labelPl} × ${selectedCol.labelPl}...`
+                    : `${selectedRow.labelEn} × ${selectedCol.labelEn}...`
+                  : lang === 'pl'
+                    ? 'Szukaj piłkarza...'
+                    : 'Search footballer...'
+              }
+              getPlayerMeta={(player) => {
+                const alreadyUsed = usedPlayerIds.has(player.id);
+                return {
+                  disabled: alreadyUsed,
+                  badgeLabel: alreadyUsed
+                    ? lang === 'pl'
+                      ? 'Użyty'
+                      : 'Used'
+                    : undefined,
+                  badgeTone: alreadyUsed ? 'muted' : 'accent',
+                };
+              }}
+            />
+          </div>
 
-      {/* Scoped compositor-only CSS flip/pop animation respecting prefers-reduced-motion */}
-      <style>{`@keyframes vg-grid-flip-pop{0%{opacity:0;transform:perspective(560px) rotateY(-82deg) scale(.84)}58%{opacity:1;transform:perspective(560px) rotateY(10deg) scale(1.04)}100%{opacity:1;transform:perspective(560px) rotateY(0deg) scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-grid-tile-pop{animation:vg-grid-flip-pop .48s cubic-bezier(.22,1,.36,1) both}}`}</style>
+          {!isGameOver ? (
+            <button
+              type="button"
+              data-testid="grid-give-up-btn"
+              onClick={handleGiveUp}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[50px] px-3.5 sm:px-5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-950/90 dark:hover:bg-slate-900 border border-slate-700/80 dark:border-white/15 text-white text-xs sm:text-sm font-extrabold whitespace-nowrap shrink-0 shadow-lg transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <Flag className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+              <span>{lang === 'pl' ? 'Poddaj się' : 'Give up'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="grid-new-unlimited-btn"
+              onClick={() => handleSwitchMode('unlimited')}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[50px] px-3.5 sm:px-5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-cyan-400 dark:hover:bg-cyan-300 text-white dark:text-slate-950 text-xs sm:text-sm font-black whitespace-nowrap shrink-0 shadow-lg transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === 'pl' ? 'Losuj nową' : 'New board'}</span>
+            </button>
+          )}
+        </div>
 
-      {/* Instant 1-line Polish/English mismatch reason on wrong guess */}
-      {mismatchMessage && !isGameOver && (
+        {/* Crisp 1-Line Live Status Feedback Bar */}
         <div
           role="status"
-          data-testid="grid-mismatch-feedback"
-          className="max-w-2xl mx-auto rounded-2xl px-4 py-2.5 bg-[#FF375F]/12 border border-[#FF375F]/35 text-[#D70039] dark:text-[#FF8DA1] text-xs sm:text-sm font-bold text-center"
+          aria-live="polite"
+          data-testid="grid-status-message"
+          className="min-h-[28px] flex items-center justify-center px-2 text-center"
         >
-          {mismatchMessage}
+          {pendingPlacement ? (
+            <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs sm:text-[13px] font-bold text-cyan-700 dark:text-cyan-300">
+              <span>
+                {lang === 'pl'
+                  ? `⚡ ${pendingPlacement.player.name} pasuje do ${pendingPlacement.matchingCellIndices.length} pól — kliknij podświetlone pole`
+                  : `⚡ ${pendingPlacement.player.name} matches ${pendingPlacement.matchingCellIndices.length} cells — tap a highlighted cell`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingPlacement(null)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 cursor-pointer"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>{lang === 'pl' ? 'Anuluj' : 'Cancel'}</span>
+              </button>
+            </div>
+          ) : selectedRow && selectedCol && !isGameOver ? (
+            <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs sm:text-[13px] font-bold text-cyan-700 dark:text-cyan-300">
+              <span>
+                {lang === 'pl'
+                  ? `🎯 Wybrane pole: ${selectedRow.labelPl} × ${selectedCol.labelPl}`
+                  : `🎯 Selected cell: ${selectedRow.labelEn} × ${selectedCol.labelEn}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedCellIdx(null)}
+                aria-label={
+                  lang === 'pl' ? 'Odznacz pole' : 'Clear selected cell'
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 cursor-pointer"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>{lang === 'pl' ? 'Auto' : 'Auto'}</span>
+              </button>
+            </div>
+          ) : statusBanner ? (
+            <p
+              data-testid={
+                statusBanner.tone === 'rose'
+                  ? 'grid-mismatch-feedback'
+                  : 'grid-success-feedback'
+              }
+              className={`text-xs sm:text-[13px] font-extrabold leading-snug ${
+                statusBanner.tone === 'emerald'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : statusBanner.tone === 'cyan'
+                    ? 'text-cyan-700 dark:text-cyan-300'
+                    : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {statusBanner.text}
+            </p>
+          ) : !isGameOver ? (
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+              {lang === 'pl'
+                ? 'Wpisz piłkarza powyżej — automatycznie trafi w pasujące pole (lub kliknij pole najpierw)'
+                : 'Type any footballer above — auto-places onto the matching cell (or tap a cell first)'}
+            </p>
+          ) : null}
         </div>
-      )}
+      </div>
 
-      {/* 3×3 Interactive Obsidian Grid */}
-      <section
-        aria-label={lang === 'pl' ? 'Plansza 3 na 3' : '3 by 3 puzzle board'}
-        className="max-w-2xl mx-auto"
-      >
-        <div className="grid grid-cols-[minmax(74px,0.88fr)_repeat(3,minmax(0,1fr))] sm:grid-cols-[124px_repeat(3,minmax(0,1fr))] gap-1.5 sm:gap-2.5">
-          {/* Top-left corner emblem */}
-          <div className="rounded-[18px] bg-gradient-to-br from-[#0A84FF]/10 via-black/[0.03] to-transparent dark:from-[#0A84FF]/14 dark:via-white/[0.03] dark:to-transparent border border-black/[0.06] dark:border-white/[0.08] flex flex-col items-center justify-center p-2 text-center select-none">
-            <span className="font-display font-extrabold text-xs sm:text-sm tracking-tight text-[#0A84FF]">
-              3×3
+      {/* 3. HUGE, CRYSTAL-CLEAR 4×4 SQUARE GRID (`max-w-[620px] mx-auto`) */}
+      <div className="max-w-[620px] mx-auto">
+        <div
+          role="group"
+          aria-label={lang === 'pl' ? 'Plansza Siatka 3 na 3' : '3 by 3 Football Grid'}
+          className="grid grid-cols-4 gap-1.5 sm:gap-2.5"
+        >
+          {/* Top-Left Corner: Bold VELOGOAL SIATKA Emblem */}
+          <div className="aspect-square rounded-2xl bg-gradient-to-br from-[#0F2046] via-[#0A1530] to-[#070E22] border border-cyan-400/30 shadow-inner flex flex-col items-center justify-center p-1.5 sm:p-2.5 text-center select-none">
+            <div
+              aria-hidden="true"
+              className="grid grid-cols-3 gap-[3px] mb-1.5 sm:mb-2"
+            >
+              {Array.from({ length: 9 }).map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-[2px] ${
+                    idx % 2 === 0 ? 'bg-cyan-400' : 'bg-sky-500/45'
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="font-display font-black text-[9.5px] sm:text-[13px] tracking-wider uppercase text-white leading-none">
+              VELOGOAL
             </span>
-            <span className="text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] mt-0.5">
-              {difficulty === 'hard'
-                ? lang === 'pl'
-                  ? 'Trudny'
-                  : 'Hard'
-                : difficulty === 'easy'
-                  ? lang === 'pl'
-                    ? 'Łatwy'
-                    : 'Easy'
-                  : mode === 'daily'
-                    ? lang === 'pl'
-                      ? 'Dzień'
-                      : 'Daily'
-                    : '∞'}
+            <span className="font-display font-black text-[9.5px] sm:text-[13px] tracking-widest uppercase text-cyan-400 leading-tight mt-0.5">
+              {lang === 'pl' ? 'SIATKA' : 'GRID'}
             </span>
           </div>
 
-          {/* 3 Column Criteria Headers with Subtle Ambient Glow & Clear Sub-Labels */}
+          {/* 3 Column Criteria Headers */}
           {board.cols.map((col, colIdx) => {
-            const ambientHex = getCriterionAmbientHex(col);
-            const colLabel = lang === 'pl' ? col.labelPl : col.labelEn;
-            const colSubLabel = lang === 'pl' ? col.subLabelPl : col.subLabelEn;
+            const isHighlighted =
+              (selectedCellIdx !== null && selectedCellIdx % 3 === colIdx) ||
+              (pendingPlacement?.matchingCellIndices.some(
+                (i) => i % 3 === colIdx
+              ) ??
+                false);
             return (
-              <div
+              <GridHeaderTile
                 key={col.id}
-                data-testid={`grid-col-header-${colIdx}`}
-                className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2 sm:px-2.5 sm:py-2.5 flex flex-col items-center justify-center text-center gap-1 min-h-[78px] sm:min-h-[94px]"
-                style={{
-                  borderColor: `${ambientHex}3A`,
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background: `radial-gradient(circle at 50% 24%, ${ambientHex}30 0%, ${ambientHex}0C 52%, transparent 78%)`,
-                  }}
-                />
-                <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
-                  {col.type === 'club' ? (
-                    <ClubKitIcon clubId={col.value} size="md" showCrest />
-                  ) : col.type === 'league' ? (
-                    <LeagueBadge league={col.value} size="md" />
-                  ) : col.type === 'nationality' ? (
-                    <NationBadge nationality={col.value} size="md" lang={lang} />
-                  ) : (
-                    <TrophyBadge
-                      trophyId={col.value as GameTrophyId}
-                      size="md"
-                      lang={lang}
-                    />
-                  )}
-                </span>
-                <span className="relative z-10 flex flex-col items-center max-w-full leading-tight">
-                  <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
-                    {colLabel}
-                  </span>
-                  <span className="text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D] mt-0.5 leading-none truncate max-w-full">
-                    {colSubLabel}
-                  </span>
-                </span>
-              </div>
+                criterion={col}
+                lang={lang}
+                testId={`grid-col-header-${colIdx}`}
+                highlighted={isHighlighted}
+              />
             );
           })}
 
-          {/* 3 Rows: [Row Header] + [3 Playable Cells] */}
+          {/* 3 Rows: [Row Header] + [3 Playable Square Cells] */}
           {board.rows.map((row, r) => {
-            const rowAmbientHex = getCriterionAmbientHex(row);
-            const rowHeaderLabel = lang === 'pl' ? row.labelPl : row.labelEn;
-            const rowHeaderSubLabel = lang === 'pl' ? row.subLabelPl : row.subLabelEn;
+            const isRowHighlighted =
+              (selectedCellIdx !== null &&
+                Math.floor(selectedCellIdx / 3) === r) ||
+              (pendingPlacement?.matchingCellIndices.some(
+                (i) => Math.floor(i / 3) === r
+              ) ??
+                false);
+
             return (
               <div key={row.id} className="contents">
-                {/* Row Criterion Header with Subtle Ambient Glow & Clear Sub-Label */}
-                <div
-                  data-testid={`grid-row-header-${r}`}
-                  className="relative overflow-hidden rounded-[18px] glass-card px-1.5 py-2 sm:px-2.5 sm:py-2.5 flex flex-col items-center justify-center text-center gap-1 min-h-[96px] sm:min-h-[118px]"
-                  style={{
-                    borderColor: `${rowAmbientHex}3A`,
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background: `radial-gradient(circle at 50% 28%, ${rowAmbientHex}30 0%, ${rowAmbientHex}0C 54%, transparent 78%)`,
-                    }}
-                  />
-                  <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
-                    {row.type === 'club' ? (
-                      <ClubKitIcon clubId={row.value} size="md" showCrest />
-                    ) : row.type === 'league' ? (
-                      <LeagueBadge league={row.value} size="md" />
-                    ) : row.type === 'nationality' ? (
-                      <NationBadge nationality={row.value} size="md" lang={lang} />
-                    ) : (
-                      <TrophyBadge
-                        trophyId={row.value as GameTrophyId}
-                        size="md"
-                        lang={lang}
-                      />
-                    )}
-                  </span>
-                  <span className="relative z-10 flex flex-col items-center max-w-full leading-tight">
-                    <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] break-words max-w-full">
-                      {rowHeaderLabel}
-                    </span>
-                    <span className="text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D] mt-0.5 leading-none truncate max-w-full">
-                      {rowHeaderSubLabel}
-                    </span>
-                  </span>
-                </div>
+                {/* Row Criterion Header */}
+                <GridHeaderTile
+                  criterion={row}
+                  lang={lang}
+                  testId={`grid-row-header-${r}`}
+                  highlighted={isRowHighlighted}
+                />
 
-                {/* Row's 3 Playable Collector Cells */}
+                {/* Row's 3 Playable Square Cells */}
                 {board.cols.map((col, c) => {
                   const cellIdx = r * 3 + c;
                   const filled = cells[cellIdx];
+                  const isSelected = selectedCellIdx === cellIdx && !filled;
+                  const isPulsing = pulsingSet.has(cellIdx) && !filled;
                   const isShaking = wrongFlashCell?.idx === cellIdx;
                   const isRarePick = Boolean(filled && filled.rarityPct <= 15);
-                  const isMidRarity = Boolean(
-                    filled && filled.rarityPct > 15 && filled.rarityPct <= 35
-                  );
                   const isNewlySolved = newlySolvedIndices.has(cellIdx);
+
                   const filledPlayer = filled
                     ? GAMES_PLAYERS_BY_ID[filled.playerId] ?? {
+                        id: filled.playerId,
                         name: filled.playerName,
                       }
                     : null;
-                  const sampleAnswers =
-                    isGameOver && !filled && showSampleAnswers
-                      ? getSampleAnswersForCell(
-                          board.cellCandidates[cellIdx] ?? [],
-                          usedPlayerIds,
-                          2
-                        )
-                      : [];
+
+                  const missedExample =
+                    isGameOver && !filled ? missedExampleByCell[cellIdx] : null;
 
                   const rowLabel = lang === 'pl' ? row.labelPl : row.labelEn;
                   const colLabel = lang === 'pl' ? col.labelPl : col.labelEn;
+
+                  const cellAriaLabel = filled
+                    ? `${rowLabel} × ${colLabel}: ${filled.playerName} (${filled.rarityPct}%)`
+                    : missedExample
+                      ? `${rowLabel} × ${colLabel}: ${lang === 'pl' ? 'Przykład' : 'Example'} ${missedExample.name}`
+                      : isPulsing && pendingPlacement
+                        ? `${rowLabel} × ${colLabel} — ${lang === 'pl' ? `umieść ${pendingPlacement.player.name}` : `place ${pendingPlacement.player.name}`}`
+                        : `${rowLabel} × ${colLabel}`;
 
                   return (
                     <motion.button
@@ -847,112 +1041,139 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                       type="button"
                       data-testid={`grid-cell-${cellIdx}`}
                       disabled={isGameOver || filled !== null}
-                      onClick={() => handleOpenCell(cellIdx)}
+                      onClick={() => handleCellClick(cellIdx)}
                       animate={
                         isShaking
                           ? { x: [0, -7, 7, -5, 5, -2, 2, 0] }
                           : { x: 0 }
                       }
-                      transition={{ duration: 0.42, ease: 'easeInOut' }}
-                      aria-label={
+                      transition={{ duration: 0.4, ease: 'easeInOut' }}
+                      aria-label={cellAriaLabel}
+                      aria-pressed={isSelected || undefined}
+                      title={
                         filled
-                          ? `${rowLabel} × ${colLabel}: ${filled.playerName} (${filled.rarityPct}%)`
-                          : `${rowLabel} × ${colLabel}`
+                          ? `${filled.playerName} (${filled.rarityPct}%)`
+                          : missedExample
+                            ? `${lang === 'pl' ? 'Przykład' : 'Example'}: ${missedExample.name}`
+                            : `${rowLabel} × ${colLabel}`
                       }
-                      className={`relative overflow-hidden rounded-[18px] min-h-[104px] sm:min-h-[126px] ${
-                        filled ? 'p-0' : 'p-1.5 sm:p-2.5'
-                      } flex flex-col items-center justify-center text-center transition-all select-none focus-visible:outline-[#0A84FF] ${
+                      className={`relative aspect-square rounded-2xl overflow-hidden p-0 flex items-center justify-center text-center transition-all select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                         filled
                           ? isRarePick
-                            ? 'border-2 border-cyan-400/80 shadow-[0_0_26px_-8px_rgba(56,189,248,0.85)] cursor-default'
-                            : 'border-2 border-[#30D158]/75 shadow-[0_0_24px_-10px_rgba(48,209,88,0.85)] cursor-default'
-                          : isShaking
-                          ? 'bg-[#FF375F]/18 border border-[#FF375F]/65 shadow-[0_0_20px_-8px_rgba(255,55,95,0.8)] cursor-pointer'
-                          : isGameOver
-                          ? 'bg-black/[0.03] dark:bg-[#10131C]/65 border border-black/[0.06] dark:border-white/[0.07] cursor-default'
-                          : 'glass-card hover:border-[#0A84FF]/55 hover:bg-[#0A84FF]/[0.06] dark:hover:bg-[#0A84FF]/[0.10] active:scale-[0.96] cursor-pointer group'
+                            ? 'border-2 border-cyan-400 shadow-[0_0_24px_-6px_rgba(34,211,238,0.85)] cursor-default'
+                            : 'border-2 border-emerald-400/90 shadow-[0_0_22px_-8px_rgba(52,211,153,0.85)] cursor-default'
+                          : missedExample
+                            ? 'border-2 border-amber-400/65 bg-slate-900 cursor-default'
+                            : isShaking
+                              ? 'bg-rose-500/20 border-2 border-rose-500 shadow-[0_0_22px_-6px_rgba(244,63,94,0.85)] cursor-pointer'
+                              : isPulsing
+                                ? 'bg-cyan-400/20 border-2 border-cyan-300 shadow-[0_0_28px_-4px_rgba(34,211,238,0.95)] motion-safe:animate-pulse cursor-pointer active:scale-[0.96]'
+                                : isSelected
+                                  ? 'bg-cyan-500/18 border-2 border-cyan-400 shadow-[0_0_24px_-6px_rgba(34,211,238,0.85)] cursor-pointer active:scale-[0.96]'
+                                  : isGameOver
+                                    ? 'bg-slate-200/70 dark:bg-[#0D1730]/70 border border-slate-300/60 dark:border-white/[0.08] cursor-default'
+                                    : 'bg-white/85 dark:bg-[#111E3D]/90 border border-slate-300/80 dark:border-white/[0.12] hover:border-cyan-400/80 hover:bg-cyan-50/70 dark:hover:bg-[#16274E] active:scale-[0.96] cursor-pointer group shadow-sm'
                       }`}
                     >
                       {filled && filledPlayer ? (
                         <div
                           key={filled.playerId}
-                          className={`relative w-full h-full min-h-[104px] sm:min-h-[126px] overflow-hidden ${
+                          className={`relative w-full h-full overflow-hidden ${
                             isNewlySolved ? 'vg-grid-tile-pop' : ''
                           }`}
                         >
-                          {/* Full-Tile Edge-to-Edge Studio Portrait */}
+                          {/* Full-Tile Edge-to-Edge Portrait */}
                           <PlayerAvatar
                             player={filledPlayer}
                             variant="square-card"
                             className="absolute inset-0"
                           />
 
-                          {/* Top-Right Flag Badge */}
-                          <span className="absolute top-1.5 right-1.5 z-10 rounded-full ring-[1.5px] ring-white/90 shadow-md">
-                            <NationBadge
-                              nationality={
-                                'nationality' in filledPlayer && filledPlayer.nationality
-                                  ? filledPlayer.nationality
-                                  : filled.flag
-                              }
-                              size="xs"
-                              lang={lang}
-                              className="w-4 h-4"
-                            />
+                          {/* Small Corner Rarity Badge */}
+                          <span
+                            className={`absolute top-1 right-1 sm:top-1.5 sm:right-1.5 z-10 inline-flex items-center px-1.5 py-0.5 rounded-md text-[8.5px] sm:text-[10px] font-black font-mono-num leading-none shadow-md border ${
+                              isRarePick
+                                ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                                : 'bg-slate-950/80 text-emerald-300 border-emerald-400/50'
+                            }`}
+                          >
+                            {isRarePick
+                              ? `💎 ${filled.rarityPct}%`
+                              : `${filled.rarityPct}%`}
                           </span>
 
-                          {/* Bottom Dark Scrim + Bold Surname + Rarity Pill */}
-                          <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent pt-5 pb-1.5 px-1.5 flex flex-col items-center gap-0.5">
-                            <span className="font-display font-extrabold text-[11px] sm:text-[13px] leading-tight text-white drop-shadow max-w-full truncate">
+                          {/* Clean Dark Bottom Caption Strip */}
+                          <div className="absolute inset-x-0 bottom-0 z-10 bg-slate-950/88 backdrop-blur-[2px] py-1 px-1 sm:px-1.5 text-center border-t border-white/10">
+                            <span className="block font-display font-extrabold text-[10px] sm:text-xs leading-tight text-white truncate">
                               {filled.displaySurname}
                             </span>
+                          </div>
+                        </div>
+                      ) : missedExample ? (
+                        <div
+                          data-testid={`grid-cell-missed-example-${cellIdx}`}
+                          className="relative w-full h-full overflow-hidden"
+                        >
+                          {/* Dimmed Real Example Portrait on Game Over / Give Up */}
+                          <PlayerAvatar
+                            player={missedExample}
+                            variant="square-card"
+                            className="absolute inset-0 opacity-70 saturate-[0.78]"
+                          />
 
-                            <span
-                              className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full border text-[8.5px] sm:text-[10px] font-extrabold font-mono-num leading-none whitespace-nowrap max-w-full truncate ${
-                                isRarePick
-                                  ? 'bg-cyan-500/30 border-cyan-300/70 text-cyan-100'
-                                  : isMidRarity
-                                    ? 'bg-emerald-500/30 border-emerald-300/60 text-emerald-100'
-                                    : 'bg-emerald-600/35 border-emerald-400/50 text-emerald-100'
-                              }`}
-                            >
-                              {isRarePick
-                                ? `💎 ${filled.rarityPct}% ${lang === 'pl' ? 'Rzadki!' : 'Rare!'}`
-                                : isMidRarity
-                                  ? `✨ ${filled.rarityPct}%`
-                                  : `${filled.rarityPct}%`}
+                          {/* Amber Example Tag */}
+                          <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 z-10 inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[8px] sm:text-[9.5px] font-black uppercase tracking-wide leading-none shadow-md">
+                            {lang === 'pl' ? 'np.' : 'ex.'}
+                          </span>
+
+                          {/* Clean Dark Bottom Caption Strip */}
+                          <div className="absolute inset-x-0 bottom-0 z-10 bg-slate-950/90 py-1 px-1 sm:px-1.5 text-center border-t border-amber-400/35">
+                            <span className="block font-display font-extrabold text-[10px] sm:text-xs leading-tight text-amber-200 truncate">
+                              {getCompactPlayerSurname(missedExample.name)}
                             </span>
                           </div>
                         </div>
                       ) : isShaking ? (
-                        <div className="flex flex-col items-center justify-center gap-1">
-                          <X className="w-5 h-5 text-[#FF375F]" strokeWidth={2.5} aria-hidden="true" />
-                          <span className="text-[10.5px] sm:text-xs font-bold text-[#D70039] dark:text-[#FF6482]">
+                        <div className="flex flex-col items-center justify-center gap-1 p-1">
+                          <X
+                            className="w-5 h-5 sm:w-6 sm:h-6 text-rose-500"
+                            strokeWidth={2.8}
+                            aria-hidden="true"
+                          />
+                          <span className="text-[10px] sm:text-xs font-black text-rose-600 dark:text-rose-300">
                             {lang === 'pl' ? '-1 próba' : '-1 try'}
                           </span>
                         </div>
-                      ) : sampleAnswers.length > 0 ? (
-                        <div className="flex flex-col items-center justify-center gap-1 w-full px-0.5">
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
-                            {lang === 'pl' ? 'Przykłady' : 'Examples'}
+                      ) : isPulsing ? (
+                        <div className="flex flex-col items-center justify-center gap-1 p-1">
+                          <span className="px-2 py-1 rounded-lg bg-cyan-400 text-slate-950 text-[9.5px] sm:text-xs font-black uppercase tracking-wide shadow-md">
+                            {lang === 'pl' ? 'Wybierz' : 'Pick'}
                           </span>
-                          {sampleAnswers.map((p) => (
-                            <span
-                              key={p.id}
-                              className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#E5E5EA] leading-tight truncate max-w-full"
-                            >
-                              <NationBadge nationality={p.nationality} size="xs" lang={lang} className="w-3.5 h-3.5" />
-                              <span className="truncate">{getCompactPlayerSurname(p.name)}</span>
-                            </span>
-                          ))}
+                        </div>
+                      ) : isSelected ? (
+                        <div className="flex flex-col items-center justify-center gap-1 p-1">
+                          <span className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-cyan-400/25 border border-cyan-300/80 flex items-center justify-center text-cyan-600 dark:text-cyan-300">
+                            <Plus
+                              className="w-4 h-4 sm:w-5 sm:h-5"
+                              strokeWidth={2.6}
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <span className="text-[9px] sm:text-[10.5px] font-extrabold uppercase tracking-wide text-cyan-700 dark:text-cyan-300">
+                            {lang === 'pl' ? 'Wpisz' : 'Type'}
+                          </span>
                         </div>
                       ) : isGameOver ? (
-                        <span className="text-xs font-medium text-[#86868B] dark:text-[#636366]">
+                        <span className="text-xs font-semibold text-slate-400">
                           —
                         </span>
                       ) : (
-                        <span className="w-8 h-8 rounded-full bg-black/[0.045] dark:bg-white/[0.06] group-hover:bg-[#0A84FF]/18 flex items-center justify-center text-[#86868B] dark:text-[#8E8E93] group-hover:text-[#0A84FF] transition-colors">
-                          <Plus className="w-4 h-4" strokeWidth={2.2} aria-hidden="true" />
+                        <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-900/[0.05] dark:bg-white/[0.06] group-hover:bg-cyan-400/20 flex items-center justify-center text-slate-400 dark:text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-colors">
+                          <Plus
+                            className="w-4 h-4"
+                            strokeWidth={2.3}
+                            aria-hidden="true"
+                          />
                         </span>
                       )}
                     </motion.button>
@@ -962,256 +1183,53 @@ export const FutbolGridGame = memo(function FutbolGridGame({
             );
           })}
         </div>
-      </section>
+      </div>
 
-      {/* End-of-Game Summary & Viral Share Card */}
+      {/* 4. 1-CLICK SHARE RESULT BAR ON GAME OVER / GIVE UP */}
       {isGameOver && (
-        <section
-          data-testid="grid-summary-card"
-          className="max-w-2xl mx-auto glass-card rounded-[24px] p-5 sm:p-6 space-y-4 relative overflow-hidden"
-        >
-          <div
-            className="pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full bg-[#30D158]/16 blur-3xl"
-            aria-hidden="true"
-          />
-
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#30D158]/16 border border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158] text-[11px] font-bold uppercase tracking-wider">
-                <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
-                <span>
-                  {solvedCount === 9
-                    ? lang === 'pl'
-                      ? 'Komplet 9/9!'
-                      : 'Perfect 9/9!'
-                    : lang === 'pl'
-                    ? 'Koniec gry'
-                    : 'Game complete'}
-                </span>
-              </span>
-              <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {lang === 'pl' ? `Wynik: ${solvedCount}/9` : `Score: ${solvedCount}/9`}
-              </h2>
-              <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-                {solvedCount > 0
-                  ? lang === 'pl'
-                    ? `Łączna rzadkość: ${totalRarityFilled}% · Średnia na pole: ${averageRarity}% (im niżej, tym lepiej!)`
-                    : `Total rarity: ${totalRarityFilled}% · Avg per cell: ${averageRarity}% (lower is rarer!)`
-                  : lang === 'pl'
-                  ? 'Sprawdź przykładowe odpowiedzi i spróbuj nowej planszy.'
-                  : 'Check sample answers and try another board.'}
-              </p>
-            </div>
-
-            {/* 3×3 Share Emoji Preview */}
-            <div
-              aria-hidden="true"
-              className="grid grid-cols-3 gap-1 p-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-center shrink-0"
-            >
-              {cells.map((cell, i) => (
-                <span
-                  key={i}
-                  className={`w-4 h-4 rounded-[4px] ${
-                    cell
-                      ? 'bg-[#30D158] shadow-[0_0_8px_rgba(48,209,88,0.5)]'
-                      : 'bg-black/15 dark:bg-white/15'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="grid-share-btn"
-              onClick={() => void handleShare()}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] text-white text-xs sm:text-sm font-semibold shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)] transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Share2 className="w-4 h-4" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="grid-play-unlimited-btn"
-              onClick={handleStartNewUnlimited}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Shuffle className="w-4 h-4 text-[#0A84FF]" aria-hidden="true" />
-              <span>
-                {lang === 'pl'
-                  ? 'Zagraj losową planszę (Nieskończony)'
-                  : 'Play random board (Unlimited)'}
-              </span>
-            </button>
-
-            {solvedCount < 9 && (
-              <button
-                type="button"
-                data-testid="grid-toggle-answers-btn"
-                onClick={() => {
-                  triggerHaptic(8);
-                  setShowSampleAnswers((prev) => !prev);
-                }}
-                aria-pressed={showSampleAnswers}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full apple-meta-tag hover:opacity-90 text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
-              >
-                {showSampleAnswers ? (
-                  <EyeOff className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Eye className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>
-                  {showSampleAnswers
-                    ? lang === 'pl'
-                      ? 'Ukryj odpowiedzi'
-                      : 'Hide answers'
-                    : lang === 'pl'
-                    ? 'Pokaż przykładowe odpowiedzi'
-                    : 'Show sample answers'}
-                </span>
-              </button>
-            )}
-          </div>
-        </section>
+        <ShareResultBar
+          lang={lang}
+          testId="grid-summary-card"
+          className="max-w-[620px] mx-auto"
+          isVictory={solvedCount === 9}
+          badgeLabel={
+            solvedCount === 9
+              ? lang === 'pl'
+                ? 'Komplet 9/9!'
+                : 'Perfect 9/9!'
+              : gaveUp
+                ? lang === 'pl'
+                  ? 'Poddano grę'
+                  : 'Gave up'
+                : lang === 'pl'
+                  ? 'Koniec gry'
+                  : 'Game over'
+          }
+          headline={
+            lang === 'pl'
+              ? `Wynik: ${solvedCount}/9`
+              : `Score: ${solvedCount}/9`
+          }
+          subtitle={
+            solvedCount > 0
+              ? lang === 'pl'
+                ? `Łączna rzadkość: ${totalRarityFilled}% · Średnia: ${averageRarity}% (im niżej, tym lepiej!)`
+                : `Total rarity: ${totalRarityFilled}% · Avg: ${averageRarity}% (lower is rarer!)`
+              : lang === 'pl'
+                ? 'Na wolnych polach odkryto przykładowe odpowiedzi — spróbuj nowej planszy!'
+                : 'Sample answers revealed on open cells — try another board!'
+          }
+          gridSquares={cells.map(Boolean)}
+          onShare={handleShare}
+          shareTestId="grid-share-btn"
+          onPlayAgain={() => handleSwitchMode('unlimited')}
+          playAgainLabel={
+            lang === 'pl' ? 'Zagraj losową planszę' : 'Play random board'
+          }
+          playAgainTestId="grid-play-unlimited-btn"
+        />
       )}
-
-      {/* Mobile-First Native <dialog> Player Picker (zero iOS Safari zoom glitches) */}
-      <dialog
-        ref={dialogRef}
-        {...({ closedby: 'any' } as Record<string, string>)}
-        aria-labelledby={dialogTitleId}
-        onClose={handleClosePicker}
-        style={{ overscrollBehavior: 'contain' }}
-        className="m-auto w-[calc(100%-24px)] max-w-md rounded-[26px] p-0 bg-white dark:bg-[#12141D] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.12] shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)] backdrop:bg-black/70 backdrop:backdrop-blur-md"
-      >
-        {selectedCellIdx !== null && activeRow && activeCol && (
-          <div className="flex flex-col max-h-[80dvh]">
-            {/* Picker Header with Crisp Visual Badges, Sub-Labels & Subtle Candidate Count */}
-            <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#0071E3] dark:text-[#5AC8FA]">
-                    {lang === 'pl' ? 'Wybierz piłkarza' : 'Pick a footballer'}
-                  </p>
-                  {difficulty !== 'hard' && (
-                    <span
-                      data-testid="grid-picker-candidate-count"
-                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] text-[10px] font-semibold font-mono-num text-[#6E6E73] dark:text-[#A1A1AA]"
-                    >
-                      {lang === 'pl'
-                        ? `W bazie pasuje: ${(board.cellCandidates[selectedCellIdx] ?? []).length} piłkarzy`
-                        : `${(board.cellCandidates[selectedCellIdx] ?? []).length} matching players in DB`}
-                    </span>
-                  )}
-                </div>
-                <h1
-                  id={dialogTitleId}
-                  className="font-display font-bold text-sm sm:text-base text-[#1D1D1F] dark:text-[#F5F5F7] mt-1.5 flex flex-wrap items-center gap-2"
-                >
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    {activeRow.type === 'club' ? (
-                      <ClubBadge clubId={activeRow.value} size="sm" />
-                    ) : activeRow.type === 'league' ? (
-                      <LeagueBadge league={activeRow.value} size="sm" />
-                    ) : activeRow.type === 'nationality' ? (
-                      <NationBadge nationality={activeRow.value} size="sm" lang={lang} />
-                    ) : (
-                      <TrophyBadge trophyId={activeRow.value as GameTrophyId} size="sm" lang={lang} />
-                    )}
-                    <span className="flex flex-col leading-tight min-w-0">
-                      <span className="truncate">{lang === 'pl' ? activeRow.labelPl : activeRow.labelEn}</span>
-                      <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D]">
-                        {lang === 'pl' ? activeRow.subLabelPl : activeRow.subLabelEn}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="text-[#86868B] dark:text-[#636366]">×</span>
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    {activeCol.type === 'club' ? (
-                      <ClubBadge clubId={activeCol.value} size="sm" />
-                    ) : activeCol.type === 'league' ? (
-                      <LeagueBadge league={activeCol.value} size="sm" />
-                    ) : activeCol.type === 'nationality' ? (
-                      <NationBadge nationality={activeCol.value} size="sm" lang={lang} />
-                    ) : (
-                      <TrophyBadge trophyId={activeCol.value as GameTrophyId} size="sm" lang={lang} />
-                    )}
-                    <span className="flex flex-col leading-tight min-w-0">
-                      <span className="truncate">{lang === 'pl' ? activeCol.labelPl : activeCol.labelEn}</span>
-                      <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#6E6E73] dark:text-[#98989D]">
-                        {lang === 'pl' ? activeCol.subLabelPl : activeCol.subLabelEn}
-                      </span>
-                    </span>
-                  </span>
-                </h1>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleClosePicker}
-                aria-label={lang === 'pl' ? 'Zamknij wyszukiwarkę' : 'Close picker'}
-                className="w-9 h-9 rounded-full bg-black/[0.05] hover:bg-black/[0.10] dark:bg-white/[0.08] dark:hover:bg-white/[0.15] flex items-center justify-center text-[#515154] dark:text-[#A1A1AA] shrink-0 cursor-pointer transition-colors"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Shared Spoiler-Free Visual Autocomplete Picker */}
-            <div className="p-3.5 pb-4">
-              <PlayerSearchInput
-                lang={lang}
-                value={searchQuery}
-                onValueChange={setSearchQuery}
-                onSelectPlayer={handleSelectPlayer}
-                inputRef={searchInputRef}
-                inputTestId="grid-player-search-input"
-                optionTestIdPrefix="grid-search-option-"
-                accent="blue"
-                dropdownMode="inline"
-                hideSpoilers
-                showPositionHint={difficulty === 'easy'}
-                maxResults={8}
-                placeholder={
-                  lang === 'pl'
-                    ? 'Wpisz nazwisko (np. Lewandowski, Chiesa, Salah)…'
-                    : 'Type player name (e.g. Lewandowski, Chiesa, Salah)…'
-                }
-                emptyQueryHint={
-                  <div className="py-10 text-center space-y-1.5">
-                    <p className="text-xs sm:text-sm font-medium text-[#515154] dark:text-[#A1A1AA]">
-                      {lang === 'pl'
-                        ? 'Zacznij pisać nazwisko piłkarza…'
-                        : 'Start typing a footballer name…'}
-                    </p>
-                    <p className="text-[11px] text-[#86868B] dark:text-[#636366]">
-                      {lang === 'pl'
-                        ? 'Liczy się cała historia klubów i lig w karierze · bez spoilerów!'
-                        : 'Full career club & league history counts · spoiler-free!'}
-                    </p>
-                  </div>
-                }
-                getPlayerMeta={(player) => {
-                  const alreadyUsed = usedPlayerIds.has(player.id);
-                  return {
-                    disabled: alreadyUsed,
-                    badgeLabel: alreadyUsed
-                      ? lang === 'pl'
-                        ? 'Użyty'
-                        : 'Used'
-                      : lang === 'pl'
-                      ? 'Wybierz'
-                      : 'Pick',
-                    badgeTone: alreadyUsed ? 'muted' : 'accent',
-                  };
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </dialog>
-    </div>
+    </GameArena>
   );
 });
 

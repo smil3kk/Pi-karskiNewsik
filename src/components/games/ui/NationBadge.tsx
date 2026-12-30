@@ -16,7 +16,7 @@ export interface NationBadgeProps {
   showLabel?: boolean;
   labelMode?: 'name' | 'code';
   lang?: 'pl' | 'en';
-  variant?: 'circle' | 'shield';
+  variant?: 'circle' | 'shield' | 'rect';
   className?: string;
 }
 
@@ -27,11 +27,25 @@ const SIZE_CLASSES: Record<NationBadgeSize, string> = {
   lg: 'w-11 h-11',
 };
 
+const RECT_SIZE_CLASSES: Record<NationBadgeSize, string> = {
+  xs: 'w-5 h-3.5',
+  sm: 'w-7 h-5',
+  md: 'w-11 h-7',
+  lg: 'w-14 h-9 sm:w-[74px] sm:h-[48px]',
+};
+
 const PIXEL_DIMS: Record<NationBadgeSize, number> = {
   xs: 16,
   sm: 24,
   md: 32,
   lg: 44,
+};
+
+const RECT_PIXEL_DIMS: Record<NationBadgeSize, { w: number; h: number }> = {
+  xs: { w: 20, h: 14 },
+  sm: { w: 28, h: 20 },
+  md: { w: 44, h: 28 },
+  lg: { w: 74, h: 48 },
 };
 
 const FALLBACK_TEXT_CLASSES: Record<NationBadgeSize, string> = {
@@ -70,8 +84,10 @@ export const NationBadge: React.FC<NationBadgeProps> = ({
     setImgFailed(hasAssetUrlFailed(visual.src1x));
   }, [visual.src1x]);
 
-  const sizeClass = SIZE_CLASSES[size];
-  const dim = PIXEL_DIMS[size];
+  const isRect = variant === 'rect';
+  const sizeClass = isRect ? RECT_SIZE_CLASSES[size] : SIZE_CLASSES[size];
+  const imgWidth = isRect ? RECT_PIXEL_DIMS[size].w : PIXEL_DIMS[size];
+  const imgHeight = isRect ? RECT_PIXEL_DIMS[size].h : PIXEL_DIMS[size];
   const labelText =
     labelMode === 'code'
       ? visual.code
@@ -80,25 +96,32 @@ export const NationBadge: React.FC<NationBadgeProps> = ({
         : visual.nameEn;
 
   const shapeClass =
-    variant === 'shield'
-      ? 'rounded-t-[4px] rounded-b-[45%]'
-      : 'rounded-full';
+    variant === 'rect'
+      ? 'rounded-[6px]'
+      : variant === 'shield'
+        ? 'rounded-t-[4px] rounded-b-[45%]'
+        : 'rounded-full';
 
   const canShowImg = Boolean(visual.src1x && !imgFailed);
+  const activeSrc = isRect && size === 'lg' ? visual.src2x ?? visual.src1x : visual.src1x;
 
-  const flagNode = canShowImg && visual.src1x ? (
+  const flagNode = canShowImg && activeSrc ? (
     <span
       data-testid="nation-badge-img"
       data-nation-code={visual.code}
-      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden select-none ring-1 ring-black/15 dark:ring-white/22 shadow-[0_1px_2px_rgba(0,0,0,0.25)] ${shapeClass} ${sizeClass}`}
+      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden select-none ring-1 ring-black/15 dark:ring-white/25 shadow-[0_3px_10px_rgba(0,0,0,0.32)] ${shapeClass} ${sizeClass}`}
       title={lang === 'pl' ? visual.namePl : visual.nameEn}
     >
       <img
-        src={visual.src1x}
-        srcSet={visual.src2x ? `${visual.src1x} 1x, ${visual.src2x} 2x` : undefined}
+        src={activeSrc}
+        srcSet={
+          !isRect && visual.src2x
+            ? `${visual.src1x} 1x, ${visual.src2x} 2x`
+            : undefined
+        }
         alt={showLabel ? '' : lang === 'pl' ? visual.namePl : visual.nameEn}
-        width={dim}
-        height={dim}
+        width={imgWidth}
+        height={imgHeight}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
@@ -106,7 +129,7 @@ export const NationBadge: React.FC<NationBadgeProps> = ({
           markAssetUrlFailed(visual.src1x);
           setImgFailed(true);
         }}
-        className="w-full h-full object-cover scale-[1.08]"
+        className={isRect ? 'w-full h-full object-cover' : 'w-full h-full object-cover scale-[1.08]'}
       />
     </span>
   ) : (

@@ -109,6 +109,8 @@ export interface PlayerSearchInputProps {
   hideSpoilers?: boolean;
   /** Optional subtle position pill in spoiler-free mode (e.g. Easy difficulty). */
   showPositionHint?: boolean;
+  /** When true in 'popover' mode, floats the dropdown over content below with zero layout shift. */
+  floatingDropdown?: boolean;
   /** Extra classes on outer wrapper */
   className?: string;
   disabled?: boolean;
@@ -232,6 +234,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
   labelTrailing,
   hideSpoilers = true,
   showPositionHint = false,
+  floatingDropdown = false,
   className = '',
   disabled = false,
 }) => {
@@ -562,7 +565,10 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
   };
 
   return (
-    <div ref={containerRef} className={`relative space-y-2 ${className}`}>
+    <div
+      ref={containerRef}
+      className={`relative ${label || labelTrailing ? 'space-y-2' : ''} ${className}`}
+    >
       {(label || labelTrailing) && (
         <div
           className={
@@ -690,7 +696,9 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           className={
             dropdownMode === 'inline'
               ? 'overflow-y-auto space-y-1.5 min-h-[210px] max-h-[46dvh] overscroll-contain pt-1'
-              : 'rounded-xl p-1.5 bg-white dark:bg-[#10182C] border border-slate-200 dark:border-white/[0.14] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.65)] space-y-1 max-h-72 overflow-y-auto overscroll-contain'
+              : floatingDropdown
+                ? 'absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl p-1.5 bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-cyan-400/30 shadow-[0_24px_60px_-14px_rgba(2,8,23,0.85)] space-y-1 max-h-72 overflow-y-auto overscroll-contain'
+                : 'mt-2 rounded-xl p-1.5 bg-white dark:bg-[#10182C] border border-slate-200 dark:border-white/[0.14] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.65)] space-y-1 max-h-72 overflow-y-auto overscroll-contain'
           }
         >
           {renderOptionsList()}

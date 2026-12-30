@@ -27,6 +27,7 @@ export {
   type LeagueBadgeSize,
 } from './LeagueBadge';
 export { DifficultySelector, type DifficultySelectorProps } from './DifficultySelector';
+export { ShareResultBar, type ShareResultBarProps } from './ShareResultBar';
 export { ConfettiBurst } from './ConfettiBurst';
 export {
   PlayerSearchInput,
