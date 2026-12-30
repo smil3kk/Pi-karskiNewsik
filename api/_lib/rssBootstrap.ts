@@ -7,7 +7,12 @@ import {
   isHighQualityArticle,
   isStrictlyMensFootball,
 } from './newsFilter.js';
-import { isSafeExternalUrl, safeFetchBuffer } from './ssrfGuard.js';
+import {
+  assertSafeExternalUrl,
+  isSafeExternalUrl,
+  safeFetchBuffer,
+  safeFetchText,
+} from './ssrfGuard.js';
 import { ensurePolish, ensurePolishBatch, isClearlyPolish, truncateWords } from './translatePl.js';
 
 export const ALLOWED_RSS_HOSTS = new Set([
@@ -163,23 +168,26 @@ function parsePubDateIso(rawItem: string): string {
   return new Date().toISOString();
 }
 
+const RSS_RELAY_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+
 export async function handleRssRelay(rawUrl: string, force = false): Promise<{
   status: number;
   payload: { ok: boolean; xml?: string; rss2jsonItems?: unknown[]; error?: string };
 }> {
   const trimmed = (rawUrl || '').trim();
-  if (!trimmed || !isSafeExternalUrl(trimmed)) {
+  if (!trimmed) {
     return { status: 400, payload: { ok: false, error: 'Unsupported RSS URL' } };
   }
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    const safe = await assertSafeExternalUrl(trimmed);
+    parsed = safe.url;
   } catch {
-    return { status: 400, payload: { ok: false, error: 'Invalid RSS URL' } };
+    return { status: 400, payload: { ok: false, error: 'Unsupported RSS URL' } };
   }
 
-  if (parsed.protocol !== 'https:' || !ALLOWED_RSS_HOSTS.has(parsed.hostname)) {
+  if (parsed.protocol !== 'https:' || !ALLOWED_RSS_HOSTS.has(parsed.hostname.toLowerCase())) {
     return { status: 400, payload: { ok: false, error: 'Unsupported RSS host' } };
   }
 
@@ -213,43 +221,43 @@ export async function handleRssRelay(rawUrl: string, force = false): Promise<{
       return { status: 200, payload };
     };
 
-    // 1. Direct XML fetch first (strict <= 3200ms)
+    // 1. Direct XML fetch first via DNS-verified manual-redirect SSRF guard (strict <= 3200ms)
     try {
       const directBudget = Math.min(3200, remainingBudget());
       if (directBudget >= 500) {
-        const r = await fetch(targetUrl, {
-          signal: AbortSignal.timeout(directBudget),
-          redirect: 'follow',
+        const fetched = await safeFetchText(targetUrl, {
+          timeoutMs: directBudget,
+          maxBytes: RSS_RELAY_MAX_BYTES,
           headers: {
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
             Accept: 'application/rss+xml, application/xml, text/xml, */*',
           },
         });
-        if (r.ok) {
-          const xml = await r.text();
-          if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-            return saveAndReturn({ ok: true, xml });
-          }
+        if (fetched && /<item[\s>]|<entry[\s>]/i.test(fetched.text)) {
+          return saveAndReturn({ ok: true, xml: fetched.text });
         }
       }
     } catch {
       // Fall through to backup proxy
     }
 
-    // 2. Fallback: free allorigins XML proxy within remaining <= 3500ms budget
+    // 2. Fallback: free allorigins XML proxy via DNS-verified manual-redirect SSRF guard
     const fallbackBudget = Math.min(2500, remainingBudget());
     if (fallbackBudget >= 700) {
       try {
-        const r = await fetch(
+        const fetched = await safeFetchText(
           `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-          { signal: AbortSignal.timeout(fallbackBudget) }
-        );
-        if (r.ok) {
-          const xml = await r.text();
-          if (/<item[\s>]|<entry[\s>]/i.test(xml)) {
-            return saveAndReturn({ ok: true, xml });
+          {
+            timeoutMs: fallbackBudget,
+            maxBytes: RSS_RELAY_MAX_BYTES,
+            headers: {
+              Accept: 'application/rss+xml, application/xml, text/xml, */*',
+            },
           }
+        );
+        if (fetched && /<item[\s>]|<entry[\s>]/i.test(fetched.text)) {
+          return saveAndReturn({ ok: true, xml: fetched.text });
         }
       } catch {
         // Skip failing feed
@@ -420,16 +428,16 @@ export async function handleBootstrapFeed(force = false): Promise<BootstrapPaylo
 
     const rssPromise = Promise.allSettled(
       BOOTSTRAP_RSS_SOURCES.map(async (source) => {
-        const r = await fetch(source.url, {
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-          redirect: 'follow',
+        const fetched = await safeFetchText(source.url, {
+          timeoutMs: TIMEOUT_MS,
+          maxBytes: RSS_RELAY_MAX_BYTES,
           headers: {
             'User-Agent': 'VeloGoalBot/1.0 (+https://velogoal.vercel.app)',
             Accept: 'application/rss+xml, application/xml, text/xml, */*',
           },
         });
-        if (!r.ok) return [] as BootstrapStoryItem[];
-        const xml = await r.text();
+        if (!fetched) return [] as BootstrapStoryItem[];
+        const xml = fetched.text;
         const rawItems =
           xml.match(/<item\b[\s\S]*?<\/item>/gi) ||
           xml.match(/<entry\b[\s\S]*?<\/entry>/gi) ||

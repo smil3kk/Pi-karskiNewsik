@@ -21,7 +21,7 @@ interface ApiRequest {
 interface ApiResponse {
   status: (code: number) => ApiResponse;
   json: (payload: unknown) => void;
-  setHeader: (name: string, value: string) => void;
+  setHeader: (name: string, value: string | string[]) => void;
   end: () => void;
 }
 
@@ -73,10 +73,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const limit = checkLoginRateLimit(req);
+    const limit = await checkLoginRateLimit(req);
     if (!limit.allowed) {
       if (limit.retryAfterSec) {
         res.setHeader('Retry-After', String(limit.retryAfterSec));
+      }
+      if (limit.setCookie) {
+        res.setHeader('Set-Cookie', limit.setCookie);
       }
       res.status(429).json({
         ok: false,
@@ -98,7 +101,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     if (!check.valid) {
-      recordFailedLoginAttempt(req);
+      const penalty = await recordFailedLoginAttempt(req);
+      if (penalty.setCookie) {
+        res.setHeader('Set-Cookie', penalty.setCookie);
+      }
+      if (penalty.retryAfterSec) {
+        res.setHeader('Retry-After', String(penalty.retryAfterSec));
+      }
       res.status(401).json({
         ok: false,
         error: 'Nieprawidłowe hasło.',
@@ -106,7 +115,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    clearFailedLoginAttempts(req);
+    const { clearCookie } = await clearFailedLoginAttempts(req);
     const token = createAdminSessionToken();
     if (!token) {
       res.status(503).json({
@@ -116,7 +125,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    res.setHeader('Set-Cookie', buildAdminSessionCookie(token));
+    res.setHeader('Set-Cookie', [buildAdminSessionCookie(token), clearCookie]);
     res.status(200).json({ ok: true });
     return;
   }

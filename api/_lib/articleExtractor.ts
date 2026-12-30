@@ -1,5 +1,5 @@
 import { stripAllHtml } from './htmlSanitizer.js';
-import { isSafeExternalUrl, safeFetchBuffer } from './ssrfGuard.js';
+import { assertSafeExternalUrl, safeFetchBuffer } from './ssrfGuard.js';
 import {
   ensurePolishBatch,
   isClearlyPolish,
@@ -871,7 +871,7 @@ export async function handleArticleExtract(
   const force = Boolean(options?.force);
   const trimmedUrl = (rawUrl || '').trim();
 
-  if (!trimmedUrl || !isSafeExternalUrl(trimmedUrl)) {
+  if (!trimmedUrl) {
     return {
       status: 400,
       payload: {
@@ -885,7 +885,25 @@ export async function handleArticleExtract(
     };
   }
 
-  const cacheKey = `${trimmedUrl}::${targetLang}`;
+  let validatedUrl: string;
+  try {
+    const safe = await assertSafeExternalUrl(trimmedUrl);
+    validatedUrl = safe.url.toString();
+  } catch {
+    return {
+      status: 400,
+      payload: {
+        ok: false,
+        url: trimmedUrl,
+        paragraphs: [],
+        subheadings: [],
+        blocks: [],
+        error: 'Invalid or disallowed article URL',
+      },
+    };
+  }
+
+  const cacheKey = `${validatedUrl}::${targetLang}`;
   if (!force) {
     const cached = readArticleCache(cacheKey);
     if (cached) {
@@ -902,7 +920,7 @@ export async function handleArticleExtract(
   }
 
   const task = (async (): Promise<{ status: number; payload: ArticleExtractApiPayload }> => {
-    const fetched = await safeFetchBuffer(trimmedUrl, {
+    const fetched = await safeFetchBuffer(validatedUrl, {
       timeoutMs: ARTICLE_FETCH_TIMEOUT_MS,
       maxBytes: ARTICLE_MAX_BYTES,
       expectImage: false,
