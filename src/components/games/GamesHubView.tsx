@@ -19,6 +19,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Rocket,
   Route,
   Share2,
   Sparkles,
@@ -75,7 +76,7 @@ const FootballSprintGame = lazy(() =>
   import('./FootballSprintGame').then((m) => ({ default: m.FootballSprintGame }))
 );
 
-// Lazy-loaded 7 new game modules — keeps gamesExtendedData.ts strictly outside homepage & hub bundles
+// Lazy-loaded 8 new & exclusive game modules — keeps gamesExtendedData.ts & gamesPlayers.ts strictly outside homepage & hub bundles
 const Top10Game = lazy(() => import('./Top10Game'));
 const LegacyGame = lazy(() => import('./LegacyGame'));
 const LinkGame = lazy(() => import('./LinkGame'));
@@ -83,6 +84,7 @@ const SquadSliceGame = lazy(() => import('./SquadSliceGame'));
 const TacticalIQGame = lazy(() => import('./TacticalIQGame'));
 const MemoryXIGame = lazy(() => import('./MemoryXIGame'));
 const StadiumDetectiveGame = lazy(() => import('./StadiumDetectiveGame'));
+const VeloMillionGame = lazy(() => import('./VeloMillionGame'));
 
 export interface GamesHubViewProps {
   lang: Language;
@@ -102,6 +104,7 @@ interface GameCardDefinition {
   tagPl: string;
   tagEn: string;
   isExclusive?: boolean;
+  isNew?: boolean;
   isComingSoon?: boolean;
   icon: typeof Grid3X3;
   accentHex: string;
@@ -372,6 +375,23 @@ const GAME_CATALOG: readonly GameCardDefinition[] = [
     accentBgClass: 'bg-[#34D399]/14 dark:bg-[#34D399]/16',
     accentBorderClass: 'border-[#34D399]/30',
     accentTextClass: 'text-[#059669] dark:text-[#34D399]',
+  },
+  {
+    id: 'velomillion',
+    section: 'exclusives',
+    titlePl: 'VeloMillion — Strzał Rzadkości',
+    titleEn: 'VeloMillion — Rarity Kick',
+    subtitlePl: '5 strzałów na czas — im rzadszy piłkarz, tym wyżej leci piłka (do €150m!)',
+    subtitleEn: '5 timed kicks — the rarer the footballer, the higher the ball rockets (up to €150m!)',
+    tagPl: 'Arcade €M',
+    tagEn: 'Arcade €M',
+    isExclusive: true,
+    isNew: true,
+    icon: Rocket,
+    accentHex: '#FBBF24',
+    accentBgClass: 'bg-amber-400/16 dark:bg-amber-400/18',
+    accentBorderClass: 'border-amber-400/40',
+    accentTextClass: 'text-amber-700 dark:text-amber-300',
   },
 ] as const;
 
@@ -713,6 +733,18 @@ export const GamesHubView = memo(function GamesHubView({
           {activeGame.id === 'stadium_detective' && (
             <StadiumDetectiveGame
               key={`stadium_detective:${todayKey}:${difficulty}`}
+              lang={lang}
+              todayKey={todayKey}
+              difficulty={difficulty}
+              onDifficultyChange={handleDifficultyChange}
+              onNotify={onNotify}
+              onStatsUpdated={handleRefreshStats}
+              onBack={handleBackToHub}
+            />
+          )}
+          {activeGame.id === 'velomillion' && (
+            <VeloMillionGame
+              key={`velomillion:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -1165,7 +1197,15 @@ export const GamesHubView = memo(function GamesHubView({
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/90 text-[10px] font-bold tracking-wide uppercase">
                               {lang === 'pl' ? game.tagPl : game.tagEn}
                             </span>
-                            {game.isExclusive && (
+                            {game.isNew && (
+                              <span
+                                data-testid={`game-new-pill-${game.id}`}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-cyan-300 border border-white/60 text-slate-950 text-[9.5px] font-black tracking-wide uppercase shadow-[0_2px_14px_-2px_rgba(251,191,36,0.9)]"
+                              >
+                                {lang === 'pl' ? '⭐ NOWOŚĆ' : '⭐ NEW'}
+                              </span>
+                            )}
+                            {game.isExclusive && !game.isNew && (
                               <span
                                 data-testid={`game-exclusive-pill-${game.id}`}
                                 className="inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-r from-violet-600/85 via-fuchsia-600/80 to-amber-500/85 backdrop-blur-md border border-amber-300/60 text-white text-[9.5px] font-extrabold tracking-wide uppercase shadow-[0_2px_12px_-2px_rgba(168,85,247,0.8)]"
@@ -1228,17 +1268,21 @@ export const GamesHubView = memo(function GamesHubView({
                         {lifetime.played > 0 && (
                           <div className="pt-1.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-2">
                             <p className="font-mono-num text-[11px] font-medium text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                              {game.id === 'higher_lower' || game.id === 'sprint'
+                              {game.id === 'velomillion'
                                 ? lang === 'pl'
-                                  ? `Rekord: ${lifetime.bestScore} pkt · Gier: ${lifetime.played}`
-                                  : `Best: ${lifetime.bestScore} pts · Played: ${lifetime.played}`
-                                : lang === 'pl'
-                                ? `Wygrane: ${lifetime.wins}/${lifetime.played}${
-                                    lifetime.bestScore > 0 ? ` · Rekord: ${lifetime.bestScore}` : ''
-                                  }`
-                                : `Wins: ${lifetime.wins}/${lifetime.played}${
-                                    lifetime.bestScore > 0 ? ` · Best: ${lifetime.bestScore}` : ''
-                                  }`}
+                                  ? `Rekord: €${lifetime.bestScore}m · Gier: ${lifetime.played}`
+                                  : `Best: €${lifetime.bestScore}m · Played: ${lifetime.played}`
+                                : game.id === 'higher_lower' || game.id === 'sprint'
+                                  ? lang === 'pl'
+                                    ? `Rekord: ${lifetime.bestScore} pkt · Gier: ${lifetime.played}`
+                                    : `Best: ${lifetime.bestScore} pts · Played: ${lifetime.played}`
+                                  : lang === 'pl'
+                                    ? `Wygrane: ${lifetime.wins}/${lifetime.played}${
+                                        lifetime.bestScore > 0 ? ` · Rekord: ${lifetime.bestScore}` : ''
+                                      }`
+                                    : `Wins: ${lifetime.wins}/${lifetime.played}${
+                                        lifetime.bestScore > 0 ? ` · Best: ${lifetime.bestScore}` : ''
+                                      }`}
                             </p>
                           </div>
                         )}

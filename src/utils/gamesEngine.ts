@@ -223,7 +223,8 @@ export type GameId =
   | 'squad_slice'
   | 'tactical_iq'
   | 'memory_xi'
-  | 'stadium_detective';
+  | 'stadium_detective'
+  | 'velomillion';
 
 export const CLASSIC_GAME_IDS: readonly GameId[] = [
   'grid',
@@ -245,6 +246,7 @@ export const EXCLUSIVE_GAME_IDS: readonly GameId[] = [
   'tactical_iq',
   'memory_xi',
   'stadium_detective',
+  'velomillion',
 ] as const;
 
 export const ALL_GAME_IDS: readonly GameId[] = [
@@ -536,6 +538,7 @@ function createEmptyPerGame(): Record<GameId, PerGameLifetimeStats> {
     tactical_iq: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
     memory_xi: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
     stadium_detective: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
+    velomillion: { played: 0, wins: 0, bestScore: 0, lastPlayedDate: null },
   };
 }
 
@@ -893,6 +896,7 @@ export function buildDailyHubShareText(
     tactical_iq: { pl: 'Tactical IQ', en: 'Tactical IQ' },
     memory_xi: { pl: 'Memory XI', en: 'Memory XI' },
     stadium_detective: { pl: 'Stadium Detective', en: 'Stadium Detective' },
+    velomillion: { pl: 'VeloMillion', en: 'VeloMillion' },
   };
 
   const visibleGameIds = ALL_GAME_IDS.filter(
@@ -904,6 +908,10 @@ export function buildDailyHubShareText(
     const name = lang === 'pl' ? labels[gid].pl : labels[gid].en;
     if (!rec) return `⬜ ${name}`;
     const icon = rec.won ? '✅' : '☑️';
+    if (gid === 'velomillion') {
+      const val = rec.score ?? 0;
+      return `${icon} ${name}: €${val}m`;
+    }
     if (gid === 'higher_lower' || gid === 'sprint') {
       const pts = rec.score ?? 0;
       return `${icon} ${name}: ${pts} ${lang === 'pl' ? 'pkt' : 'pts'}`;

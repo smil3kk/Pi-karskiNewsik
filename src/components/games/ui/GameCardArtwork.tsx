@@ -629,6 +629,100 @@ export const GameCardArtwork = memo(function GameCardArtwork({
             <line x1="179" y1="57" x2="195" y2="73" stroke="#6EE7B7" strokeWidth="3.8" strokeLinecap="round" />
           </g>
         );
+
+      case 'velomillion':
+        // Vibrant arcade stadium pitch + white goal + glowing rocket ball arc into starry cosmos + €30m badge
+        return (
+          <g>
+            {/* Starry cosmos top sky */}
+            {[
+              [42, 16, 1.2],
+              [78, 12, 1.5],
+              [122, 18, 1.1],
+              [164, 11, 1.7],
+              [216, 15, 1.4],
+              [248, 24, 1.2],
+            ].map(([sx, sy, sr], idx) => (
+              <circle
+                key={`vm-s-${idx}`}
+                cx={sx}
+                cy={sy}
+                r={sr}
+                fill={idx % 2 === 0 ? '#E9D5FF' : '#7DD3FC'}
+                fillOpacity="0.85"
+              />
+            ))}
+            {/* Striped lush emerald pitch */}
+            <rect x="0" y="64" width="280" height="28" fill="#15803D" fillOpacity="0.72" />
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <rect
+                key={`vm-p-${i}`}
+                x={i * 48}
+                y="64"
+                width="24"
+                height="28"
+                fill="#22C55E"
+                fillOpacity="0.28"
+              />
+            ))}
+            <line x1="0" y1="65" x2="280" y2="65" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1" />
+            {/* White goal post on right */}
+            <path
+              d="M 224 72 L 224 44 L 260 44 L 260 72"
+              fill="#FFFFFF"
+              fillOpacity="0.08"
+              stroke="#FFFFFF"
+              strokeOpacity="0.82"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Glowing parabolic rocket trail */}
+            <path
+              d="M 62 74 Q 112 18 184 22"
+              fill="none"
+              stroke={`url(#${goldId})`}
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 62 74 Q 112 18 184 22"
+              fill="none"
+              stroke="#38BDF8"
+              strokeOpacity="0.45"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            {/* Ball rocket aura & soccer ball at apex */}
+            <circle cx="184" cy="22" r="14" fill="#C084FC" fillOpacity="0.28" />
+            <circle cx="184" cy="22" r="7.5" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.2" />
+            <polygon points="184,18.5 187,20.8 185.8,24.4 182.2,24.4 181,20.8" fill="#0F172A" />
+            {/* Floating €30m Kosmos Pill */}
+            <rect
+              x="198"
+              y="12"
+              width="48"
+              height="19"
+              rx="9.5"
+              fill="#0F172A"
+              fillOpacity="0.88"
+              stroke="#FBBF24"
+              strokeOpacity="0.85"
+              strokeWidth="1.1"
+            />
+            <text
+              x="222"
+              y="22"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#FDE047"
+              fontSize="9.5"
+              fontWeight="900"
+            >
+              €30m
+            </text>
+          </g>
+        );
     }
   };
 

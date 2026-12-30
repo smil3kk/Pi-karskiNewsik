@@ -1090,11 +1090,11 @@ test('gamesExtendedData & 13-game gamesEngine satisfy all dataset minimums, BFS 
   const ext = await import('../data/gamesExtendedData.ts');
   const engine = await import('./gamesEngine.ts');
 
-  // 13-game engine structure
-  assert.equal(engine.ALL_GAME_IDS.length, 13);
+  // 14-game engine structure (6 classics + 4 new modes + 4 VeloGoal originals incl. VeloMillion)
+  assert.equal(engine.ALL_GAME_IDS.length, 14);
   assert.equal(engine.CLASSIC_GAME_IDS.length, 6);
   assert.equal(engine.NEW_CHALLENGE_GAME_IDS.length, 4);
-  assert.equal(engine.EXCLUSIVE_GAME_IDS.length, 3);
+  assert.equal(engine.EXCLUSIVE_GAME_IDS.length, 4);
 
   // Top10 Lists (>= 18)
   assert.ok(ext.TOP10_LISTS.length >= 18, `Expected >=18 Top10 lists, got ${ext.TOP10_LISTS.length}`);
@@ -3219,4 +3219,135 @@ test('v5-p04: SquadSlice 2025/26 dataset (>=36 clubs, >=12 distinct clubs per di
     );
   }
 });
+
+test('v5-p05: VeloMillion rarity kick engine (>=12 verified answers per prompt, 6 tiers €3m..€30m, 3 difficulties, lazy-chunk isolated, api <= 9)', async () => {
+  const vm = await import('../components/games/veloMillionEngine.ts');
+  const db = await import('../data/gamesPlayers.ts');
+  const engine = await import('./gamesEngine.ts');
+
+  // 1. Registered as Game #14 in gamesEngine
+  assert.equal(engine.ALL_GAME_IDS.length, 14);
+  assert.ok(engine.ALL_GAME_IDS.includes('velomillion'));
+  assert.ok(engine.EXCLUSIVE_GAME_IDS.includes('velomillion'));
+
+  // 2. Exact 6 rarity tiers (€3m, €6m, €10m, €15m, €20m, €30m) and max €150m
+  assert.equal(vm.VELOMILLION_TIERS.length, 6);
+  assert.deepEqual(
+    vm.VELOMILLION_TIERS.map((t) => t.valueMillions),
+    [3, 6, 10, 15, 20, 30]
+  );
+  assert.equal(vm.VELOMILLION_ROUNDS_COUNT, 5);
+  assert.equal(vm.VELOMILLION_MAX_MARKET_VALUE, 150);
+
+  // 3. 3-tier difficulty timers (Łatwy 35s, Średni 25s, Trudny 18s)
+  assert.equal(vm.getVeloMillionRoundSeconds('easy'), 35);
+  assert.equal(vm.getVeloMillionRoundSeconds('medium'), 25);
+  assert.equal(vm.getVeloMillionRoundSeconds('hard'), 18);
+  assert.ok(vm.getVeloMillionDayNumber('2026-12-30') >= 1);
+
+  // 4. Verify all 3 difficulty prompt banks & 15 daily seeds each
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const bank = vm.getVeloMillionPromptBank(diff);
+    assert.ok(bank.length >= 25, `Expected >=25 prompts for ${diff}, got ${bank.length}`);
+
+    for (const prompt of bank) {
+      assert.ok(
+        prompt.rankedValidPlayerIds.length >= 12,
+        `Prompt ${prompt.id} (${diff}) must have >=12 valid answers, got ${prompt.rankedValidPlayerIds.length}`
+      );
+      assert.ok(prompt.titlePl.trim().length > 4);
+      assert.ok(prompt.titleEn.trim().length > 4);
+
+      // Verify first and last ranked players directly against canonical playerMatchesCriterion
+      const topPlayer = db.GAMES_PLAYERS_BY_ID[prompt.rankedValidPlayerIds[0]];
+      const deepPlayer =
+        db.GAMES_PLAYERS_BY_ID[
+          prompt.rankedValidPlayerIds[prompt.rankedValidPlayerIds.length - 1]
+        ];
+      assert.ok(topPlayer && deepPlayer);
+      for (const crit of prompt.criteria) {
+        assert.equal(db.playerMatchesCriterion(topPlayer, crit), true);
+        assert.equal(db.playerMatchesCriterion(deepPlayer, crit), true);
+      }
+
+      const evalTop = vm.evaluateVeloMillionPick(prompt, topPlayer);
+      const evalDeep = vm.evaluateVeloMillionPick(prompt, deepPlayer);
+      assert.equal(evalTop.valid, true);
+      assert.equal(evalTop.valueMillions, 3);
+      assert.equal(evalTop.tier?.id, 'obvious');
+      assert.equal(evalDeep.valid, true);
+      assert.equal(evalDeep.valueMillions, 30);
+      assert.equal(evalDeep.tier?.id, 'cosmos');
+    }
+
+    // 15 daily seeds produce 5 distinct prompts deterministically
+    for (let d = 1; d <= 15; d += 1) {
+      const seed = `velogoal:velomillion:2026-12-${String(d).padStart(2, '0')}`;
+      const runA = vm.generateVeloMillionPrompts(seed, diff);
+      const runB = vm.generateVeloMillionPrompts(seed, diff);
+      assert.equal(runA.length, 5);
+      assert.deepEqual(
+        runA.map((p) => p.id),
+        runB.map((p) => p.id)
+      );
+      assert.equal(new Set(runA.map((p) => p.id)).size, 5);
+    }
+  }
+
+  // 5. Invalid pick evaluates cleanly to €0m with Polish & English reason
+  const samplePrompt = vm.generateVeloMillionPrompts('velogoal:velomillion:2026-12-30', 'medium')[0];
+  const validSet = new Set(samplePrompt.rankedValidPlayerIds);
+  const nonMatchingPlayer = db.GAMES_PLAYERS.find((p) => !validSet.has(p.id));
+  assert.ok(nonMatchingPlayer);
+  const missEval = vm.evaluateVeloMillionPick(samplePrompt, nonMatchingPlayer);
+  assert.equal(missEval.valid, false);
+  assert.equal(missEval.valueMillions, 0);
+  assert.ok((missEval.reasonPl?.length ?? 0) > 6);
+  assert.ok((missEval.reasonEn?.length ?? 0) > 6);
+
+  // 6. Share text formatting & daily stats persistence
+  const shareText = vm.buildVeloMillionShareText({
+    lang: 'pl',
+    dayNumber: 364,
+    mode: 'daily',
+    difficulty: 'medium',
+    totalMillions: 89,
+    outcomes: [
+      { roundIndex: 0, promptId: 'a', promptTitlePl: 'A', promptTitleEn: 'A', status: 'hit', playerId: 'p1', playerName: 'P1', tierId: 'cosmos', valueMillions: 30, secondsRemaining: 14 },
+      { roundIndex: 1, promptId: 'b', promptTitlePl: 'B', promptTitleEn: 'B', status: 'hit', playerId: 'p2', playerName: 'P2', tierId: 'connoisseur', valueMillions: 20, secondsRemaining: 11 },
+      { roundIndex: 2, promptId: 'c', promptTitlePl: 'C', promptTitleEn: 'C', status: 'hit', playerId: 'p3', playerName: 'P3', tierId: 'rare', valueMillions: 15, secondsRemaining: 9 },
+      { roundIndex: 3, promptId: 'd', promptTitlePl: 'D', promptTitleEn: 'D', status: 'hit', playerId: 'p4', playerName: 'P4', tierId: 'solid', valueMillions: 10, secondsRemaining: 8 },
+      { roundIndex: 4, promptId: 'e', promptTitlePl: 'E', promptTitleEn: 'E', status: 'miss', valueMillions: 0, secondsRemaining: 4 },
+    ],
+  });
+  assert.ok(shareText.includes('VELOMILLION'));
+  assert.ok(shareText.includes('€89m / €150m'));
+  assert.ok(shareText.includes('🟣🔵💚🟢❌'));
+  assert.ok(shareText.includes('velogoal.vercel.app'));
+
+  // 7. Strict lazy-chunk isolation & api/ <= 9 serverless function guard
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
+  const hubSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/GamesHubView.tsx'), 'utf8');
+  assert.equal(appSrc.includes('VeloMillionGame'), false, 'App.tsx must never import VeloMillionGame');
+  assert.equal(appSrc.includes('veloMillionEngine'), false, 'App.tsx must never import veloMillionEngine');
+  assert.equal(hubSrc.includes('veloMillionEngine'), false, 'GamesHubView must never eagerly import veloMillionEngine');
+  assert.ok(
+    hubSrc.includes("lazy(() => import('./VeloMillionGame'))"),
+    'GamesHubView must load VeloMillionGame strictly via React.lazy'
+  );
+
+  const apiFiles = fs
+    .readdirSync(path.join(repoRoot, 'api'), { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith('.ts') && !d.name.startsWith('_'));
+  const cronDir = path.join(repoRoot, 'api/cron');
+  const cronFiles = fs.existsSync(cronDir)
+    ? fs.readdirSync(cronDir).filter((f) => f.endsWith('.ts'))
+    : [];
+  assert.ok(
+    apiFiles.length + cronFiles.length <= 9,
+    `api/ non-_lib serverless files must stay <= 9, got ${apiFiles.length + cronFiles.length}`
+  );
+});
+
 
