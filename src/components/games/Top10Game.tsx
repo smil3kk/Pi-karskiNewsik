@@ -8,19 +8,14 @@ import {
 } from 'react';
 import { motion } from 'motion/react';
 import {
-  Calendar,
   Check,
   Flag,
   Heart,
   Infinity as InfinityIcon,
   Lightbulb,
-  ListOrdered,
-  RotateCcw,
-  Share2,
+  Lock,
   Shield,
   Shuffle,
-  Sparkles,
-  Trophy,
   X,
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
@@ -31,8 +26,8 @@ import {
   type GamePlayer,
 } from '../../data/gamesPlayers';
 import {
+  getTop10ListsByDifficulty,
   TOP10_LISTS,
-  type Top10Category,
   type Top10Entry,
   type Top10List,
 } from '../../data/gamesExtendedData';
@@ -43,15 +38,19 @@ import {
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  writeGameDifficulty,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import {
   ConfettiBurst,
+  DifficultySelector,
+  GameArena,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
+  ShareResultBar,
   type CustomPlayerSearchItem,
 } from './ui';
 
@@ -121,32 +120,40 @@ interface GuessFeedbackBanner {
 function getTop10DifficultyConfig(difficulty: GameDifficulty = 'medium'): {
   maxLives: number;
   maxHints: number;
-  defaultShowFlags: boolean;
+  showStatsBeforeReveal: boolean;
+  showTextClueOnHint: boolean;
 } {
   if (difficulty === 'easy') {
-    return { maxLives: 5, maxHints: 3, defaultShowFlags: true };
+    return {
+      maxLives: 5,
+      maxHints: 3,
+      showStatsBeforeReveal: true,
+      showTextClueOnHint: true,
+    };
   }
   if (difficulty === 'hard') {
-    return { maxLives: 2, maxHints: 0, defaultShowFlags: false };
+    return {
+      maxLives: 3,
+      maxHints: 1,
+      showStatsBeforeReveal: false,
+      showTextClueOnHint: false,
+    };
   }
-  return { maxLives: 4, maxHints: 2, defaultShowFlags: true };
+  return {
+    maxLives: 4,
+    maxHints: 2,
+    showStatsBeforeReveal: true,
+    showTextClueOnHint: true,
+  };
 }
 
 function getDailyTop10StorageKey(difficulty: GameDifficulty): string {
-  return difficulty === 'medium'
-    ? 'vg_games_top10_daily_v1'
-    : `vg_games_top10_daily_v1_${difficulty}`;
+  return `vg_games_top10_daily_v2_${difficulty}`;
 }
 
-const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_top10_played_v1';
-
-const CATEGORY_LABELS: Record<Top10Category, { pl: string; en: string }> = {
-  ucl: { pl: 'Liga Mistrzów', en: 'Champions League' },
-  poland: { pl: 'Polska', en: 'Poland' },
-  leagues: { pl: 'Ligi Top 5', en: 'Top Leagues' },
-  world_cup: { pl: 'Reprezentacje / MŚ', en: 'Internationals' },
-  awards: { pl: 'Nagrody', en: 'Awards' },
-};
+function getPlayedUnlimitedStorageKey(difficulty: GameDifficulty): string {
+  return `vg_games_top10_played_v2_${difficulty}`;
+}
 
 function collapseDoubleLetters(str: string): string {
   return str.replace(/([a-z0-9])\1+/g, '$1');
@@ -160,40 +167,35 @@ function formatDateDots(dateKey: string): string {
   return dateKey;
 }
 
-function getMaskedFirstLetter(playerName: string): string {
-  return getPlayerSurnameHint(playerName);
-}
-
 function pickDailyTop10List(
   todayKey: string,
   difficulty: GameDifficulty = 'medium'
 ): Top10List {
-  const seed =
-    difficulty === 'medium'
-      ? `${todayKey}:top10`
-      : `${todayKey}:top10:${difficulty}`;
-  const rng = seededRandom(seed);
-  const index = Math.floor(rng() * TOP10_LISTS.length);
-  return TOP10_LISTS[index] ?? TOP10_LISTS[0];
+  const pool = getTop10ListsByDifficulty(difficulty);
+  const rng = seededRandom(`${todayKey}:top10:${difficulty}`);
+  const index = Math.floor(rng() * pool.length);
+  return pool[index] ?? pool[0] ?? TOP10_LISTS[0];
 }
 
-function readPlayedUnlimitedIds(): string[] {
-  const raw = safeGetJson<unknown>(PLAYED_UNLIMITED_STORAGE_KEY, []);
+function readPlayedUnlimitedIds(difficulty: GameDifficulty): string[] {
+  const raw = safeGetJson<unknown>(getPlayedUnlimitedStorageKey(difficulty), []);
   if (!Array.isArray(raw)) return [];
-  const validIds = new Set(TOP10_LISTS.map((l) => l.id));
+  const validIds = new Set(getTop10ListsByDifficulty(difficulty).map((l) => l.id));
   return raw.filter((id): id is string => typeof id === 'string' && validIds.has(id));
 }
 
-function savePlayedUnlimitedIds(ids: string[]): void {
-  safeSetJson(PLAYED_UNLIMITED_STORAGE_KEY, Array.from(new Set(ids)));
+function savePlayedUnlimitedIds(difficulty: GameDifficulty, ids: string[]): void {
+  safeSetJson(getPlayedUnlimitedStorageKey(difficulty), Array.from(new Set(ids)));
 }
 
 function pickRandomUnplayedList(
+  difficulty: GameDifficulty,
   excludeListId: string | null,
   playedIds: string[]
 ): { list: Top10List; resetHistory: boolean } {
+  const pool = getTop10ListsByDifficulty(difficulty);
   const playedSet = new Set(playedIds);
-  const unplayed = TOP10_LISTS.filter(
+  const unplayed = pool.filter(
     (item) => !playedSet.has(item.id) && item.id !== excludeListId
   );
 
@@ -202,9 +204,9 @@ function pickRandomUnplayedList(
     return { list: picked, resetHistory: false };
   }
 
-  const fallbackPool = TOP10_LISTS.filter((item) => item.id !== excludeListId);
-  const pool = fallbackPool.length > 0 ? fallbackPool : TOP10_LISTS;
-  const picked = pool[Math.floor(Math.random() * pool.length)] ?? TOP10_LISTS[0];
+  const fallbackPool = pool.filter((item) => item.id !== excludeListId);
+  const activePool = fallbackPool.length > 0 ? fallbackPool : pool;
+  const picked = activePool[Math.floor(Math.random() * activePool.length)] ?? pool[0];
   return { list: picked, resetHistory: true };
 }
 
@@ -226,7 +228,8 @@ function readPersistedDailyTop10(
     ? Array.from(
         new Set(
           raw.guessedRanks.filter(
-            (r): r is number => typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 10
+            (r): r is number =>
+              typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 10
           )
         )
       )
@@ -236,7 +239,8 @@ function readPersistedDailyTop10(
     ? Array.from(
         new Set(
           raw.hintedRanks.filter(
-            (r): r is number => typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 10
+            (r): r is number =>
+              typeof r === 'number' && Number.isInteger(r) && r >= 1 && r <= 10
           )
         )
       ).slice(0, maxHints)
@@ -268,8 +272,8 @@ function readPersistedDailyTop10(
 let cachedTop10Catalog: AutocompleteCandidate[] | null = null;
 
 /**
- * Builds a global, non-spoiling autocomplete index combining every unique
- * legend across all 20 TOP10_LISTS (to complement GAMES_PLAYERS via searchPlayers).
+ * Builds a global, spoiler-free autocomplete index combining every unique
+ * legend across all TOP10_LISTS with GAMES_PLAYERS.
  */
 function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
   if (cachedTop10Catalog) return cachedTop10Catalog;
@@ -323,7 +327,6 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
     });
   };
 
-  // Seed with GAMES_PLAYERS first so modern stars keep rich metadata
   for (const player of GAMES_PLAYERS) {
     addCandidate(
       player.id,
@@ -332,7 +335,9 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
       player.aliases,
       `${player.nationality.namePl} · ${player.currentLeague}`,
       `${player.nationality.nameEn} · ${player.currentLeague}`,
-      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40,
+      player.careerGoalsApprox +
+        player.intlCapsApprox * 2 +
+        player.trophies.length * 40,
       {
         player,
         primaryClub: player.primaryClub,
@@ -341,16 +346,16 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
     );
   }
 
-  // Merge all unique players across all 20 Top 10 lists so historical legends are always searchable
   for (const list of TOP10_LISTS) {
     for (const entry of list.entries) {
       const norm = normalizePlayerQuery(entry.playerName);
-      // Also attach aliases to any GAMES_PLAYERS entry matched by alias (e.g. Shevchenko / Szewczenko)
       let matchedExistingKey: string | null = null;
       if (byNormName.has(norm)) {
         matchedExistingKey = norm;
       } else {
-        const entryAliasNorms = entry.aliases.map(normalizePlayerQuery).filter(Boolean);
+        const entryAliasNorms = entry.aliases
+          .map(normalizePlayerQuery)
+          .filter(Boolean);
         for (const [k, existing] of byNormName.entries()) {
           if (entryAliasNorms.includes(k) || existing.aliasesNorm.includes(norm)) {
             matchedExistingKey = k;
@@ -397,7 +402,10 @@ function getTop10SupplementalCatalog(): AutocompleteCandidate[] {
   return cachedTop10Catalog;
 }
 
-function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[] {
+function searchTop10Candidates(
+  query: string,
+  limit = 7
+): AutocompleteCandidate[] {
   const normQuery = normalizePlayerQuery(query);
   if (!normQuery) return [];
 
@@ -405,9 +413,11 @@ function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[
   const queryTokens = normQuery.split(' ').filter(Boolean);
   const catalog = getTop10SupplementalCatalog();
 
-  const scoreMap = new Map<string, { candidate: AutocompleteCandidate; score: number }>();
+  const scoreMap = new Map<
+    string,
+    { candidate: AutocompleteCandidate; score: number }
+  >();
 
-  // 1. Primary fast search via shared searchPlayers (handles typos & prominence)
   const coreMatches: GamePlayer[] = searchPlayers(query, limit + 3);
   coreMatches.forEach((player, idx) => {
     const norm = normalizePlayerQuery(player.name);
@@ -419,7 +429,9 @@ function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[
       flag: player.nationality.flag,
       metaPl: `${player.nationality.namePl} · ${player.currentLeague}`,
       metaEn: `${player.nationality.nameEn} · ${player.currentLeague}`,
-      aliasesNorm: Array.from(new Set([norm, ...player.aliases.map(normalizePlayerQuery)])),
+      aliasesNorm: Array.from(
+        new Set([norm, ...player.aliases.map(normalizePlayerQuery)])
+      ),
       tokens: norm.split(' ').filter(Boolean),
       collapsedTokens: norm.split(' ').filter(Boolean).map(collapseDoubleLetters),
       prominence: 400,
@@ -433,7 +445,6 @@ function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[
     });
   });
 
-  // 2. Supplemental diacritic-insensitive search across all Top 10 legends & aliases
   for (const entry of catalog) {
     let score = 0;
 
@@ -485,45 +496,30 @@ function searchTop10Candidates(query: string, limit = 7): AutocompleteCandidate[
     .map((item) => item.candidate);
 }
 
-/**
- * Matches a chosen autocomplete candidate against the active Top 10 list.
- * Prefers exact normalized full-name match to avoid ambiguity (e.g. Gerd vs Dieter Müller,
- * Cristiano Ronaldo vs Ronaldo Nazário).
- */
 function matchCandidateToEntry(
   candidate: AutocompleteCandidate,
   entries: readonly Top10Entry[]
 ): Top10Entry | null {
-  // Pass 1: exact normalized playerName match
   for (const entry of entries) {
     if (normalizePlayerQuery(entry.playerName) === candidate.normName) {
       return entry;
     }
   }
-
-  // Pass 2: candidate's normalized displayName appears in entry's aliases (e.g., Andriy Shevchenko -> Andrij Szewczenko)
   for (const entry of entries) {
     const entryAliases = entry.aliases.map(normalizePlayerQuery);
     if (entryAliases.includes(candidate.normName)) {
       return entry;
     }
   }
-
-  // Pass 3: entry's normalized full name appears in candidate's aliases
   for (const entry of entries) {
     const entryNorm = normalizePlayerQuery(entry.playerName);
     if (candidate.aliasesNorm.includes(entryNorm)) {
       return entry;
     }
   }
-
   return null;
 }
 
-/**
- * Matches raw typed input directly against unrevealed (or any) entries in the active Top 10 list
- * without Polish diacritics (e.g. "lewandowski", "blaszczykowski", "mbappe", "cr7").
- */
 function matchRawQueryToEntry(
   rawQuery: string,
   entries: readonly Top10Entry[],
@@ -555,7 +551,6 @@ function matchRawQueryToEntry(
     return null;
   };
 
-  // Prefer unrevealed entries first so repeating a shared surname hits the remaining player
   const unrevealed = entries.filter((e) => !guessedRanks.has(e.rank));
   return checkPool(unrevealed) ?? checkPool(entries);
 }
@@ -563,6 +558,7 @@ function matchRawQueryToEntry(
 function buildTop10ShareText(params: {
   mode: Top10Mode;
   dateKey: string;
+  difficulty: GameDifficulty;
   listTitle: string;
   guessedRanks: ReadonlySet<number>;
 }): string {
@@ -570,45 +566,42 @@ function buildTop10ShareText(params: {
     params.guessedRanks.has(idx + 1) ? '🟩' : '⬜'
   ).join('');
   const score = params.guessedRanks.size;
+  const diffDot =
+    params.difficulty === 'easy'
+      ? '🟢'
+      : params.difficulty === 'hard'
+        ? '🔴'
+        : '🟡';
   const headerTag =
     params.mode === 'daily' ? formatDateDots(params.dateKey) : params.listTitle;
-  return `🏆 VeloGoal Top10 (${headerTag}) — ${score}/10 | ${squares} | ${VELOGOAL_SHARE_URL}`;
-}
-
-function getRankBadgeClass(
-  rank: number,
-  state: 'guessed' | 'missed' | 'hinted' | 'hidden'
-): string {
-  if (state === 'guessed') {
-    return 'bg-[#30D158]/20 border-[#30D158]/50 text-[#15803D] dark:text-[#6EE7B7]';
-  }
-  if (state === 'missed') {
-    return 'bg-[#FFB340]/20 border-[#FFB340]/45 text-[#92400E] dark:text-[#FFD685]';
-  }
-  if (state === 'hinted') {
-    return 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#92400E] dark:text-[#FFD685]';
-  }
-  if (rank === 1) {
-    return 'bg-[#FFB340]/15 border-[#FFB340]/35 text-[#B45309] dark:text-[#FFD685]';
-  }
-  if (rank === 2) {
-    return 'bg-slate-400/15 border-slate-400/35 text-slate-600 dark:text-slate-300';
-  }
-  if (rank === 3) {
-    return 'bg-amber-700/15 border-amber-600/35 text-amber-800 dark:text-amber-300';
-  }
-  return 'bg-black/[0.05] dark:bg-white/[0.07] border-black/[0.08] dark:border-white/[0.11] text-[#515154] dark:text-[#A1A1AA]';
+  return `🏆 VeloGoal Top 10 ${diffDot} (${headerTag}) — ${score}/10 | ${squares} | ${VELOGOAL_SHARE_URL}`;
 }
 
 export const Top10Game = memo(function Top10Game({
   lang,
   todayKey,
   difficulty: difficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
-  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
-  const { maxLives, maxHints, defaultShowFlags } = getTop10DifficultyConfig(difficulty);
+  const [localDifficulty, setLocalDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
+  const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
+
+  const {
+    maxLives,
+    maxHints,
+    showStatsBeforeReveal,
+    showTextClueOnHint,
+  } = getTop10DifficultyConfig(difficulty);
+
+  const difficultyPool = useMemo(
+    () => getTop10ListsByDifficulty(difficulty),
+    [difficulty]
+  );
+
   const dailyList = useMemo(
     () => pickDailyTop10List(todayKey, difficulty),
     [todayKey, difficulty]
@@ -621,11 +614,11 @@ export const Top10Game = memo(function Top10Game({
 
   const [mode, setMode] = useState<Top10Mode>('daily');
   const [playedUnlimitedIds, setPlayedUnlimitedIds] = useState<string[]>(() =>
-    readPlayedUnlimitedIds()
+    readPlayedUnlimitedIds(difficulty)
   );
   const [unlimitedList, setUnlimitedList] = useState<Top10List>(() => {
-    const initialPlayed = readPlayedUnlimitedIds();
-    return pickRandomUnplayedList(dailyList.id, initialPlayed).list;
+    const initialPlayed = readPlayedUnlimitedIds(difficulty);
+    return pickRandomUnplayedList(difficulty, dailyList.id, initialPlayed).list;
   });
 
   const activeList = mode === 'daily' ? dailyList : unlimitedList;
@@ -642,31 +635,34 @@ export const Top10Game = memo(function Top10Game({
   const [casualMode, setCasualMode] = useState<boolean>(
     () => initialDaily?.casualMode ?? false
   );
-  const [gaveUp, setGaveUp] = useState<boolean>(() => initialDaily?.gaveUp ?? false);
+  const [gaveUp, setGaveUp] = useState<boolean>(
+    () => initialDaily?.gaveUp ?? false
+  );
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
-  const [showFlags, setShowFlags] = useState<boolean>(defaultShowFlags);
   const [lastHitRank, setLastHitRank] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<GuessFeedbackBanner | null>(null);
-
+  const [wrongSearchFlash, setWrongSearchFlash] = useState<boolean>(false);
   const [query, setQuery] = useState<string>('');
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
-  // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
+  // Roll over daily/unlimited state cleanly if Europe/Warsaw date or difficulty changes while mounted
   const activeStateKey = `${todayKey}:${difficulty}`;
   const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
     if (loadedStateKey !== activeStateKey) {
-      const cfg = getTop10DifficultyConfig(difficulty);
-      setShowFlags(cfg.defaultShowFlags);
       setLastHitRank(null);
       setFeedback(null);
       setQuery('');
+      setWrongSearchFlash(false);
+      const nextPlayed = readPlayedUnlimitedIds(difficulty);
+      setPlayedUnlimitedIds(nextPlayed);
+
       if (mode === 'daily') {
-        const nextList = pickDailyTop10List(todayKey);
+        const nextList = pickDailyTop10List(todayKey, difficulty);
         const saved = readPersistedDailyTop10(todayKey, nextList.id, difficulty);
         setGuessedRanks(saved?.guessedRanks ?? []);
         setHintedRanks(saved?.hintedRanks ?? []);
@@ -675,6 +671,12 @@ export const Top10Game = memo(function Top10Game({
         setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
       } else {
+        const { list } = pickRandomUnplayedList(
+          difficulty,
+          dailyList.id,
+          nextPlayed
+        );
+        setUnlimitedList(list);
         setGuessedRanks([]);
         setHintedRanks([]);
         setWrongGuesses([]);
@@ -683,7 +685,13 @@ export const Top10Game = memo(function Top10Game({
       }
       setLoadedStateKey(activeStateKey);
     }
-  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, dailyList.id, mode]);
+
+  useEffect(() => {
+    if (!wrongSearchFlash) return;
+    const t = window.setTimeout(() => setWrongSearchFlash(false), 380);
+    return () => window.clearTimeout(t);
+  }, [wrongSearchFlash]);
 
   const guessedRankSet = useMemo(() => new Set(guessedRanks), [guessedRanks]);
   const hintedRankSet = useMemo(() => new Set(hintedRanks), [hintedRanks]);
@@ -699,14 +707,14 @@ export const Top10Game = memo(function Top10Game({
   const isLost = !isWon && (gaveUp || (!casualMode && livesLeft === 0));
   const isGameOver = isWon || isLost;
 
-  // Dismiss iPhone Safari virtual keyboard smoothly when the round ends
+  // Dismiss mobile virtual keyboard smoothly when the round ends
   useEffect(() => {
     if (isGameOver) {
       searchInputRef.current?.blur();
     }
   }, [isGameOver]);
 
-  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
+  // Persist Daily progress & record completion in gamesEngine on finish
   useEffect(() => {
     if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
@@ -753,23 +761,22 @@ export const Top10Game = memo(function Top10Game({
     onStatsUpdated,
   ]);
 
-  // Track completed unlimited lists so next random pick prioritizes unplayed ones
+  // Track completed unlimited lists per difficulty so next random pick prioritizes unplayed ones
   useEffect(() => {
     if (mode !== 'unlimited' || !isGameOver) return;
     setPlayedUnlimitedIds((prev) => {
       if (prev.includes(unlimitedList.id)) return prev;
       const updated = [...prev, unlimitedList.id];
-      savePlayedUnlimitedIds(updated);
+      savePlayedUnlimitedIds(difficulty, updated);
       return updated;
     });
-  }, [mode, isGameOver, unlimitedList.id]);
+  }, [mode, isGameOver, unlimitedList.id, difficulty]);
 
   const suggestions = useMemo(
     () => (query.trim().length > 0 ? searchTop10Candidates(query, 7) : []),
     [query]
   );
 
-  // Determine whether a suggestion is already guessed or already marked wrong
   const getCandidateStatus = useCallback(
     (candidate: AutocompleteCandidate): 'available' | 'guessed' | 'wrong' => {
       const matched = matchCandidateToEntry(candidate, activeList.entries);
@@ -803,9 +810,7 @@ export const Top10Game = memo(function Top10Game({
                 ? lang === 'pl'
                   ? 'Pudło'
                   : 'Missed'
-                : lang === 'pl'
-                  ? 'Wybierz'
-                  : 'Select',
+                : undefined,
           badgeTone:
             status === 'guessed'
               ? 'success'
@@ -816,6 +821,16 @@ export const Top10Game = memo(function Top10Game({
         };
       }),
     [suggestions, getCandidateStatus, lang, difficulty]
+  );
+
+  const handleDifficultySelect = useCallback(
+    (next: GameDifficulty) => {
+      if (next === difficulty) return;
+      writeGameDifficulty(next);
+      setLocalDifficulty(next);
+      onDifficultyChange?.(next);
+    },
+    [difficulty, onDifficultyChange]
   );
 
   const applyHit = useCallback(
@@ -842,8 +857,8 @@ export const Top10Game = memo(function Top10Game({
         tone: 'hit',
         text:
           lang === 'pl'
-            ? `Trafienie! #${entry.rank} ${entry.playerName} (${entry.statLabel})`
-            : `Hit! #${entry.rank} ${entry.playerName} (${entry.statLabel})`,
+            ? `✓ Trafienie! ${entry.rank}. ${entry.playerName} (${entry.statLabel})`
+            : `✓ Hit! ${entry.rank}. ${entry.playerName} (${entry.statLabel})`,
       });
       setQuery('');
     },
@@ -868,16 +883,19 @@ export const Top10Game = memo(function Top10Game({
         return;
       }
 
-      triggerHaptic(18);
+      triggerHaptic(20);
+      setWrongSearchFlash(true);
       setWrongGuesses((prev) =>
-        prev.some((w) => w.key === key) ? prev : [...prev, { key, name: displayName, flag }]
+        prev.some((w) => w.key === key)
+          ? prev
+          : [...prev, { key, name: displayName, flag }]
       );
       setFeedback({
         tone: 'miss',
         text:
           lang === 'pl'
-            ? `${displayName} nie znajduje się na tej liście Top 10.`
-            : `${displayName} is not in this Top 10 list.`,
+            ? `✗ ${displayName} nie znajduje się na tej liście Top 10.`
+            : `✗ ${displayName} is not in this Top 10 list.`,
       });
       setQuery('');
     },
@@ -903,13 +921,11 @@ export const Top10Game = memo(function Top10Game({
       const trimmed = rawQuery.trim();
       if (!trimmed) return;
 
-      // If the user explicitly moved through the dropdown with arrow keys, respect that selection
       if (hasNavigated && suggestions[highlightedIndex]) {
         handleSelectCandidate(suggestions[highlightedIndex]);
         return;
       }
 
-      // Direct diacritic-insensitive match against active list names & aliases (e.g. "lewandowski", "blaszczykowski", "mbappe", "cr7")
       const directMatch = matchRawQueryToEntry(
         trimmed,
         activeList.entries,
@@ -920,7 +936,6 @@ export const Top10Game = memo(function Top10Game({
         return;
       }
 
-      // Otherwise submit the highlighted autocomplete suggestion
       const picked =
         suggestions[highlightedIndex] ??
         suggestions.find((c) => getCandidateStatus(c) === 'available') ??
@@ -973,20 +988,34 @@ export const Top10Game = memo(function Top10Game({
     setHintedRanks((prev) =>
       prev.includes(targetEntry.rank) ? prev : [...prev, targetEntry.rank]
     );
+
+    // Strictly uses getPlayerSurnameHint so Cristiano Ronaldo shows "R...", NEVER "C..."!
     const surnameHint = getPlayerSurnameHint(targetEntry.playerName);
     setFeedback({
       tone: 'hint',
-      text:
-        lang === 'pl'
-          ? `Podpowiedź #${targetEntry.rank}: nazwisko «${surnameHint}» · ${targetEntry.hint}`
-          : `Hint #${targetEntry.rank}: surname «${surnameHint}» · ${targetEntry.hint}`,
+      text: showTextClueOnHint
+        ? lang === 'pl'
+          ? `💡 Podpowiedź #${targetEntry.rank}: nazwisko «${surnameHint}» · ${targetEntry.hint}`
+          : `💡 Hint #${targetEntry.rank}: surname «${surnameHint}» · ${targetEntry.hint}`
+        : lang === 'pl'
+          ? `💡 Podpowiedź #${targetEntry.rank}: nazwisko na literę «${surnameHint}»`
+          : `💡 Hint #${targetEntry.rank}: surname starts with «${surnameHint}»`,
     });
 
     const rowEl = rowRefs.current[targetEntry.rank];
     if (rowEl && typeof rowEl.scrollIntoView === 'function') {
       rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [isGameOver, hintsLeft, activeList.entries, guessedRankSet, hintedRankSet, lang, onNotify]);
+  }, [
+    isGameOver,
+    hintsLeft,
+    activeList.entries,
+    guessedRankSet,
+    hintedRankSet,
+    showTextClueOnHint,
+    lang,
+    onNotify,
+  ]);
 
   const handleGiveUp = useCallback(() => {
     if (isGameOver) return;
@@ -1017,45 +1046,6 @@ export const Top10Game = memo(function Top10Game({
     setCasualMode((prev) => !prev);
   }, [isGameOver, casualMode, wrongGuesses.length, maxLives, lang, onNotify]);
 
-  const handleSwitchMode = useCallback(
-    (nextMode: Top10Mode) => {
-      if (nextMode === mode) return;
-      triggerHaptic(10);
-      setQuery('');
-      setLastHitRank(null);
-      setFeedback(null);
-
-      if (nextMode === 'daily') {
-        const saved = readPersistedDailyTop10(todayKey, dailyList.id, difficulty);
-        setMode('daily');
-        setGuessedRanks(saved?.guessedRanks ?? []);
-        setHintedRanks(saved?.hintedRanks ?? []);
-        setWrongGuesses(saved?.wrongGuesses ?? []);
-        setCasualMode(saved?.casualMode ?? false);
-        setGaveUp(saved?.gaveUp ?? false);
-        setRecordedCompletion(saved?.recordedCompletion ?? false);
-      } else {
-        const currentPlayed = readPlayedUnlimitedIds();
-        const { list, resetHistory } = pickRandomUnplayedList(
-          dailyList.id,
-          currentPlayed
-        );
-        if (resetHistory) {
-          savePlayedUnlimitedIds([]);
-          setPlayedUnlimitedIds([]);
-        }
-        setUnlimitedList(list);
-        setMode('unlimited');
-        setGuessedRanks([]);
-        setHintedRanks([]);
-        setWrongGuesses([]);
-        setGaveUp(false);
-        setRecordedCompletion(false);
-      }
-    },
-    [mode, todayKey, dailyList.id, difficulty]
-  );
-
   const handleNextUnlimitedList = useCallback(() => {
     triggerHaptic(12);
     const updatedPlayed = Array.from(
@@ -1066,11 +1056,12 @@ export const Top10Game = memo(function Top10Game({
       )
     );
     const { list, resetHistory } = pickRandomUnplayedList(
+      difficulty,
       activeList.id,
       updatedPlayed
     );
     const nextHistory = resetHistory ? [] : updatedPlayed;
-    savePlayedUnlimitedIds(nextHistory);
+    savePlayedUnlimitedIds(difficulty, nextHistory);
     setPlayedUnlimitedIds(nextHistory);
 
     setUnlimitedList(list);
@@ -1083,21 +1074,58 @@ export const Top10Game = memo(function Top10Game({
     setLastHitRank(null);
     setFeedback(null);
     setQuery('');
-  }, [mode, playedUnlimitedIds, unlimitedList.id, activeList.id]);
+  }, [mode, playedUnlimitedIds, unlimitedList.id, activeList.id, difficulty]);
+
+  const handleSwitchMode = useCallback(
+    (nextMode: Top10Mode) => {
+      if (nextMode === 'daily') {
+        if (mode === 'daily') return;
+        triggerHaptic(10);
+        setQuery('');
+        setLastHitRank(null);
+        setFeedback(null);
+        const saved = readPersistedDailyTop10(todayKey, dailyList.id, difficulty);
+        setMode('daily');
+        setGuessedRanks(saved?.guessedRanks ?? []);
+        setHintedRanks(saved?.hintedRanks ?? []);
+        setWrongGuesses(saved?.wrongGuesses ?? []);
+        setCasualMode(saved?.casualMode ?? false);
+        setGaveUp(saved?.gaveUp ?? false);
+        setRecordedCompletion(saved?.recordedCompletion ?? false);
+      } else {
+        handleNextUnlimitedList();
+      }
+    },
+    [mode, todayKey, dailyList.id, difficulty, handleNextUnlimitedList]
+  );
 
   const handleShare = useCallback(async () => {
-    triggerHaptic(10);
     const shareText = buildTop10ShareText({
       mode,
       dateKey: todayKey,
+      difficulty,
       listTitle: lang === 'pl' ? activeList.titlePl : activeList.titleEn,
       guessedRanks: guessedRankSet,
     });
     await shareGameResult(shareText, onNotify, lang);
-  }, [mode, todayKey, activeList.titlePl, activeList.titleEn, guessedRankSet, onNotify, lang]);
+  }, [
+    mode,
+    todayKey,
+    difficulty,
+    activeList.titlePl,
+    activeList.titleEn,
+    guessedRankSet,
+    onNotify,
+    lang,
+  ]);
 
-  const categoryLabel = CATEGORY_LABELS[activeList.category];
-  const progressPct = Math.round((guessedCount / activeList.entries.length) * 100);
+  const progressPct = Math.round(
+    (guessedCount / activeList.entries.length) * 100
+  );
+  const bannerTitle = (
+    lang === 'pl' ? activeList.titlePl : activeList.titleEn
+  ).toLocaleUpperCase('pl-PL');
+
   const shareSquares = useMemo(
     () =>
       Array.from({ length: activeList.entries.length }, (_, i) =>
@@ -1107,60 +1135,44 @@ export const Top10Game = memo(function Top10Game({
   );
 
   return (
-    <div className="space-y-4 sm:space-y-5" data-testid="top10-game">
+    <GameArena testId="top10-game">
       <ConfettiBurst active={isWon} />
-      {/* Top Mode Toggle & Controls Header */}
-      <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
-        <div
-          className="pointer-events-none absolute -top-20 -right-16 w-60 h-60 rounded-full bg-[#0A84FF]/14 blur-3xl"
-          aria-hidden="true"
-        />
 
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#0A84FF]/15 border border-[#0A84FF]/30 flex items-center justify-center text-[#0071E3] dark:text-[#5AC8FA] shrink-0">
-              <ListOrdered className="w-5 h-5" strokeWidth={2.1} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                  {lang === 'pl' ? 'Top 10 — Rankingi' : 'Top 10 — Rankings'}
-                </h1>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag text-[10px] font-bold uppercase tracking-wider">
-                  {lang === 'pl' ? categoryLabel.pl : categoryLabel.en}
-                </span>
-              </div>
-              <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-                {mode === 'daily'
-                  ? lang === 'pl'
-                    ? `Wyzwanie Dnia · ${formatDateDots(todayKey)} · Wymień wszystkie 10 nazwisk`
-                    : `Daily Challenge · ${formatDateDots(todayKey)} · Name all 10 players`
-                  : lang === 'pl'
-                    ? `Tryb Nieskończony · ${TOP10_LISTS.length} historycznych list`
-                    : `Unlimited Mode · ${TOP10_LISTS.length} verified football lists`}
-              </p>
-            </div>
-          </div>
+      {/* 1. CLEAN CENTERED FUTBOL11 HEADER */}
+      <header className="max-w-[640px] mx-auto text-center space-y-3">
+        <div className="space-y-1">
+          <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight uppercase text-slate-900 dark:text-white leading-none">
+            VELOGOAL TOP 10
+          </h1>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {mode === 'daily'
+              ? `${lang === 'pl' ? 'Wyzwanie dnia' : 'Daily challenge'} · ${formatDateDots(todayKey)}`
+              : lang === 'pl'
+                ? `Tryb losowy · ${difficultyPool.length} list na tym poziomie (${TOP10_LISTS.length} łącznie)`
+                : `Random mode · ${difficultyPool.length} curated lists at this tier (${TOP10_LISTS.length} total)`}
+          </p>
+        </div>
 
-          {/* Mode Toggle: Wyzwanie Dnia / Nieskończony */}
+        {/* Mode Pills (📅 Dzień / ♾️ Losuj) + 3-Tier Difficulty Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
             role="group"
             aria-label={lang === 'pl' ? 'Tryb gry Top 10' : 'Top 10 game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto shrink-0"
+            className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-[#0B1224]/90 border border-black/[0.08] dark:border-white/[0.12] shadow-inner"
           >
             <button
               type="button"
               data-testid="top10-mode-daily"
               onClick={() => handleSwitchMode('daily')}
               aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'daily'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Wyzwanie Dnia' : 'Daily Challenge'}</span>
+              <span aria-hidden="true">📅</span>
+              <span>{lang === 'pl' ? 'Dzień' : 'Daily'}</span>
             </button>
 
             <button
@@ -1168,194 +1180,216 @@ export const Top10Game = memo(function Top10Game({
               data-testid="top10-mode-unlimited"
               onClick={() => handleSwitchMode('unlimited')}
               aria-pressed={mode === 'unlimited'}
-              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'unlimited'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <InfinityIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
+              <span aria-hidden="true">♾️</span>
+              <span>{lang === 'pl' ? 'Losuj' : 'Random'}</span>
             </button>
           </div>
+
+          <DifficultySelector
+            value={difficulty}
+            onChange={handleDifficultySelect}
+            lang={lang}
+            compact
+          />
         </div>
 
-        {/* Active List Title Banner */}
-        <div className="relative z-10 rounded-2xl px-4 py-3.5 bg-black/[0.035] dark:bg-[#0B0D14]/75 border border-black/[0.07] dark:border-white/[0.09] space-y-2">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2
-                data-testid="top10-list-title"
-                className="font-display font-bold text-base sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug"
-              >
-                {lang === 'pl' ? activeList.titlePl : activeList.titleEn}
-              </h2>
-              <p className="text-xs text-[#6E6E73] dark:text-[#98989F] mt-0.5">
-                {lang === 'pl' ? activeList.subtitlePl : activeList.subtitleEn}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span
-                data-testid="top10-score-pill"
-                className="inline-flex items-center px-3 py-1 rounded-full bg-[#30D158]/15 border border-[#30D158]/35 text-[#15803D] dark:text-[#30D158] font-mono-num text-xs font-extrabold"
-              >
-                {guessedCount}/10
-              </span>
-              {mode === 'unlimited' && (
-                <button
-                  type="button"
-                  data-testid="top10-shuffle-btn"
-                  onClick={handleNextUnlimitedList}
-                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
-                >
-                  <Shuffle className="w-3.5 h-3.5 text-[#0A84FF]" aria-hidden="true" />
-                  <span>{lang === 'pl' ? 'Inna lista' : 'New list'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Slim Progress Track */}
-          <div
-            role="progressbar"
-            aria-valuenow={guessedCount}
-            aria-valuemin={0}
-            aria-valuemax={activeList.entries.length}
-            aria-label={
-              lang === 'pl'
-                ? `Odgadnięto ${guessedCount} z 10 piłkarzy`
-                : `Guessed ${guessedCount} of 10 players`
-            }
-            className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden"
-          >
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#30D158] to-[#34D399] transition-[width] duration-400 ease-out"
-              style={{ width: `${progressPct}%` }}
+        {/* UPPERCASE CATEGORY BANNER FLANKED BY CRISP CYAN HORIZONTAL LINES */}
+        <div className="pt-1 space-y-1.5">
+          <div className="flex items-center gap-2.5 sm:gap-4">
+            <span
+              aria-hidden="true"
+              className="h-[2px] flex-1 rounded-full bg-gradient-to-r from-transparent via-cyan-400/65 to-cyan-400"
+            />
+            <h2
+              data-testid="top10-list-title"
+              className="font-display font-black text-xs sm:text-sm md:text-base uppercase tracking-wider text-slate-900 dark:text-cyan-300 leading-snug max-w-[82%] sm:max-w-[76%]"
+            >
+              {bannerTitle}
+            </h2>
+            <span
+              aria-hidden="true"
+              className="h-[2px] flex-1 rounded-full bg-gradient-to-l from-transparent via-cyan-400/65 to-cyan-400"
             />
           </div>
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+            {lang === 'pl' ? activeList.subtitlePl : activeList.subtitleEn}
+          </p>
         </div>
 
-        {/* Status Bar: Lives / Casual Practice / Hints / Show Flags / Give Up */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Lives Indicator (3 hearts or Unlimited Practice) */}
-            <div
-              data-testid="top10-lives-pill"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold ${
-                casualMode
-                  ? 'bg-[#0A84FF]/12 border-[#0A84FF]/30 text-[#0071E3] dark:text-[#5AC8FA]'
-                  : livesLeft === 1
-                    ? 'bg-[#FF375F]/14 border-[#FF375F]/40 text-[#D70039] dark:text-[#FF6482]'
-                    : 'bg-black/[0.04] dark:bg-white/[0.05] border-black/[0.07] dark:border-white/[0.09] text-[#1D1D1F] dark:text-[#F5F5F7]'
-              }`}
-              aria-label={
-                casualMode
-                  ? lang === 'pl'
-                    ? 'Tryb treningowy bez limitu błędów'
-                    : 'Casual practice mode with unlimited guesses'
-                  : lang === 'pl'
-                    ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
-                    : `Lives remaining: ${livesLeft} of ${maxLives}`
-              }
-            >
-              {casualMode ? (
-                <>
-                  <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {lang === 'pl'
-                      ? `Trening · Błędy: ${wrongGuesses.length}`
-                      : `Casual · Misses: ${wrongGuesses.length}`}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="sr-only">
-                    {lang === 'pl' ? `Życia: ${livesLeft}/${maxLives}` : `Lives: ${livesLeft}/${maxLives}`}
-                  </span>
-                  <span className="inline-flex items-center gap-1" aria-hidden="true">
-                    {Array.from({ length: maxLives }, (_, idx) => {
-                      const alive = idx < livesLeft;
-                      return (
-                        <Heart
-                          key={idx}
-                          className={`w-3.5 h-3.5 transition-all ${
-                            alive
-                              ? 'text-[#FF375F] fill-[#FF375F] scale-100'
-                              : 'text-[#86868B]/40 dark:text-white/15 scale-90'
-                          }`}
-                        />
-                      );
-                    })}
-                  </span>
-                  <span className="font-mono-num text-[11px] opacity-80">
-                    {livesLeft}/{maxLives}
-                  </span>
-                </>
-              )}
-            </div>
+        {/* Compact HUD: Score / Lives / Casual Mode / Shuffle */}
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+          <span
+            data-testid="top10-score-pill"
+            className="inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-mono-num text-xs font-extrabold"
+          >
+            {guessedCount}/10
+          </span>
 
-            {/* Casual / Lives Toggle */}
-            {!isGameOver && (
-              <button
-                type="button"
-                data-testid="top10-casual-toggle"
-                onClick={handleToggleCasualMode}
-                aria-pressed={casualMode}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full border text-[11px] font-semibold transition-all active:scale-[0.97] cursor-pointer ${
-                  casualMode
-                    ? 'bg-[#0A84FF]/16 border-[#0A84FF]/40 text-[#0071E3] dark:text-[#5AC8FA]'
-                    : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border-black/[0.07] dark:border-white/[0.10] text-[#515154] dark:text-[#A1A1AA]'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <div
+            data-testid="top10-lives-pill"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${
+              casualMode
+                ? 'bg-cyan-500/14 border-cyan-400/40 text-cyan-700 dark:text-cyan-300'
+                : livesLeft === 1
+                  ? 'bg-rose-500/15 border-rose-400/45 text-rose-700 dark:text-rose-300'
+                  : 'bg-slate-900/[0.05] dark:bg-white/[0.06] border-slate-300/70 dark:border-white/[0.12] text-slate-800 dark:text-slate-100'
+            }`}
+            aria-label={
+              casualMode
+                ? lang === 'pl'
+                  ? 'Tryb treningowy bez limitu błędów'
+                  : 'Casual practice mode with unlimited guesses'
+                : lang === 'pl'
+                  ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
+                  : `Lives remaining: ${livesLeft} of ${maxLives}`
+            }
+          >
+            {casualMode ? (
+              <>
+                <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  {casualMode
-                    ? lang === 'pl'
-                      ? 'Bez limitu: WŁ'
-                      : 'No limit: ON'
-                    : lang === 'pl'
-                      ? 'Trening (∞)'
-                      : 'Casual (∞)'}
+                  {lang === 'pl'
+                    ? `Trening · Błędy: ${wrongGuesses.length}`
+                    : `Casual · Misses: ${wrongGuesses.length}`}
                 </span>
-              </button>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                  {Array.from({ length: maxLives }, (_, idx) => {
+                    const alive = idx < livesLeft;
+                    return (
+                      <Heart
+                        key={idx}
+                        className={`w-3.5 h-3.5 transition-all ${
+                          alive
+                            ? 'text-rose-500 fill-rose-500 scale-100'
+                            : 'text-slate-400/40 dark:text-white/15 scale-90'
+                        }`}
+                      />
+                    );
+                  })}
+                </span>
+                <span className="font-mono-num text-[11px] opacity-80">
+                  {livesLeft}/{maxLives}
+                </span>
+              </>
             )}
-
-            {/* Toggle Nationality Flags */}
-            <button
-              type="button"
-              data-testid="top10-flags-toggle"
-              onClick={() => {
-                triggerHaptic(8);
-                setShowFlags((prev) => !prev);
-              }}
-              aria-pressed={showFlags}
-              className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full border text-[11px] font-semibold transition-all active:scale-[0.97] cursor-pointer ${
-                showFlags
-                  ? 'bg-[#30D158]/14 border-[#30D158]/35 text-[#15803D] dark:text-[#6EE7B7]'
-                  : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border-black/[0.07] dark:border-white/[0.10] text-[#515154] dark:text-[#A1A1AA]'
-              }`}
-            >
-              <Flag className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Pokaż flagi' : 'Show flags'}</span>
-            </button>
           </div>
 
-          {/* Right Controls: Hint Tokens + Give Up */}
           {!isGameOver && (
-            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="top10-casual-toggle"
+              onClick={handleToggleCasualMode}
+              aria-pressed={casualMode}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-all active:scale-[0.97] cursor-pointer ${
+                casualMode
+                  ? 'bg-cyan-500/18 border-cyan-400/45 text-cyan-800 dark:text-cyan-200'
+                  : 'bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border-black/[0.07] dark:border-white/[0.12] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Shield className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>
+                {casualMode
+                  ? lang === 'pl'
+                    ? 'Trening: WŁ'
+                    : 'Casual: ON'
+                  : lang === 'pl'
+                    ? 'Trening (∞)'
+                    : 'Casual (∞)'}
+              </span>
+            </button>
+          )}
+
+          {mode === 'unlimited' && !isGameOver && (
+            <button
+              type="button"
+              data-testid="top10-shuffle-btn"
+              onClick={handleNextUnlimitedList}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-black/[0.07] dark:border-white/[0.12] text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-all active:scale-[0.97] cursor-pointer"
+            >
+              <Shuffle className="w-3 h-3 text-cyan-400" aria-hidden="true" />
+              <span>{lang === 'pl' ? 'Inna lista' : 'New list'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Slim Emerald Progress Bar */}
+        <div
+          role="progressbar"
+          aria-valuenow={guessedCount}
+          aria-valuemin={0}
+          aria-valuemax={activeList.entries.length}
+          aria-label={
+            lang === 'pl'
+              ? `Odgadnięto ${guessedCount} z 10 piłkarzy`
+              : `Guessed ${guessedCount} of 10 players`
+          }
+          className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden"
+        >
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-[width] duration-400 ease-out"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </header>
+
+      {/* 2. BRIGHT WHITE SEARCH BAR + 💡 PODPOWIEDŹ (R...) + PODDAJ SIĘ */}
+      {!isGameOver && (
+        <section className="max-w-[640px] mx-auto space-y-2 relative z-20">
+          <div className="flex flex-col sm:flex-row sm:items-stretch gap-2">
+            <div className="flex-1 min-w-0">
+              <PlayerSearchInput
+                lang={lang}
+                value={query}
+                onValueChange={setQuery}
+                customItems={customSearchItems}
+                onSelectCustomItem={(item) => {
+                  const found = suggestions.find((c) => c.id === item.id);
+                  if (found) handleSelectCandidate(found);
+                }}
+                onSubmitRaw={handleSubmitRaw}
+                inputRef={searchInputRef}
+                inputName="top10-player-search"
+                inputTestId="top10-search-input"
+                accent="blue"
+                dropdownMode="popover"
+                floatingDropdown
+                hideSpoilers
+                invalid={wrongSearchFlash}
+                showPositionHint={difficulty === 'easy'}
+                labelSrOnly
+                label={
+                  lang === 'pl'
+                    ? 'Szukaj piłkarza z listy Top 10'
+                    : 'Search footballer from Top 10 list'
+                }
+                placeholder={
+                  lang === 'pl' ? 'Szukaj piłkarza...' : 'Search footballer...'
+                }
+              />
+            </div>
+
+            <div className="flex items-stretch gap-2 shrink-0">
               <button
                 type="button"
                 data-testid="top10-hint-btn"
                 onClick={handleUseHint}
                 disabled={hintsLeft <= 0}
-                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full border text-xs font-bold transition-all active:scale-[0.97] ${
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[50px] px-3.5 sm:px-4 rounded-xl border text-xs sm:text-sm font-black whitespace-nowrap transition-all active:scale-[0.97] ${
                   hintsLeft > 0
-                    ? 'bg-[#FFB340]/16 hover:bg-[#FFB340]/24 border-[#FFB340]/42 text-[#92400E] dark:text-[#FFD685] cursor-pointer'
-                    : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.07] text-[#86868B] dark:text-[#636366] opacity-60 cursor-not-allowed'
+                    ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-slate-950 shadow-[0_8px_22px_-8px_rgba(251,191,36,0.85)] cursor-pointer'
+                    : 'bg-slate-200/70 dark:bg-white/[0.05] border-slate-300/60 dark:border-white/[0.09] text-slate-400 dark:text-slate-500 opacity-65 cursor-not-allowed'
                 }`}
               >
-                <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span aria-hidden="true">💡</span>
                 <span>
                   {lang === 'pl' ? 'Podpowiedź' : 'Hint'} ({hintsLeft})
                 </span>
@@ -1365,168 +1399,96 @@ export const Top10Game = memo(function Top10Game({
                 type="button"
                 data-testid="top10-give-up-btn"
                 onClick={handleGiveUp}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-black/[0.04] hover:bg-[#FF375F]/14 dark:bg-white/[0.05] dark:hover:bg-[#FF375F]/18 border border-black/[0.07] dark:border-white/[0.10] hover:border-[#FF375F]/35 text-xs font-semibold text-[#515154] dark:text-[#A1A1AA] hover:text-[#D70039] dark:hover:text-[#FF6482] transition-all active:scale-[0.97] cursor-pointer"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[50px] px-3.5 sm:px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-950/90 dark:hover:bg-slate-900 border border-slate-700/80 dark:border-white/15 text-white text-xs sm:text-sm font-extrabold whitespace-nowrap shadow-lg transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
-                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <Flag
+                  className="w-3.5 h-3.5 text-rose-400 shrink-0"
+                  aria-hidden="true"
+                />
                 <span>{lang === 'pl' ? 'Poddaj się' : 'Give up'}</span>
               </button>
             </div>
-          )}
-        </div>
-      </section>
-
-      {/* End-of-Game Summary & 1-Click Share Card (rendered above list so fan immediately sees result + can scroll full Top 10 below) */}
-      {isGameOver && (
-        <section
-          data-testid="top10-summary-card"
-          className="max-w-3xl mx-auto glass-card rounded-[24px] p-5 sm:p-6 space-y-4 relative overflow-hidden"
-        >
-          <div
-            className={`pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full blur-3xl ${
-              isWon ? 'bg-[#30D158]/20' : 'bg-[#FFB340]/18'
-            }`}
-            aria-hidden="true"
-          />
-
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
-                  isWon
-                    ? 'bg-[#30D158]/16 border-[#30D158]/40 text-[#15803D] dark:text-[#6EE7B7]'
-                    : 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#92400E] dark:text-[#FFD685]'
-                }`}
-              >
-                {isWon ? (
-                  <>
-                    <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{lang === 'pl' ? 'Komplet 10/10!' : 'Perfect 10/10!'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{lang === 'pl' ? 'Koniec rundy' : 'Round complete'}</span>
-                  </>
-                )}
-              </span>
-
-              <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {lang === 'pl'
-                  ? `Wynik: ${guessedCount}/10`
-                  : `Score: ${guessedCount}/10`}
-              </h2>
-
-              <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-                {isWon
-                  ? lang === 'pl'
-                    ? 'Bezbłędna wiedza piłkarska! Wszystkie 10 pozycji odgadnięte.'
-                    : 'Flawless football knowledge! All 10 entries named.'
-                  : lang === 'pl'
-                    ? 'Brakujące pozycje zostały odkryte na bursztynowo poniżej, abyś poznał pełne Top 10.'
-                    : 'Missed slots are revealed in muted amber below so you can see the full Top 10.'}
-              </p>
-            </div>
-
-            <div className="px-3.5 py-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] font-mono text-sm sm:text-base tracking-wider self-start sm:self-center shrink-0">
-              {shareSquares}
-            </div>
           </div>
 
-          <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="top10-share-btn"
-              onClick={() => void handleShare()}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] text-white text-xs sm:text-sm font-semibold shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)] transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Share2 className="w-4 h-4" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="top10-next-unlimited-btn"
-              onClick={handleNextUnlimitedList}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Shuffle className="w-4 h-4 text-[#0A84FF]" aria-hidden="true" />
-              <span>
-                {lang === 'pl'
-                  ? 'Następny ranking (Nieskończony)'
-                  : 'Next ranking (Unlimited)'}
-              </span>
-            </button>
+          {/* Crisp 1-Line Live Feedback Banner */}
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="top10-feedback"
+            className="min-h-[24px] flex items-center justify-center text-center px-2"
+          >
+            {feedback ? (
+              <p
+                className={`text-xs sm:text-[13px] font-extrabold leading-snug ${
+                  feedback.tone === 'hit'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : feedback.tone === 'miss'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : feedback.tone === 'hint'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-cyan-700 dark:text-cyan-300'
+                }`}
+              >
+                {feedback.text}
+              </p>
+            ) : (
+              <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+                {difficulty === 'hard'
+                  ? lang === 'pl'
+                    ? 'Tryb Trudny: statystyki ukryte aż do odgadnięcia · Podpowiedź odkrywa 1. literę nazwiska'
+                    : 'Hard mode: stats hidden until guessed · Hint reveals surname initial'
+                  : lang === 'pl'
+                    ? 'Wpisz dowolnego piłkarza z listy — „Podpowiedź” odkrywa pierwszą literę nazwiska (np. R...)'
+                    : 'Type any player on the list — “Hint” reveals the surname initial (e.g. R...)'}
+              </p>
+            )}
           </div>
         </section>
       )}
 
-      {/* Fast Diacritic-Insensitive Visual Autocomplete Input (Spoiler-free!) */}
-      {!isGameOver && (
-        <div className="max-w-3xl mx-auto relative z-20 space-y-2">
-          <PlayerSearchInput
+      {/* End-of-Game Summary & 1-Click Viral Share Bar */}
+      {isGameOver && (
+        <div className="max-w-[640px] mx-auto">
+          <ShareResultBar
             lang={lang}
-            value={query}
-            onValueChange={setQuery}
-            customItems={customSearchItems}
-            onSelectCustomItem={(item) => {
-              const found = suggestions.find((c) => c.id === item.id);
-              if (found) handleSelectCandidate(found);
-            }}
-            onSubmitRaw={handleSubmitRaw}
-            inputRef={searchInputRef}
-            inputName="top10-player-search"
-            inputTestId="top10-search-input"
-            submitLabel={lang === 'pl' ? 'Zgadnij' : 'Guess'}
-            submitTestId="top10-submit-btn"
-            accent="blue"
-            hideSpoilers
-            showPositionHint={difficulty === 'easy'}
-            labelSrOnly
-            label={
-              lang === 'pl'
-                ? 'Wpisz nazwisko piłkarza z listy Top 10'
-                : 'Type a footballer name from the Top 10 list'
+            testId="top10-summary-card"
+            shareTestId="top10-share-btn"
+            playAgainTestId="top10-next-unlimited-btn"
+            isVictory={isWon}
+            badgeLabel={
+              isWon
+                ? lang === 'pl'
+                  ? 'Komplet 10/10!'
+                  : 'Perfect 10/10!'
+                : lang === 'pl'
+                  ? 'Koniec rundy'
+                  : 'Round complete'
             }
-            placeholder={
+            headline={
               lang === 'pl'
-                ? 'Wpisz piłkarza… (np. lewandowski, blaszczykowski, mbappe)'
-                : 'Type footballer name… (e.g. lewandowski, mbappe, messi)'
+                ? `Wynik: ${guessedCount}/10`
+                : `Score: ${guessedCount}/10`
+            }
+            subtitle={`${shareSquares} · ${
+              isWon
+                ? lang === 'pl'
+                  ? 'Bezbłędna wiedza piłkarska!'
+                  : 'Flawless football knowledge!'
+                : lang === 'pl'
+                  ? 'Brakujące pozycje odkryto poniżej na bursztynowo.'
+                  : 'Missed slots are revealed in amber below.'
+            }`}
+            onShare={handleShare}
+            onPlayAgain={handleNextUnlimitedList}
+            playAgainLabel={
+              lang === 'pl' ? 'Losuj kolejny ranking' : 'Next random ranking'
             }
           />
-
-          {/* Live Feedback Banner */}
-          {feedback && (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="top10-feedback"
-              className={`px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
-                feedback.tone === 'hit'
-                  ? 'bg-[#30D158]/14 border-[#30D158]/35 text-[#15803D] dark:text-[#6EE7B7]'
-                  : feedback.tone === 'miss'
-                    ? 'bg-[#FF375F]/12 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
-                    : feedback.tone === 'hint'
-                      ? 'bg-[#FFB340]/14 border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685]'
-                      : 'bg-black/[0.04] dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.10] text-[#515154] dark:text-[#D1D1D6]'
-              }`}
-            >
-              {feedback.tone === 'hit' && (
-                <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} aria-hidden="true" />
-              )}
-              {feedback.tone === 'miss' && (
-                <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />
-              )}
-              {feedback.tone === 'hint' && (
-                <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="leading-snug">{feedback.text}</span>
-            </div>
-          )}
         </div>
       )}
 
-      {/* 10 Numbered Dark-Glass Ranking Rows (#1 to #10) */}
-      <section className="max-w-3xl mx-auto">
+      {/* 3. 10 CLEAN, WIDE DARK-NAVY HORIZONTAL BARS (1. to 10.) */}
+      <section className="max-w-[640px] mx-auto">
         <ol
           role="list"
           data-testid="top10-rows-list"
@@ -1535,27 +1497,50 @@ export const Top10Game = memo(function Top10Game({
           {activeList.entries.map((entry) => {
             const isGuessed = guessedRankSet.has(entry.rank);
             const isMissedReveal = isGameOver && !isGuessed;
-            const isHinted = !isGuessed && !isMissedReveal && hintedRankSet.has(entry.rank);
+            const isHinted =
+              !isGuessed && !isMissedReveal && hintedRankSet.has(entry.rank);
             const isJustRevealed = lastHitRank === entry.rank && isGuessed;
 
-            const rowState: 'guessed' | 'missed' | 'hinted' | 'hidden' = isGuessed
-              ? 'guessed'
-              : isMissedReveal
-                ? 'missed'
-                : isHinted
-                  ? 'hinted'
-                  : 'hidden';
+            const rowState: 'guessed' | 'missed' | 'hinted' | 'hidden' =
+              isGuessed
+                ? 'guessed'
+                : isMissedReveal
+                  ? 'missed'
+                  : isHinted
+                    ? 'hinted'
+                    : 'hidden';
 
-            const showRowFlag = isGuessed || isMissedReveal || isHinted || showFlags;
+            const showStatValue =
+              isGuessed || isMissedReveal || showStatsBeforeReveal;
+
+            const matchedPlayer =
+              GAME_PLAYER_BY_NORM_NAME.get(
+                normalizePlayerQuery(entry.playerName)
+              ) ?? { name: entry.playerName };
+
+            const surnameHint = getPlayerSurnameHint(entry.playerName);
 
             const rowSurfaceClass =
               rowState === 'guessed'
-                ? 'bg-[#30D158]/[0.11] dark:bg-[#30D158]/[0.13] border-[#30D158]/45 shadow-[0_8px_24px_-14px_rgba(48,209,88,0.6)]'
+                ? 'bg-emerald-500/14 dark:bg-emerald-500/[0.17] border-emerald-500/55 dark:border-emerald-400/60 shadow-[0_8px_24px_-14px_rgba(52,211,153,0.75)]'
                 : rowState === 'missed'
-                  ? 'bg-[#FFB340]/[0.08] dark:bg-[#FFB340]/[0.09] border-[#FFB340]/32'
+                  ? 'bg-amber-500/10 dark:bg-amber-500/[0.12] border-amber-400/45'
                   : rowState === 'hinted'
-                    ? 'bg-[#FFB340]/[0.06] dark:bg-[#FFB340]/[0.075] border-[#FFB340]/35'
-                    : 'bg-white/75 dark:bg-[#11131B]/82 border-black/[0.07] dark:border-white/[0.08]';
+                    ? 'bg-amber-500/[0.08] dark:bg-[#132244]/95 border-amber-400/50'
+                    : 'bg-white/92 dark:bg-[#0D1A36]/95 border-slate-200 dark:border-cyan-400/20';
+
+            const rankTextClass =
+              rowState === 'guessed'
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : rowState === 'missed'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : entry.rank === 1
+                    ? 'text-amber-600 dark:text-amber-300'
+                    : entry.rank === 2
+                      ? 'text-slate-600 dark:text-slate-200'
+                      : entry.rank === 3
+                        ? 'text-amber-700 dark:text-amber-400/90'
+                        : 'text-slate-500 dark:text-cyan-300/80';
 
             return (
               <motion.li
@@ -1570,117 +1555,109 @@ export const Top10Game = memo(function Top10Game({
                     ? { scale: [0.985, 1.015, 1], opacity: 1 }
                     : { scale: 1, opacity: 1 }
                 }
-                transition={{ duration: 0.32, ease: 'easeOut' }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
                 data-testid={`top10-row-${entry.rank}`}
                 data-state={rowState}
-                className={`rounded-2xl border px-3 py-2.5 sm:px-4 sm:py-3 backdrop-blur-md transition-colors ${rowSurfaceClass}`}
+                className={`rounded-xl sm:rounded-2xl border px-3 py-2.5 sm:px-4 sm:py-3 transition-colors ${rowSurfaceClass}`}
               >
-                <div className="flex items-center justify-between gap-2.5 sm:gap-3">
-                  {/* Left: Rank Badge + Flag + Player Name / Mask */}
+                <div className="flex items-center justify-between gap-2.5 sm:gap-3.5">
+                  {/* Left: Crisp Rank (`1.`) + Sharp Rectangular Flag + Avatar/Name/Surname Hint */}
                   <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                     <span
-                      className={`w-9 h-8 rounded-xl border font-mono-num text-xs font-extrabold flex items-center justify-center shrink-0 ${getRankBadgeClass(
-                        entry.rank,
-                        rowState
-                      )}`}
+                      className={`w-7 sm:w-8 text-right font-mono-num font-black text-sm sm:text-base tabular-nums shrink-0 ${rankTextClass}`}
                     >
-                      #{entry.rank}
+                      {entry.rank}.
                     </span>
 
-                    {isGuessed || isMissedReveal ? (
+                    {/* Sharp Rectangular National Flag */}
+                    <NationBadge
+                      nationality={entry.nationalityFlag}
+                      variant="rect"
+                      size="sm"
+                      lang={lang}
+                    />
+
+                    {/* Mini PlayerAvatar on revealed rows */}
+                    {(isGuessed || isMissedReveal) && (
                       <PlayerAvatar
-                        player={
-                          GAME_PLAYER_BY_NORM_NAME.get(
-                            normalizePlayerQuery(entry.playerName)
-                          ) ?? { name: entry.playerName }
-                        }
+                        player={matchedPlayer}
                         size="xs"
+                        className="shrink-0"
                       />
-                    ) : showRowFlag ? (
-                      <NationBadge
-                        nationality={entry.nationalityFlag}
-                        size="sm"
-                        lang={lang}
-                      />
-                    ) : (
-                      <span
-                        className="w-5 h-5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.09] flex items-center justify-center text-[10px] text-[#86868B] dark:text-[#636366] shrink-0"
-                        aria-hidden="true"
-                      >
-                        ?
-                      </span>
                     )}
 
                     <div className="min-w-0 flex-1">
                       {isGuessed ? (
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <NationBadge
-                            nationality={entry.nationalityFlag}
-                            size="xs"
-                            lang={lang}
-                          />
                           <Check
-                            className="w-3.5 h-3.5 text-[#15803D] dark:text-[#30D158] shrink-0"
+                            className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
                             strokeWidth={2.8}
                             aria-hidden="true"
                           />
-                          <p className="font-display font-bold text-sm sm:text-[15px] text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                          <p className="font-display font-extrabold text-sm sm:text-[15px] text-slate-900 dark:text-white truncate">
                             {entry.playerName}
                           </p>
                         </div>
                       ) : isMissedReveal ? (
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <NationBadge
-                            nationality={entry.nationalityFlag}
-                            size="xs"
-                            lang={lang}
-                          />
-                          <p className="font-display font-bold text-sm sm:text-[15px] text-[#92400E] dark:text-[#FFD685] truncate">
-                            {entry.playerName}
-                          </p>
-                        </div>
-                      ) : isHinted ? (
-                        <p className="font-mono-num font-bold text-sm tracking-widest text-[#92400E] dark:text-[#FFD685] truncate">
-                          {getMaskedFirstLetter(entry.playerName)}
+                        <p className="font-display font-extrabold text-sm sm:text-[15px] text-amber-800 dark:text-amber-200 truncate">
+                          {entry.playerName}
                         </p>
+                      ) : isHinted ? (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                          <span
+                            data-testid={`top10-surname-hint-${entry.rank}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 font-mono-num font-black text-xs sm:text-sm tracking-wide text-amber-800 dark:text-amber-300 shrink-0"
+                          >
+                            <Lightbulb className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>{surnameHint}</span>
+                          </span>
+                          {showTextClueOnHint && (
+                            <span className="text-[11px] sm:text-xs font-medium text-amber-900/85 dark:text-amber-100/80 truncate">
+                              {entry.hint}
+                            </span>
+                          )}
+                        </div>
                       ) : (
-                        <p
+                        <div
                           aria-label={
                             lang === 'pl'
                               ? `Pozycja ${entry.rank} ukryta`
                               : `Rank ${entry.rank} hidden`
                           }
-                          className="font-mono-num text-sm tracking-[0.22em] text-[#86868B] dark:text-[#636366] select-none"
-                        >
-                          ••••••••
-                        </p>
-                      )}
-
-                      {(isHinted || isMissedReveal) && (
-                        <p className="text-[11px] text-[#78531A] dark:text-[#E5C185]/90 mt-0.5 leading-snug line-clamp-2">
-                          {isHinted && (
-                            <span className="font-bold mr-1" aria-hidden="true">
-                              💡
-                            </span>
-                          )}
-                          {entry.hint}
-                        </p>
+                          className="h-2.5 w-24 sm:w-36 rounded-full bg-slate-200/80 dark:bg-white/[0.08]"
+                        />
                       )}
                     </div>
                   </div>
 
-                  {/* Right: Exact Stat Pill */}
-                  <span
-                    className={`px-2.5 sm:px-3 py-1 rounded-full border font-mono-num text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 ${
-                      rowState === 'guessed'
-                        ? 'bg-[#30D158]/16 border-[#30D158]/40 text-[#15803D] dark:text-[#6EE7B7]'
-                        : rowState === 'missed'
-                          ? 'bg-[#FFB340]/14 border-[#FFB340]/35 text-[#92400E] dark:text-[#FFD685]'
-                          : 'bg-black/[0.045] dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.11] text-[#1D1D1F] dark:text-[#E5E5EA]'
-                    }`}
-                  >
-                    {entry.statLabel}
-                  </span>
+                  {/* Right: Stat Pill (Visible on Easy/Medium; Hidden on Hard until guessed/revealed!) */}
+                  {showStatValue ? (
+                    <span
+                      data-testid={`top10-stat-${entry.rank}`}
+                      className={`px-2.5 sm:px-3 py-1 rounded-lg border font-mono-num text-[11px] sm:text-xs font-extrabold whitespace-nowrap shrink-0 ${
+                        rowState === 'guessed'
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-800 dark:text-emerald-200'
+                          : rowState === 'missed'
+                            ? 'bg-amber-500/18 border-amber-400/45 text-amber-800 dark:text-amber-200'
+                            : 'bg-slate-100 dark:bg-[#091227] border-slate-300/80 dark:border-cyan-400/25 text-slate-800 dark:text-cyan-200'
+                      }`}
+                    >
+                      {entry.statLabel}
+                    </span>
+                  ) : (
+                    <span
+                      data-testid={`top10-stat-hidden-${entry.rank}`}
+                      aria-label={
+                        lang === 'pl'
+                          ? 'Statystyka ukryta w trybie trudnym'
+                          : 'Stat hidden in hard mode'
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#091227] border border-slate-300/70 dark:border-white/[0.10] text-slate-400 dark:text-slate-500 font-mono-num text-[11px] font-bold whitespace-nowrap shrink-0 select-none"
+                    >
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                      <span>•••</span>
+                    </span>
+                  )}
                 </div>
               </motion.li>
             );
@@ -1688,13 +1665,13 @@ export const Top10Game = memo(function Top10Game({
         </ol>
       </section>
 
-      {/* Missed Guesses Strip (so player sees who was already tried) */}
+      {/* Missed Guesses Strip */}
       {wrongGuesses.length > 0 && (
         <section
           data-testid="top10-wrong-guesses"
-          className="max-w-3xl mx-auto glass-card rounded-[20px] p-3.5 sm:p-4 space-y-2"
+          className="max-w-[640px] mx-auto rounded-2xl p-3 sm:p-3.5 bg-white/80 dark:bg-[#0B152C]/85 border border-slate-200 dark:border-white/[0.08] space-y-2"
         >
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {lang === 'pl'
               ? `Nietrafione typy (${wrongGuesses.length})`
               : `Missed guesses (${wrongGuesses.length})`}
@@ -1703,16 +1680,16 @@ export const Top10Game = memo(function Top10Game({
             {wrongGuesses.map((item) => (
               <span
                 key={item.key}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FF375F]/10 border border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-400/30 text-rose-700 dark:text-rose-300 text-xs font-bold"
               >
-                <NationBadge nationality={item.flag} size="xs" lang={lang} />
+                <X className="w-3 h-3 shrink-0" strokeWidth={2.6} aria-hidden="true" />
                 <span>{item.name}</span>
               </span>
             ))}
           </div>
         </section>
       )}
-    </div>
+    </GameArena>
   );
 });
 

@@ -7,35 +7,27 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  AlertCircle,
-  Check,
-  Infinity as InfinityIcon,
-  Lightbulb,
-  Link2,
-  Share2,
-  Shield,
-  Shuffle,
-  Sparkles,
-  Star,
-  Target,
-  Trophy,
-} from 'lucide-react';
+import { FastForward, Flag, Shuffle, Sparkles, X } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
   GAME_CLUBS,
   GAMES_PLAYERS,
   GAMES_PLAYERS_BY_ID,
   type GamePlayer,
-  type GamePlayerPosition,
 } from '../../data/gamesPlayers';
 import {
+  pickUnlimitedFiveTeammatesPuzzle,
+  selectDailyFiveTeammatesPuzzle,
+  type FiveTeammatesPuzzle,
+} from '../../data/linkPuzzlesData';
+import {
+  getPlayerPrimarySurname,
   readGameDifficulty,
   recordGameCompletion,
   seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  writeGameDifficulty,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
 import {
@@ -46,14 +38,20 @@ import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
 import {
-  ClubBadge,
   ConfettiBurst,
-  NationBadge,
+  DifficultySelector,
+  GameArena,
   PlayerAvatar,
   PlayerSearchInput,
+  ShareResultBar,
 } from './ui';
 
 type LinkMode = 'daily' | 'unlimited';
+
+// ============================================================================
+// BACKWARD-COMPATIBLE CLUB-LINK GRAPH & BFS SOLVER EXPORTS
+// Preserved for existing engine utilities and unit tests (`portalLogic.test.ts`).
+// ============================================================================
 
 export interface LinkPathStep {
   fromPlayerId: string;
@@ -93,29 +91,6 @@ export interface LinkRatingMeta {
   labelEn: string;
   pillClass: string;
 }
-
-interface PersistedDailyLinkState {
-  dateKey: string;
-  startPlayerId: string;
-  targetPlayerId: string;
-  intermediateIds: string[];
-  revealedHintCount: number;
-  recordedCompletion: boolean;
-}
-
-interface LinkFeedbackBanner {
-  tone: 'hit' | 'miss' | 'info';
-  text: string;
-}
-
-const DAILY_LINK_STORAGE_KEY = 'vg_games_link_daily_v1';
-const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_link_unlimited_played_v1';
-
-// ============================================================================
-// CLUB-LINK GRAPH & SUB-MILLISECOND BFS SOLVER
-// Built once lazily from `GAMES_PLAYERS` canonical `clubs[]`.
-// Two footballers are adjacent iff they share >= 1 canonical club.
-// ============================================================================
 
 const TOTAL_PLAYERS = GAMES_PLAYERS.length;
 
@@ -195,9 +170,6 @@ export function getClubDisplay(clubId: string): {
   return { id: clubId, name: readable || clubId, flag: '🏟️' };
 }
 
-/**
- * Returns all canonical shared club IDs (from `clubs[]`) between two players.
- */
 export function getSharedClubIds(
   playerA: GamePlayer,
   playerB: GamePlayer
@@ -223,10 +195,6 @@ function getFirstSharedClubIdByIndex(idxA: number, idxB: number): string {
   return '';
 }
 
-/**
- * Exact Breadth-First Search (BFS) shortest path over `GAMES_PLAYERS` canonical clubs.
- * Executes in < 0.1ms on the full player graph using typed arrays.
- */
 export function findShortestClubLinkPath(
   startPlayerId: string,
   targetPlayerId: string
@@ -316,10 +284,6 @@ function makePairKey(aId: string, bId: string): string {
   return aId < bId ? `${aId}::${bId}` : `${bId}::${aId}`;
 }
 
-/**
- * Single-source BFS from `startIdx` returning all target indices at exact `desiredDepth`
- * along with the parent array so shortest path reconstruction is O(depth).
- */
 function runBoundedBfsFromIndex(
   startIdx: number,
   maxDepth: number
@@ -403,19 +367,6 @@ export function getLinkMaxHints(difficulty: GameDifficulty = 'medium'): number {
   return 1;
 }
 
-function getDailyLinkStorageKey(difficulty: GameDifficulty): string {
-  return difficulty === 'medium'
-    ? DAILY_LINK_STORAGE_KEY
-    : `${DAILY_LINK_STORAGE_KEY}_${difficulty}`;
-}
-
-/**
- * Generates a guaranteed-solvable Link puzzle whose BFS shortest path (`optimalSteps`)
- * respects difficulty:
- *  - easy: 2 steps (1 bridge star) among tier-1 superstars
- *  - medium: 2 steps (fallback 3) among tier 1-2 stars
- *  - hard: 3 steps (fallback 2) across full eligible pool
- */
 export function generateLinkPuzzle(
   seedStr: string,
   options?: { excludePairKeys?: ReadonlySet<string>; difficulty?: GameDifficulty }
@@ -424,11 +375,7 @@ export function generateLinkPuzzle(
   const rng = seededRandom(seedStr);
   const exclude = options?.excludePairKeys;
   const depthOrder: readonly (2 | 3)[] =
-    difficulty === 'easy'
-      ? [2, 3]
-      : difficulty === 'hard'
-      ? [3, 2]
-      : [2, 3];
+    difficulty === 'hard' ? [3, 2] : [2, 3];
 
   const eligiblePlayers = ELIGIBLE_PLAYER_INDICES.map((i) => GAMES_PLAYERS[i]);
   const allowedIds = new Set(
@@ -461,9 +408,11 @@ export function generateLinkPuzzle(
           ? preferredTargets
           : rawTargets.filter(
               (tIdx) =>
-                !exclude || !exclude.has(makePairKey(startPlayer.id, GAMES_PLAYERS[tIdx].id))
+                !exclude ||
+                !exclude.has(makePairKey(startPlayer.id, GAMES_PLAYERS[tIdx].id))
             );
-      const candidates = nonExcludedTargets.length > 0 ? nonExcludedTargets : rawTargets;
+      const candidates =
+        nonExcludedTargets.length > 0 ? nonExcludedTargets : rawTargets;
 
       const targetIdx = candidates[Math.floor(rng() * candidates.length)];
       const targetPlayer = GAMES_PLAYERS[targetIdx];
@@ -485,7 +434,6 @@ export function generateLinkPuzzle(
     }
   }
 
-  // Deterministic guaranteed-solvable fallback (verified 2-3 step path)
   for (let i = 0; i < poolLen; i += 1) {
     const startIdx = pool[i];
     const { parent, byDepth } = runBoundedBfsFromIndex(startIdx, 3);
@@ -506,7 +454,6 @@ export function generateLinkPuzzle(
     }
   }
 
-  // Final defensive fallback
   const fallbackPath = findShortestClubLinkPath(
     'robert_lewandowski',
     'cristiano_ronaldo'
@@ -531,16 +478,6 @@ export function selectDailyLinkPuzzle(
   return generateLinkPuzzle(`${todayKey}:link:${difficulty}`, { difficulty });
 }
 
-// ============================================================================
-// FORMATTING, RATING & STORAGE HELPERS
-// ============================================================================
-
-function formatDateDots(dateKey: string): string {
-  const parts = dateKey.split('-');
-  if (parts.length !== 3) return dateKey;
-  return `${parts[2]}.${parts[1]}.${parts[0]}`;
-}
-
 export function formatPolishSteps(count: number): string {
   const abs = Math.abs(Math.floor(count));
   if (abs === 1) return '1 krok';
@@ -550,36 +487,6 @@ export function formatPolishSteps(count: number): string {
     return `${abs} kroki`;
   }
   return `${abs} kroków`;
-}
-
-function formatEnglishSteps(count: number): string {
-  const abs = Math.abs(Math.floor(count));
-  return abs === 1 ? '1 step' : `${abs} steps`;
-}
-
-function formatPolishClubsCount(count: number): string {
-  const abs = Math.abs(Math.floor(count));
-  if (abs === 1) return '1 klub';
-  const mod10 = abs % 10;
-  const mod100 = abs % 100;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return `${abs} kluby`;
-  }
-  return `${abs} klubów`;
-}
-
-function formatPositionShort(pos: GamePlayerPosition, lang: Language): string {
-  if (lang === 'en') return pos;
-  switch (pos) {
-    case 'GK':
-      return 'BR';
-    case 'DEF':
-      return 'OBR';
-    case 'MID':
-      return 'POM';
-    case 'FWD':
-      return 'NAP';
-  }
 }
 
 export function getLinkRating(
@@ -627,170 +534,331 @@ export function buildLinkShareText(params: {
   const dateDots = formatDateDots(params.dateKey);
   if (params.lang === 'en') {
     const scope = params.mode === 'daily' ? dateDots : 'Unlimited';
-    return `🔗 VeloGoal Link (${scope}): ${formatEnglishSteps(params.playerSteps)} ${rating.starsEmoji} | ${VELOGOAL_SHARE_URL}`;
+    return `🔗 VeloGoal Link (${scope}): ${params.playerSteps === 1 ? '1 step' : `${params.playerSteps} steps`} ${rating.starsEmoji} | ${VELOGOAL_SHARE_URL}`;
   }
   const scope = params.mode === 'daily' ? dateDots : 'Nieskończony';
   return `🔗 VeloGoal Link (${scope}): ${formatPolishSteps(params.playerSteps)} ${rating.starsEmoji} | ${VELOGOAL_SHARE_URL}`;
 }
 
-/**
- * Rebuilds validated chain nodes and closing club from a saved array of intermediate player IDs.
- */
-function rebuildChainFromIds(
-  startPlayer: GamePlayer,
-  targetPlayer: GamePlayer,
-  intermediateIds: readonly string[]
-): { nodes: ChainNode[]; closingClubIds: string[] } {
-  const nodes: ChainNode[] = [];
-  const usedIds = new Set<string>([startPlayer.id, targetPlayer.id]);
-  let prev = startPlayer;
+// ============================================================================
+// FUTBOL11 5-TEAMMATES TREE GAME ENGINE & STORAGE
+// ============================================================================
 
-  for (const id of intermediateIds) {
-    if (usedIds.has(id)) break;
-    const candidate = GAMES_PLAYERS_BY_ID[id];
-    if (!candidate) break;
-    const shared = getSharedClubIds(prev, candidate);
-    if (shared.length === 0) break;
-    const club = getClubDisplay(shared[0]);
-    nodes.push({
-      player: candidate,
-      clubId: shared[0],
-      clubName: club.name,
-      clubFlag: club.flag,
-      allSharedClubIds: shared,
-    });
-    usedIds.add(id);
-    prev = candidate;
+const TOTAL_TEAMMATES = 5;
+const MAX_LINK_ATTEMPTS = 6; // 5 teammate reveals + 1 final shot
+const DAILY_TREE_STORAGE_PREFIX = 'vg_games_link_tree_v2';
+const PLAYED_UNLIMITED_TARGETS_KEY = 'vg_games_link_tree_played_v2';
 
-    const closing = getSharedClubIds(candidate, targetPlayer);
-    if (closing.length > 0) {
-      return { nodes, closingClubIds: closing };
-    }
-  }
+type LinkAttemptEntry =
+  | { type: 'guess'; playerId: string; playerName: string; isCorrect: boolean }
+  | { type: 'skip' };
 
-  return { nodes, closingClubIds: [] };
+interface PersistedDailyTreeState {
+  dateKey: string;
+  puzzleId: string;
+  targetPlayerId: string;
+  revealedCount: number;
+  attempts: LinkAttemptEntry[];
+  gaveUp: boolean;
+  recordedCompletion: boolean;
 }
 
-function readPersistedDailyLink(
+interface TreeStatusBanner {
+  tone: 'emerald' | 'rose' | 'amber' | 'cyan';
+  text: string;
+}
+
+function formatDateDots(dateKey: string): string {
+  const parts = dateKey.split('-');
+  if (parts.length !== 3) return dateKey;
+  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+function getDailyTreeStorageKey(difficulty: GameDifficulty): string {
+  return `${DAILY_TREE_STORAGE_PREFIX}_${difficulty}`;
+}
+
+function readPersistedDailyTree(
   todayKey: string,
-  puzzle: LinkPuzzle,
+  puzzle: FiveTeammatesPuzzle,
   difficulty: GameDifficulty
-): PersistedDailyLinkState | null {
-  const maxHints = Math.min(getLinkMaxHints(difficulty), puzzle.optimalPath.steps.length);
-  const raw = safeGetJson<Partial<PersistedDailyLinkState> | null>(
-    getDailyLinkStorageKey(difficulty),
+): PersistedDailyTreeState | null {
+  const raw = safeGetJson<Partial<PersistedDailyTreeState> | null>(
+    getDailyTreeStorageKey(difficulty),
     null
   );
   if (
     !raw ||
     raw.dateKey !== todayKey ||
-    raw.startPlayerId !== puzzle.startPlayer.id ||
+    raw.puzzleId !== puzzle.id ||
     raw.targetPlayerId !== puzzle.targetPlayer.id
   ) {
     return null;
   }
 
-  const intermediateIds = Array.isArray(raw.intermediateIds)
-    ? raw.intermediateIds.filter(
-        (id): id is string => typeof id === 'string' && Boolean(GAMES_PLAYERS_BY_ID[id])
-      )
+  const attempts: LinkAttemptEntry[] = Array.isArray(raw.attempts)
+    ? raw.attempts.filter((item): item is LinkAttemptEntry => {
+        if (!item || typeof item !== 'object') return false;
+        if (item.type === 'skip') return true;
+        return (
+          item.type === 'guess' &&
+          typeof item.playerId === 'string' &&
+          typeof item.playerName === 'string' &&
+          typeof item.isCorrect === 'boolean'
+        );
+      })
     : [];
+
+  const revealedCount =
+    typeof raw.revealedCount === 'number' && Number.isFinite(raw.revealedCount)
+      ? Math.max(1, Math.min(TOTAL_TEAMMATES, Math.floor(raw.revealedCount)))
+      : 1;
 
   return {
     dateKey: todayKey,
-    startPlayerId: puzzle.startPlayer.id,
+    puzzleId: puzzle.id,
     targetPlayerId: puzzle.targetPlayer.id,
-    intermediateIds,
-    revealedHintCount:
-      typeof raw.revealedHintCount === 'number' && Number.isFinite(raw.revealedHintCount)
-        ? Math.max(0, Math.min(Math.floor(raw.revealedHintCount), maxHints))
-        : 0,
+    revealedCount,
+    attempts,
+    gaveUp: Boolean(raw.gaveUp),
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
 }
 
-function readPlayedUnlimitedPairs(): string[] {
-  const raw = safeGetJson<unknown>(PLAYED_UNLIMITED_STORAGE_KEY, []);
+function readPlayedUnlimitedTargets(): string[] {
+  const raw = safeGetJson<unknown>(PLAYED_UNLIMITED_TARGETS_KEY, []);
   if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is string => typeof item === 'string').slice(-60);
+  return raw.filter((item): item is string => typeof item === 'string').slice(-80);
 }
 
-function savePlayedUnlimitedPairs(pairKeys: string[]): void {
-  safeSetJson(PLAYED_UNLIMITED_STORAGE_KEY, Array.from(new Set(pairKeys)).slice(-60));
+function savePlayedUnlimitedTargets(ids: string[]): void {
+  safeSetJson(
+    PLAYED_UNLIMITED_TARGETS_KEY,
+    Array.from(new Set(ids)).slice(-80)
+  );
 }
+
+function createUnlimitedSeed(difficulty: GameDifficulty, roll: number): string {
+  const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
+  return `link5:unlimited:${difficulty}:${roll}:${Date.now().toString(36)}:${rand}`;
+}
+
+function buildTreeShareText(params: {
+  mode: LinkMode;
+  dateKey: string;
+  difficulty: GameDifficulty;
+  won: boolean;
+  attempts: readonly LinkAttemptEntry[];
+  lang: Language;
+}): string {
+  const squares = Array.from({ length: MAX_LINK_ATTEMPTS }, (_, idx) => {
+    const entry = params.attempts[idx];
+    if (!entry) return '⬜';
+    if (entry.type === 'guess' && entry.isCorrect) return '🟩';
+    if (entry.type === 'skip') return '🟨';
+    return '🟥';
+  }).join('');
+
+  const diffTag =
+    params.difficulty === 'easy'
+      ? '🟢'
+      : params.difficulty === 'hard'
+        ? '🔴'
+        : '🟡';
+
+  const scoreStr = params.won ? `${params.attempts.length}/${MAX_LINK_ATTEMPTS}` : `X/${MAX_LINK_ATTEMPTS}`;
+  const scope =
+    params.mode === 'daily'
+      ? formatDateDots(params.dateKey)
+      : params.lang === 'pl'
+        ? 'Losuj'
+        : 'Random';
+
+  return `🔗 VeloGoal Link ${diffTag} (${scope}) ${scoreStr} ${squares} | ${VELOGOAL_SHARE_URL}`;
+}
+
+/**
+ * Crisp white athletic footballer silhouette + bold glowing `?` for the unsolved top 120×120 box.
+ */
+const MysteryTreePortrait = memo(function MysteryTreePortrait({
+  isFinalShot,
+  lang,
+}: {
+  isFinalShot: boolean;
+  lang: Language;
+}) {
+  const uid = useId().replace(/:/g, '');
+  const bgId = `link-myst-bg-${uid}`;
+
+  return (
+    <div
+      data-testid="link-mystery-portrait"
+      aria-label={
+        lang === 'pl'
+          ? 'Tajemniczy piłkarz do odgadnięcia'
+          : 'Mystery footballer to guess'
+      }
+      className={`relative w-[120px] h-[120px] rounded-2xl overflow-hidden select-none border-2 transition-all ${
+        isFinalShot
+          ? 'border-amber-400 shadow-[0_0_32px_-6px_rgba(251,191,36,0.75)]'
+          : 'border-cyan-400/80 shadow-[0_0_34px_-6px_rgba(34,211,238,0.65)]'
+      }`}
+    >
+      <svg
+        viewBox="0 0 120 120"
+        width={120}
+        height={120}
+        className="w-full h-full block"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id={bgId} cx="50%" cy="30%" r="76%">
+            <stop offset="0%" stopColor="#1D4ED8" stopOpacity="0.92" />
+            <stop offset="58%" stopColor="#0E2148" stopOpacity="0.98" />
+            <stop offset="100%" stopColor="#071024" />
+          </radialGradient>
+        </defs>
+
+        <rect width="120" height="120" fill={`url(#${bgId})`} />
+
+        {/* Subtle floodlight arc */}
+        <circle
+          cx="60"
+          cy="34"
+          r="46"
+          fill="none"
+          stroke="#38BDF8"
+          strokeOpacity="0.16"
+          strokeWidth="1.2"
+        />
+
+        {/* Crisp white footballer head & athletic shoulders silhouette */}
+        <circle cx="60" cy="40" r="19" fill="#FFFFFF" fillOpacity="0.94" />
+        <path
+          d="M22 118 C25 84 39 70 60 70 C81 70 95 84 98 118 Z"
+          fill="#FFFFFF"
+          fillOpacity="0.94"
+        />
+        {/* Subtle dark collar V accent */}
+        <path
+          d="M49 71 L60 82 L71 71"
+          fill="none"
+          stroke="#0E2148"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+
+      {/* Bold glowing ? centerpiece */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-x-0 bottom-2.5 flex items-center justify-center font-display font-black text-4xl leading-none drop-shadow-[0_2px_10px_rgba(2,8,23,0.75)] ${
+          isFinalShot ? 'text-amber-500' : 'text-[#0B1733]'
+        }`}
+      >
+        ?
+      </span>
+    </div>
+  );
+});
 
 // ============================================================================
-// COMPONENT: LinkGame
+// COMPONENT: LinkGame (Futbol11 5-Teammates Visual Tree)
 // ============================================================================
 
 export const LinkGame = memo(function LinkGame({
   lang,
   todayKey,
   difficulty: difficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
 }: LazyGameComponentProps) {
-  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
-  const prefersReducedMotion = useReducedMotion();
   const feedbackId = useId();
+  const [localDifficulty, setLocalDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
+  const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
 
   const dailyPuzzle = useMemo(
-    () => selectDailyLinkPuzzle(todayKey, difficulty),
+    () => selectDailyFiveTeammatesPuzzle(todayKey, difficulty),
     [todayKey, difficulty]
   );
 
   const initialDaily = useMemo(
-    () => readPersistedDailyLink(todayKey, dailyPuzzle, difficulty),
+    () => readPersistedDailyTree(todayKey, dailyPuzzle, difficulty),
     [todayKey, dailyPuzzle, difficulty]
   );
 
   const [mode, setMode] = useState<LinkMode>('daily');
-  const [unlimitedPuzzle, setUnlimitedPuzzle] = useState<LinkPuzzle | null>(null);
-  const [unlimitedRollCount, setUnlimitedRollCount] = useState<number>(0);
+  const [unlimitedRoll, setUnlimitedRoll] = useState<number>(0);
+  const [unlimitedPuzzle, setUnlimitedPuzzle] =
+    useState<FiveTeammatesPuzzle | null>(null);
 
-  const [intermediateIds, setIntermediateIds] = useState<string[]>(
-    () => initialDaily?.intermediateIds ?? []
+  const [revealedCount, setRevealedCount] = useState<number>(
+    () => initialDaily?.revealedCount ?? 1
   );
-  const [revealedHintCount, setRevealedHintCount] = useState<number>(
-    () => initialDaily?.revealedHintCount ?? 0
+  const [attempts, setAttempts] = useState<LinkAttemptEntry[]>(
+    () => initialDaily?.attempts ?? []
+  );
+  const [gaveUp, setGaveUp] = useState<boolean>(
+    () => initialDaily?.gaveUp ?? false
   );
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
 
+  const [newlyFlippedIdx, setNewlyFlippedIdx] = useState<number | null>(null);
   const [query, setQuery] = useState<string>('');
-  const [feedback, setFeedback] = useState<LinkFeedbackBanner | null>(null);
+  const [statusBanner, setStatusBanner] = useState<TreeStatusBanner | null>(
+    null
+  );
   const [isShaking, setIsShaking] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const activePuzzle = mode === 'daily' ? dailyPuzzle : unlimitedPuzzle ?? dailyPuzzle;
+  const activePuzzle: FiveTeammatesPuzzle =
+    mode === 'daily' ? dailyPuzzle : unlimitedPuzzle ?? dailyPuzzle;
 
-  // Reset Daily or Unlimited state cleanly if midnight rolls over or difficulty changes
+  // Reset Daily or Unlimited state cleanly when Europe/Warsaw date or difficulty changes
   const activeStateKey = `${todayKey}:${difficulty}`;
   const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
     if (loadedStateKey !== activeStateKey) {
+      setQuery('');
+      setStatusBanner(null);
+      setNewlyFlippedIdx(null);
       if (mode === 'daily') {
-        const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
-        setIntermediateIds(saved?.intermediateIds ?? []);
-        setRevealedHintCount(saved?.revealedHintCount ?? 0);
+        const saved = readPersistedDailyTree(todayKey, dailyPuzzle, difficulty);
+        setRevealedCount(saved?.revealedCount ?? 1);
+        setAttempts(saved?.attempts ?? []);
+        setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setQuery('');
-        setFeedback(null);
       } else {
-        const seed = `${todayKey}:link:unlimited:${Date.now()}:${difficulty}`;
-        const nextPuzzle = generateLinkPuzzle(seed, { difficulty });
+        const played = new Set(readPlayedUnlimitedTargets());
+        const nextPuzzle = pickUnlimitedFiveTeammatesPuzzle(
+          difficulty,
+          played,
+          createUnlimitedSeed(difficulty, unlimitedRoll + 1)
+        );
         setUnlimitedPuzzle(nextPuzzle);
-        setIntermediateIds([]);
-        setRevealedHintCount(0);
+        setRevealedCount(1);
+        setAttempts([]);
+        setGaveUp(false);
         setRecordedCompletion(false);
-        setQuery('');
-        setFeedback(null);
       }
       setLoadedStateKey(activeStateKey);
     }
-  }, [loadedStateKey, activeStateKey, todayKey, dailyPuzzle, difficulty, mode]);
+  }, [
+    loadedStateKey,
+    activeStateKey,
+    todayKey,
+    dailyPuzzle,
+    difficulty,
+    mode,
+    unlimitedRoll,
+  ]);
 
   useEffect(() => {
     if (!isShaking) return;
@@ -798,381 +866,358 @@ export const LinkGame = memo(function LinkGame({
     return () => window.clearTimeout(t);
   }, [isShaking]);
 
-  const { nodes: chainNodes, closingClubIds } = useMemo(
-    () =>
-      rebuildChainFromIds(
-        activePuzzle.startPlayer,
-        activePuzzle.targetPlayer,
-        intermediateIds
-      ),
-    [activePuzzle.startPlayer, activePuzzle.targetPlayer, intermediateIds]
+  const isWon = useMemo(
+    () => attempts.some((a) => a.type === 'guess' && a.isCorrect),
+    [attempts]
   );
+  const isLost = !isWon && (gaveUp || attempts.length >= MAX_LINK_ATTEMPTS);
+  const isGameOver = isWon || isLost;
+  const isFinalShot = !isGameOver && revealedCount >= TOTAL_TEAMMATES;
 
-  const isWon = closingClubIds.length > 0;
-  const playerSteps = isWon ? chainNodes.length + 1 : chainNodes.length;
-  const currentAnchorPlayer =
-    chainNodes.length > 0
-      ? chainNodes[chainNodes.length - 1].player
-      : activePuzzle.startPlayer;
+  // Dismiss mobile keyboard smoothly on finish
+  useEffect(() => {
+    if (isGameOver) {
+      searchInputRef.current?.blur();
+    }
+  }, [isGameOver]);
 
-  const closingClubDisplay = useMemo(
-    () => (closingClubIds[0] ? getClubDisplay(closingClubIds[0]) : null),
-    [closingClubIds]
-  );
-
-  const usedPlayerIdSet = useMemo(() => {
-    const set = new Set<string>([activePuzzle.startPlayer.id]);
-    for (const node of chainNodes) set.add(node.player.id);
-    return set;
-  }, [activePuzzle.startPlayer.id, chainNodes]);
-
-  // Persist Daily progress to localStorage (guarded by loadedStateKey)
+  // Persist Daily state & record completion in gamesEngine
   useEffect(() => {
     if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
-    const payload: PersistedDailyLinkState = {
+
+    let nextRecorded = recordedCompletion;
+    if (isGameOver && !recordedCompletion) {
+      const score = isWon
+        ? Math.max(1, MAX_LINK_ATTEMPTS - attempts.length + 1)
+        : 0;
+      recordGameCompletion('link', {
+        won: isWon,
+        score,
+        maxScore: MAX_LINK_ATTEMPTS,
+        attempts: attempts.length,
+      });
+      nextRecorded = true;
+      setRecordedCompletion(true);
+      onStatsUpdated?.();
+    }
+
+    safeSetJson(getDailyTreeStorageKey(difficulty), {
       dateKey: todayKey,
-      startPlayerId: dailyPuzzle.startPlayer.id,
+      puzzleId: dailyPuzzle.id,
       targetPlayerId: dailyPuzzle.targetPlayer.id,
-      intermediateIds: chainNodes.map((n) => n.player.id),
-      revealedHintCount,
-      recordedCompletion,
-    };
-    safeSetJson(getDailyLinkStorageKey(difficulty), payload);
+      revealedCount,
+      attempts,
+      gaveUp,
+      recordedCompletion: nextRecorded,
+    } satisfies PersistedDailyTreeState);
   }, [
     mode,
     loadedStateKey,
     activeStateKey,
     todayKey,
     difficulty,
-    dailyPuzzle.startPlayer.id,
+    dailyPuzzle.id,
     dailyPuzzle.targetPlayer.id,
-    chainNodes,
-    revealedHintCount,
-    recordedCompletion,
-  ]);
-
-  // Record Daily completion once in gamesEngine.ts
-  useEffect(() => {
-    if (mode !== 'daily' || !isWon || recordedCompletion || loadedStateKey !== activeStateKey) return;
-    const rating = getLinkRating(playerSteps, activePuzzle.optimalSteps);
-    recordGameCompletion('link', {
-      won: true,
-      score: rating.stars,
-      maxScore: 3,
-      attempts: playerSteps,
-    });
-    setRecordedCompletion(true);
-    onStatsUpdated?.();
-  }, [
-    mode,
-    loadedStateKey,
-    activeStateKey,
+    revealedCount,
+    attempts,
+    gaveUp,
+    isGameOver,
     isWon,
     recordedCompletion,
-    playerSteps,
-    activePuzzle.optimalSteps,
     onStatsUpdated,
   ]);
 
-  const triggerInvalidShake = useCallback((message: string) => {
-    triggerHaptic(20);
-    setIsShaking(true);
-    setFeedback({ tone: 'miss', text: message });
-  }, []);
+  // Track played targets in Unlimited mode
+  useEffect(() => {
+    if (mode !== 'unlimited' || !isGameOver) return;
+    const prev = readPlayedUnlimitedTargets();
+    if (!prev.includes(activePuzzle.targetPlayer.id)) {
+      savePlayedUnlimitedTargets([...prev, activePuzzle.targetPlayer.id]);
+    }
+  }, [mode, isGameOver, activePuzzle.targetPlayer.id]);
 
-  const handleSelectCandidate = useCallback(
+  const guessedWrongIdSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const a of attempts) {
+      if (a.type === 'guess' && !a.isCorrect) {
+        s.add(a.playerId);
+      }
+    }
+    return s;
+  }, [attempts]);
+
+  const revealedTeammateIdSet = useMemo(() => {
+    const s = new Set<string>();
+    for (let i = 0; i < Math.min(revealedCount, TOTAL_TEAMMATES); i += 1) {
+      s.add(activePuzzle.teammates[i].player.id);
+    }
+    return s;
+  }, [activePuzzle.teammates, revealedCount]);
+
+  const handleDifficultySelect = useCallback(
+    (next: GameDifficulty) => {
+      if (next === difficulty) return;
+      writeGameDifficulty(next);
+      setLocalDifficulty(next);
+      onDifficultyChange?.(next);
+    },
+    [difficulty, onDifficultyChange]
+  );
+
+  const handleSelectPlayer = useCallback(
     (candidate: GamePlayer) => {
-      if (isWon) return;
+      if (isGameOver) return;
 
-      if (candidate.id === activePuzzle.startPlayer.id) {
-        triggerInvalidShake(
-          lang === 'pl'
-            ? `${candidate.name} jest już punktem START w łańcuchu.`
-            : `${candidate.name} is already the START player.`
-        );
-        return;
-      }
-
-      if (usedPlayerIdSet.has(candidate.id)) {
-        triggerInvalidShake(
-          lang === 'pl'
-            ? `${candidate.name} jest już w Twoim łańcuchu.`
-            : `${candidate.name} is already in your chain.`
-        );
-        return;
-      }
-
-      if (candidate.id === activePuzzle.targetPlayer.id) {
-        triggerInvalidShake(
-          lang === 'pl'
-            ? `${candidate.name} nie grał w żadnym wspólnym klubie z ${currentAnchorPlayer.name}`
-            : `${candidate.name} did not share any club with ${currentAnchorPlayer.name}`
-        );
+      if (guessedWrongIdSet.has(candidate.id)) {
+        triggerHaptic(10);
+        setStatusBanner({
+          tone: 'amber',
+          text:
+            lang === 'pl'
+              ? `${candidate.name} był już typowany!`
+              : `${candidate.name} was already guessed!`,
+        });
         setQuery('');
         return;
       }
 
-      const sharedWithAnchor = getSharedClubIds(currentAnchorPlayer, candidate);
-      if (sharedWithAnchor.length === 0) {
-        triggerInvalidShake(
-          lang === 'pl'
-            ? `${candidate.name} nie dzielił żadnego klubu z ${currentAnchorPlayer.name}`
-            : `${candidate.name} never shared a club with ${currentAnchorPlayer.name}`
-        );
+      if (revealedTeammateIdSet.has(candidate.id)) {
+        triggerHaptic(10);
+        setStatusBanner({
+          tone: 'cyan',
+          text:
+            lang === 'pl'
+              ? `${candidate.name} to jeden z odkrytych kolegów z drużyny!`
+              : `${candidate.name} is one of the revealed teammates!`,
+        });
         setQuery('');
-        searchInputRef.current?.focus();
         return;
       }
 
-      const nextIds = [...chainNodes.map((n) => n.player.id), candidate.id];
-      const connectingClub = getClubDisplay(sharedWithAnchor[0]);
-      const sharedWithTarget = getSharedClubIds(
-        candidate,
-        activePuzzle.targetPlayer
-      );
+      const isHit = candidate.id === activePuzzle.targetPlayer.id;
+      const nextAttempts: LinkAttemptEntry[] = [
+        ...attempts,
+        {
+          type: 'guess',
+          playerId: candidate.id,
+          playerName: candidate.name,
+          isCorrect: isHit,
+        },
+      ];
 
-      setIntermediateIds((prev) =>
-        prev.includes(candidate.id) ? prev : [...prev, candidate.id]
-      );
+      setAttempts(nextAttempts);
       setQuery('');
 
-      if (sharedWithTarget.length > 0) {
-        const finalClub = getClubDisplay(sharedWithTarget[0]);
-        const totalSteps = nextIds.length + 1;
-        const rating = getLinkRating(totalSteps, activePuzzle.optimalSteps);
-        triggerHaptic(18);
-        setFeedback({
-          tone: 'hit',
+      if (isHit) {
+        triggerHaptic(16);
+        setRevealedCount(TOTAL_TEAMMATES);
+        setNewlyFlippedIdx(null);
+        setStatusBanner({
+          tone: 'emerald',
           text:
             lang === 'pl'
-              ? `Automatyczne połączenie przez ${finalClub.name}! ${rating.labelPl} (${formatPolishSteps(totalSteps)})`
-              : `Auto-connected via ${finalClub.name}! ${rating.labelEn} (${formatEnglishSteps(totalSteps)})`,
+              ? `✓ Brawo! To ${activePuzzle.targetPlayer.name} — odgadnięto w ${nextAttempts.length}. próbie!`
+              : `✓ Spot on! It's ${activePuzzle.targetPlayer.name} — solved in ${nextAttempts.length}!`,
         });
-        onNotify?.(
-          lang === 'pl'
-            ? `${rating.labelPl} Połączono w ${formatPolishSteps(totalSteps)}.`
-            : `${rating.labelEn} Connected in ${formatEnglishSteps(totalSteps)}.`,
-          rating.stars === 3 ? 'gold' : 'sapphire'
-        );
+        return;
+      }
+
+      // Wrong guess: flip next teammate card (#2 -> #5), or finish on final shot
+      triggerHaptic(22);
+      setIsShaking(true);
+
+      if (revealedCount < TOTAL_TEAMMATES) {
+        const nextRevealed = revealedCount + 1;
+        setRevealedCount(nextRevealed);
+        setNewlyFlippedIdx(nextRevealed);
+        const unlockedMate = activePuzzle.teammates[nextRevealed - 1];
+        const unlockedSurname = getPlayerPrimarySurname(
+          unlockedMate.player.name
+        ).toLocaleUpperCase('pl-PL');
+        setStatusBanner({
+          tone: 'rose',
+          text:
+            lang === 'pl'
+              ? `✗ To nie ${candidate.name} — odkryto kolegę #${nextRevealed}: ${unlockedSurname}`
+              : `✗ Not ${candidate.name} — teammate #${nextRevealed} revealed: ${unlockedSurname}`,
+        });
       } else {
-        triggerHaptic(12);
-        setFeedback({
-          tone: 'hit',
+        setStatusBanner({
+          tone: 'rose',
           text:
             lang === 'pl'
-              ? `Połączono przez ${connectingClub.name}! Szukaj wspólnego klubu z ${candidate.name}.`
-              : `Linked via ${connectingClub.name}! Now connect from ${candidate.name}.`,
+              ? `✗ Koniec prób! Szukanym piłkarzem był ${activePuzzle.targetPlayer.name}.`
+              : `✗ Out of tries! The mystery player was ${activePuzzle.targetPlayer.name}.`,
         });
-        searchInputRef.current?.focus();
       }
     },
     [
-      isWon,
-      activePuzzle.startPlayer.id,
+      isGameOver,
+      guessedWrongIdSet,
+      revealedTeammateIdSet,
       activePuzzle.targetPlayer,
-      activePuzzle.optimalSteps,
-      usedPlayerIdSet,
-      currentAnchorPlayer,
-      chainNodes,
+      activePuzzle.teammates,
+      attempts,
+      revealedCount,
       lang,
-      onNotify,
-      triggerInvalidShake,
     ]
   );
 
-  const handleUndoStep = useCallback(() => {
-    if (isWon || chainNodes.length === 0) return;
-    triggerHaptic(8);
-    const nextIds = chainNodes.slice(0, -1).map((n) => n.player.id);
-    const prevAnchor =
-      chainNodes.length >= 2
-        ? chainNodes[chainNodes.length - 2].player
-        : activePuzzle.startPlayer;
-    setIntermediateIds(nextIds);
-    setFeedback({
-      tone: 'info',
-      text:
-        lang === 'pl'
-          ? `Cofnięto ostatni krok. Aktualny punkt: ${prevAnchor.name}.`
-          : `Undid last step. Current anchor: ${prevAnchor.name}.`,
-    });
-    searchInputRef.current?.focus();
-  }, [isWon, chainNodes, activePuzzle.startPlayer, lang]);
+  const handleSkipOrReveal = useCallback(() => {
+    if (isGameOver) return;
 
-  const totalOptimalHints = Math.min(
-    getLinkMaxHints(difficulty),
-    activePuzzle.optimalPath.steps.length
-  );
-  const hasMoreHints = revealedHintCount < totalOptimalHints;
-
-  const handleRevealHint = useCallback(() => {
-    if (isWon || !hasMoreHints) return;
-    triggerHaptic(10);
-    const nextIdx = revealedHintCount;
-    const step = activePuzzle.optimalPath.steps[nextIdx];
-    if (!step) return;
-    setRevealedHintCount(nextIdx + 1);
-    setFeedback({
-      tone: 'info',
-      text:
-        lang === 'pl'
-          ? `Podpowiedź (${nextIdx + 1}/${totalOptimalHints}): Na optymalnej ścieżce pojawia się klub ${step.sharedClubName}.`
-          : `Hint (${nextIdx + 1}/${totalOptimalHints}): Optimal path passes through ${step.sharedClubName}.`,
-    });
+    if (revealedCount < TOTAL_TEAMMATES) {
+      triggerHaptic(12);
+      const nextRevealed = revealedCount + 1;
+      setAttempts((prev) => [...prev, { type: 'skip' }]);
+      setRevealedCount(nextRevealed);
+      setNewlyFlippedIdx(nextRevealed);
+      setQuery('');
+      const unlockedMate = activePuzzle.teammates[nextRevealed - 1];
+      const unlockedSurname = getPlayerPrimarySurname(
+        unlockedMate.player.name
+      ).toLocaleUpperCase('pl-PL');
+      setStatusBanner({
+        tone: 'amber',
+        text:
+          nextRevealed === TOTAL_TEAMMATES
+            ? lang === 'pl'
+              ? `Odkryto #5: ${unlockedSurname} — teraz masz 1 ostatni strzał!`
+              : `Revealed #5: ${unlockedSurname} — 1 final shot left!`
+            : lang === 'pl'
+              ? `Pominięto — odkryto kolegę #${nextRevealed}: ${unlockedSurname}`
+              : `Skipped — teammate #${nextRevealed} revealed: ${unlockedSurname}`,
+      });
+    } else {
+      // On final shot, give up & reveal target
+      triggerHaptic(18);
+      setGaveUp(true);
+      setQuery('');
+      setStatusBanner({
+        tone: 'amber',
+        text:
+          lang === 'pl'
+            ? `Odkryto odpowiedź: ${activePuzzle.targetPlayer.name}`
+            : `Answer revealed: ${activePuzzle.targetPlayer.name}`,
+      });
+    }
   }, [
-    isWon,
-    hasMoreHints,
-    revealedHintCount,
-    activePuzzle.optimalPath.steps,
-    totalOptimalHints,
+    isGameOver,
+    revealedCount,
+    activePuzzle.teammates,
+    activePuzzle.targetPlayer.name,
     lang,
   ]);
 
-  const startFreshUnlimited = useCallback(
-    (excludeCurrentPairKey?: string) => {
-      const prevPlayed = readPlayedUnlimitedPairs();
-      const excludeSet = new Set<string>(prevPlayed);
-      if (excludeCurrentPairKey) excludeSet.add(excludeCurrentPairKey);
-
-      const nextRoll = unlimitedRollCount + 1;
-      const seed = `${todayKey}:link:unlimited:${Date.now()}:${nextRoll}:${Math.random()
-        .toString(36)
-        .slice(2, 8)}`;
-      const nextPuzzle = generateLinkPuzzle(seed, {
-        excludePairKeys: excludeSet,
-        difficulty,
-      });
-
-      const nextPairKey = makePairKey(
-        nextPuzzle.startPlayer.id,
-        nextPuzzle.targetPlayer.id
-      );
-      savePlayedUnlimitedPairs([...prevPlayed, nextPairKey]);
-
-      setUnlimitedRollCount(nextRoll);
-      setUnlimitedPuzzle(nextPuzzle);
-      setMode('unlimited');
-      setIntermediateIds([]);
-      setRevealedHintCount(0);
-      setRecordedCompletion(false);
-      setQuery('');
-      setFeedback(null);
-    },
-    [todayKey, unlimitedRollCount, difficulty]
-  );
+  const handleStartUnlimited = useCallback(() => {
+    triggerHaptic(12);
+    const nextRoll = unlimitedRoll + 1;
+    const played = new Set(readPlayedUnlimitedTargets());
+    played.add(activePuzzle.targetPlayer.id);
+    const nextPuzzle = pickUnlimitedFiveTeammatesPuzzle(
+      difficulty,
+      played,
+      createUnlimitedSeed(difficulty, nextRoll)
+    );
+    setUnlimitedRoll(nextRoll);
+    setUnlimitedPuzzle(nextPuzzle);
+    setMode('unlimited');
+    setRevealedCount(1);
+    setAttempts([]);
+    setGaveUp(false);
+    setRecordedCompletion(false);
+    setNewlyFlippedIdx(null);
+    setQuery('');
+    setStatusBanner(null);
+  }, [unlimitedRoll, activePuzzle.targetPlayer.id, difficulty]);
 
   const handleSwitchMode = useCallback(
     (nextMode: LinkMode) => {
-      if (nextMode === mode) return;
-      triggerHaptic(10);
-      setQuery('');
-      setFeedback(null);
-
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyLink(todayKey, dailyPuzzle, difficulty);
+        if (mode === 'daily') return;
+        triggerHaptic(10);
+        const saved = readPersistedDailyTree(todayKey, dailyPuzzle, difficulty);
         setMode('daily');
-        setIntermediateIds(saved?.intermediateIds ?? []);
-        setRevealedHintCount(saved?.revealedHintCount ?? 0);
+        setRevealedCount(saved?.revealedCount ?? 1);
+        setAttempts(saved?.attempts ?? []);
+        setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
+        setNewlyFlippedIdx(null);
+        setQuery('');
+        setStatusBanner(null);
       } else {
-        startFreshUnlimited(
-          makePairKey(dailyPuzzle.startPlayer.id, dailyPuzzle.targetPlayer.id)
-        );
+        handleStartUnlimited();
       }
     },
-    [mode, todayKey, dailyPuzzle, difficulty, startFreshUnlimited]
+    [mode, todayKey, dailyPuzzle, difficulty, handleStartUnlimited]
   );
-
-  const handleDrawNewUnlimited = useCallback(() => {
-    triggerHaptic(12);
-    startFreshUnlimited(
-      makePairKey(activePuzzle.startPlayer.id, activePuzzle.targetPlayer.id)
-    );
-  }, [
-    activePuzzle.startPlayer.id,
-    activePuzzle.targetPlayer.id,
-    startFreshUnlimited,
-  ]);
 
   const handleShare = useCallback(async () => {
-    triggerHaptic(10);
-    const shareText = buildLinkShareText({
+    const text = buildTreeShareText({
       mode,
       dateKey: todayKey,
-      playerSteps,
-      optimalSteps: activePuzzle.optimalSteps,
+      difficulty,
+      won: isWon,
+      attempts,
       lang,
     });
-    await shareGameResult(shareText, onNotify, lang);
-  }, [
-    mode,
-    todayKey,
-    playerSteps,
-    activePuzzle.optimalSteps,
-    lang,
-    onNotify,
-  ]);
+    await shareGameResult(text, onNotify, lang);
+  }, [mode, todayKey, difficulty, isWon, attempts, lang, onNotify]);
 
-  const rating = useMemo(
-    () => getLinkRating(playerSteps, activePuzzle.optimalSteps),
-    [playerSteps, activePuzzle.optimalSteps]
-  );
+  // Branch center X positions in viewBox="0 0 500 56" matching 5 equal columns
+  const branchCentersX = [50, 150, 250, 350, 450] as const;
 
-  const revealedHintSteps = useMemo(
-    () => activePuzzle.optimalPath.steps.slice(0, revealedHintCount),
-    [activePuzzle.optimalPath.steps, revealedHintCount]
+  const wrongGuessesOnly = useMemo(
+    () =>
+      attempts.filter(
+        (a): a is Extract<LinkAttemptEntry, { type: 'guess' }> =>
+          a.type === 'guess' && !a.isCorrect
+      ),
+    [attempts]
   );
 
   return (
-    <div className="space-y-5" data-testid="link-game">
+    <GameArena testId="link-game">
       <ConfettiBurst active={isWon} />
-      {/* Top Apple Sports Obsidian Header + Mode Switcher */}
-      <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
-        <div
-          className="pointer-events-none absolute -top-24 -right-20 w-64 h-64 rounded-full bg-[#BF5AF2]/16 blur-3xl"
-          aria-hidden="true"
-        />
 
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#BF5AF2]/15 border border-[#BF5AF2]/34 flex items-center justify-center text-[#9A34D1] dark:text-[#D896FF] shrink-0">
-              <Link2 className="w-5 h-5" strokeWidth={2.2} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                {lang === 'pl' ? 'Link — Łańcuch Graczy' : 'Link — Player Chain'}
-              </h1>
-              <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-                {mode === 'daily'
-                  ? lang === 'pl'
-                    ? `Wyzwanie dnia · ${formatDateDots(todayKey)} · Połącz piłkarzy wspólnymi klubami`
-                    : `Daily challenge · ${formatDateDots(todayKey)} · Connect footballers via shared clubs`
-                  : lang === 'pl'
-                    ? 'Tryb Nieskończony · każda para ma gwarantowaną najkrótszą ścieżkę BFS'
-                    : 'Unlimited Mode · every pair has a BFS-verified shortest club chain'}
-              </p>
-            </div>
-          </div>
+      {/* Scoped compositor-only card flip animation respecting prefers-reduced-motion */}
+      <style>{`@keyframes vg-link-flip{0%{opacity:0;transform:perspective(620px) rotateY(-84deg) scale(.88)}60%{opacity:1;transform:perspective(620px) rotateY(8deg) scale(1.03)}100%{opacity:1;transform:perspective(620px) rotateY(0deg) scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-link-flip-reveal{animation:vg-link-flip .48s cubic-bezier(.22,1,.36,1) both}}`}</style>
 
-          {/* Daily / Unlimited Mode Segmented Control */}
+      {/* 1. CLEAN CENTERED FUTBOL11 HEADER */}
+      <header className="max-w-[660px] mx-auto text-center space-y-3">
+        <div className="space-y-1">
+          <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight uppercase text-slate-900 dark:text-white leading-none">
+            VELOGOAL LINK
+          </h1>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {mode === 'daily'
+              ? `${lang === 'pl' ? 'Wyzwanie dnia' : 'Daily challenge'} · ${formatDateDots(todayKey)}`
+              : lang === 'pl'
+                ? 'Tryb losowy · 5 prawdziwych kolegów z boiska'
+                : 'Random mode · 5 verified real-life teammates'}
+          </p>
+        </div>
+
+        {/* Mode Pills (📅 Dzień / ♾️ Losuj) + 3-Tier Difficulty Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
             role="group"
-            aria-label={lang === 'pl' ? 'Tryb gry' : 'Game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto shrink-0"
+            aria-label={lang === 'pl' ? 'Tryb gry Link' : 'Link game mode'}
+            className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-[#0B1224]/90 border border-black/[0.08] dark:border-white/[0.12] shadow-inner"
           >
             <button
               type="button"
               data-testid="link-mode-daily"
               onClick={() => handleSwitchMode('daily')}
               aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'daily'
-                  ? 'bg-[#BF5AF2] text-white font-bold shadow-[0_4px_14px_-4px_rgba(191,90,242,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Dzienny' : 'Daily'}</span>
+              <span aria-hidden="true">📅</span>
+              <span>{lang === 'pl' ? 'Dzień' : 'Daily'}</span>
             </button>
 
             <button
@@ -1180,652 +1225,469 @@ export const LinkGame = memo(function LinkGame({
               data-testid="link-mode-unlimited"
               onClick={() => handleSwitchMode('unlimited')}
               aria-pressed={mode === 'unlimited'}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'unlimited'
-                  ? 'bg-[#BF5AF2] text-white font-bold shadow-[0_4px_14px_-4px_rgba(191,90,242,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
+              <span aria-hidden="true">♾️</span>
+              <span>{lang === 'pl' ? 'Losuj' : 'Random'}</span>
             </button>
           </div>
+
+          <DifficultySelector
+            value={difficulty}
+            onChange={handleDifficultySelect}
+            lang={lang}
+            compact
+          />
         </div>
 
-        {/* Status Strip + Unlimited Quick Draw */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              data-testid="link-optimal-pill"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#BF5AF2]/14 border border-[#BF5AF2]/32 text-[#7E22CE] dark:text-[#D896FF] text-xs font-bold font-mono-num"
-            >
-              <Sparkles className="w-3 h-3" aria-hidden="true" />
-              <span>
-                {lang === 'pl'
-                  ? `Optimum: ${formatPolishSteps(activePuzzle.optimalSteps)}`
-                  : `Optimal: ${formatEnglishSteps(activePuzzle.optimalSteps)}`}
-              </span>
-            </span>
-
-            <span
-              data-testid="link-steps-pill"
-              className={`inline-flex items-center px-3 py-1 rounded-full border text-xs font-bold font-mono-num ${
-                isWon
-                  ? 'bg-[#30D158]/16 border-[#30D158]/38 text-[#15803D] dark:text-[#6EE7B7]'
-                  : 'apple-meta-tag border-transparent'
-              }`}
-            >
-              {lang === 'pl'
-                ? `Twoje kroki: ${playerSteps}`
-                : `Your steps: ${playerSteps}`}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            data-testid="link-new-unlimited-btn"
-            onClick={handleDrawNewUnlimited}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
+        {/* Crisp Compact Progress Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span
+            data-testid="link-revealed-pill"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/12 border border-cyan-400/35 text-cyan-800 dark:text-cyan-300 text-xs font-extrabold font-mono-num"
           >
-            <Shuffle className="w-3.5 h-3.5 text-[#BF5AF2]" aria-hidden="true" />
-            <span>
-              {lang === 'pl'
-                ? 'Losuj nowe połączenie (Nieskończony)'
-                : 'Draw new connection (Unlimited)'}
-            </span>
-          </button>
-        </div>
-      </section>
+            {lang === 'pl' ? 'Odkryci:' : 'Revealed:'}{' '}
+            {isGameOver ? TOTAL_TEAMMATES : revealedCount}/{TOTAL_TEAMMATES}
+          </span>
 
-      {/* Victory Summary & 1-Click Share Card */}
-      <AnimatePresence>
-        {isWon && (
-          <motion.section
-            key="link-victory-card"
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 10, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.28, ease: 'easeOut' }}
-            data-testid="link-summary-card"
-            className="max-w-3xl mx-auto glass-card rounded-[24px] p-5 sm:p-6 space-y-4 relative overflow-hidden border-[#30D158]/35"
-          >
-            <div
-              className="pointer-events-none absolute -top-20 -right-16 w-60 h-60 rounded-full bg-[#30D158]/22 blur-3xl"
-              aria-hidden="true"
-            />
-
-            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    data-testid="link-rating-badge"
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold tracking-wide ${rating.pillClass}`}
-                  >
-                    <span>{lang === 'pl' ? rating.labelPl : rating.labelEn}</span>
-                  </span>
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-full apple-meta-tag font-mono-num text-[11px] font-bold">
-                    {lang === 'pl'
-                      ? `${formatPolishSteps(playerSteps)} · Optimum ${activePuzzle.optimalSteps}`
-                      : `${formatEnglishSteps(playerSteps)} · Optimal ${activePuzzle.optimalSteps}`}
-                  </span>
-                </div>
-
-                <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1.5">
-                    <NationBadge nationality={activePuzzle.startPlayer.nationality} size="xs" lang={lang} />
-                    <span>{activePuzzle.startPlayer.name}</span>
-                  </span>
-                  <span className="text-[#30D158]" aria-hidden="true">
-                    ↔
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <NationBadge nationality={activePuzzle.targetPlayer.nationality} size="xs" lang={lang} />
-                    <span>{activePuzzle.targetPlayer.name}</span>
-                  </span>
-                </h2>
-                <p className="text-xs text-[#515154] dark:text-[#A1A1AA]">
-                  {playerSteps <= activePuzzle.optimalSteps
-                    ? lang === 'pl'
-                      ? 'Znalazłeś absolutnie najkrótszą możliwą drogę w grafie klubów!'
-                      : 'You found the shortest possible path in the club graph!'
-                    : lang === 'pl'
-                      ? `Łańcuch domknięty! Poniżej możesz porównać swoją trasę z optymalną ścieżką BFS (${formatPolishSteps(activePuzzle.optimalSteps)}).`
-                      : `Chain completed! Compare your route with the shortest BFS path (${formatEnglishSteps(activePuzzle.optimalSteps)}) below.`}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  data-testid="link-share-btn"
-                  onClick={() => void handleShare()}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-2xl bg-[#30D158] hover:bg-[#28BD4E] text-[#051B0D] text-xs sm:text-sm font-extrabold shadow-[0_8px_22px_-8px_rgba(48,209,88,0.85)] transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
-                >
-                  <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="link-play-again-unlimited-btn"
-                  onClick={handleDrawNewUnlimited}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.11] text-xs font-bold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
-                >
-                  <Shuffle className="w-3.5 h-3.5 text-[#BF5AF2]" aria-hidden="true" />
-                  <span>
-                    {lang === 'pl'
-                      ? 'Losuj nowe połączenie (Nieskończony)'
-                      : 'Draw new connection (Unlimited)'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* BFS Optimal Path Comparison Strip */}
-            <div className="relative z-10 rounded-2xl p-3.5 bg-black/[0.035] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93] flex items-center gap-1.5">
-                <Star className="w-3.5 h-3.5 text-[#FFB340]" aria-hidden="true" />
-                <span>
-                  {lang === 'pl'
-                    ? `Przykładowa optymalna ścieżka BFS (${formatPolishSteps(activePuzzle.optimalSteps)})`
-                    : `Optimal BFS route (${formatEnglishSteps(activePuzzle.optimalSteps)})`}
-                </span>
-              </p>
-              <ol
-                role="list"
-                className="flex flex-wrap items-center gap-1.5 text-xs"
-              >
-                {activePuzzle.optimalPath.playerIds.map((pid, idx) => {
-                  const player = GAMES_PLAYERS_BY_ID[pid];
-                  const stepAfter = activePuzzle.optimalPath.steps[idx];
-                  if (!player) return null;
-                  return (
-                    <li
-                      key={`${pid}-${idx}`}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/80 dark:bg-[#141722] border border-black/[0.08] dark:border-white/[0.10] font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        <NationBadge nationality={player.nationality} size="xs" lang={lang} />
-                        <span>{player.name}</span>
-                      </span>
-                      {stepAfter && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#BF5AF2]/14 border border-[#BF5AF2]/30 text-[#7E22CE] dark:text-[#D896FF] text-[11px] font-semibold">
-                          <ClubBadge clubId={stepAfter.sharedClubId} size="xs" name={stepAfter.sharedClubName} />
-                          <span>{stepAfter.sharedClubName}</span>
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      {/* Visual Vertical Connected Chain UI */}
-      <section
-        aria-label={lang === 'pl' ? 'Łańcuch połączeń piłkarzy' : 'Footballer connection chain'}
-        data-testid="link-visual-chain"
-        className="max-w-3xl mx-auto glass-card rounded-[26px] p-4 sm:p-6 relative overflow-hidden"
-      >
-        <div
-          className="pointer-events-none absolute -bottom-24 -left-20 w-64 h-64 rounded-full bg-[#30D158]/10 blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 flex flex-col items-center">
-          {/* 1. TOP ANCHORED CARD: START (Player A + avatar + flag + club count badge) */}
-          <div
-            data-testid="link-start-card"
-            className="w-full rounded-2xl p-4 sm:p-4.5 bg-gradient-to-br from-[#BF5AF2]/[0.11] via-white/80 to-white/70 dark:from-[#BF5AF2]/[0.16] dark:via-[#141724]/92 dark:to-[#10131E]/92 border border-[#BF5AF2]/40 shadow-[0_12px_32px_-20px_rgba(191,90,242,0.8)]"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <PlayerAvatar player={activePuzzle.startPlayer} size="md" />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#BF5AF2] text-white text-[10px] font-black uppercase tracking-wider">
-                      START
-                    </span>
-                    <NationBadge
-                      nationality={activePuzzle.startPlayer.nationality}
-                      size="xs"
-                      lang={lang}
-                    />
-                    <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                      {formatPositionShort(activePuzzle.startPlayer.position, lang)} ·{' '}
-                      {lang === 'pl'
-                        ? activePuzzle.startPlayer.nationality.namePl
-                        : activePuzzle.startPlayer.nationality.nameEn}
-                    </span>
-                  </div>
-                  <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                    {activePuzzle.startPlayer.name}
-                  </h2>
-                </div>
-              </div>
-
-              <span
-                data-testid="link-start-club-count"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.10] text-xs font-bold font-mono-num text-[#1D1D1F] dark:text-[#F5F5F7] shrink-0 whitespace-nowrap"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#BF5AF2]" aria-hidden="true" />
-                <span>
-                  {lang === 'pl'
-                    ? formatPolishClubsCount(activePuzzle.startPlayer.clubs.length)
-                    : `${activePuzzle.startPlayer.clubs.length} clubs`}
-                </span>
-              </span>
-            </div>
-          </div>
-
-          {/* 2. MIDDLE VERTICAL CONNECTED CHAIN (Emerald nodes + Glowing club link pills) */}
-          <ol
-            role="list"
-            data-testid="link-chain-nodes"
-            className="w-full flex flex-col items-center"
-          >
-            <AnimatePresence initial={false}>
-              {chainNodes.map((node, index) => (
-                <motion.li
-                  key={`${node.player.id}-${index}`}
-                  initial={
-                    prefersReducedMotion
-                      ? { opacity: 1 }
-                      : { opacity: 0, y: -10, scale: 0.96 }
-                  }
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={
-                    prefersReducedMotion
-                      ? { opacity: 0 }
-                      : { opacity: 0, y: -8, scale: 0.96 }
-                  }
-                  transition={{
-                    type: 'spring',
-                    stiffness: 420,
-                    damping: 30,
-                  }}
-                  data-testid={`link-chain-node-${index}`}
-                  className="w-full flex flex-col items-center"
-                >
-                  {/* Glowing vertical connector + shared club pill */}
-                  <div className="flex flex-col items-center py-1">
-                    <span
-                      className="w-[2px] h-3.5 bg-gradient-to-b from-[#30D158]/50 to-[#30D158]"
-                      aria-hidden="true"
-                    />
-                    <span
-                      data-testid={`link-club-pill-${index}`}
-                      title={
-                        node.allSharedClubIds.length > 1
-                          ? node.allSharedClubIds
-                              .map((id) => getClubDisplay(id).name)
-                              .join(', ')
-                          : undefined
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#30D158]/16 dark:bg-[#30D158]/18 border border-[#30D158]/50 text-[#15803D] dark:text-[#6EE7B7] text-xs font-extrabold shadow-[0_0_20px_-4px_rgba(48,209,88,0.65)]"
-                    >
-                      <ClubBadge clubId={node.clubId} size="xs" name={node.clubName} />
-                      <span>{node.clubName}</span>
-                      {node.allSharedClubIds.length > 1 && (
-                        <span className="font-mono-num text-[10px] opacity-80">
-                          +{node.allSharedClubIds.length - 1}
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      className="w-[2px] h-3.5 bg-gradient-to-b from-[#30D158] to-[#30D158]/60"
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  {/* Sleek emerald-bordered player node */}
-                  <div className="w-full rounded-2xl p-3.5 sm:p-4 bg-[#30D158]/[0.07] dark:bg-[#30D158]/[0.10] border border-[#30D158]/55 shadow-[0_10px_28px_-18px_rgba(48,209,88,0.85)] flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-xl bg-[#30D158]/20 border border-[#30D158]/45 text-[#15803D] dark:text-[#6EE7B7] font-mono-num text-xs font-black flex items-center justify-center shrink-0">
-                        #{index + 1}
-                      </span>
-                      <PlayerAvatar player={node.player} size="sm" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="font-display font-bold text-base sm:text-lg text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {node.player.name}
-                          </p>
-                          <NationBadge
-                            nationality={node.player.nationality}
-                            size="xs"
-                            lang={lang}
-                          />
-                        </div>
-                        <p className="text-[11px] font-medium text-[#515154] dark:text-[#A1A1AA] truncate">
-                          {formatPositionShort(node.player.position, lang)} ·{' '}
-                          {lang === 'pl'
-                            ? formatPolishClubsCount(node.player.clubs.length)
-                            : `${node.player.clubs.length} clubs`}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="w-7 h-7 rounded-full bg-[#30D158]/20 border border-[#30D158]/45 text-[#15803D] dark:text-[#30D158] flex items-center justify-center shrink-0">
-                      <Check className="w-3.5 h-3.5" strokeWidth={2.8} aria-hidden="true" />
-                    </span>
-                  </div>
-                </motion.li>
-              ))}
-            </AnimatePresence>
-          </ol>
-
-          {/* 3. CONNECTOR BETWEEN LAST NODE AND TARGET (Dashed bridge while playing, Glowing emerald link on victory!) */}
-          {isWon && closingClubDisplay ? (
-            <motion.div
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 1 }
-                  : { opacity: 0, scale: 0.9 }
-              }
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              data-testid="link-closing-club-pill"
-              className="flex flex-col items-center py-1"
-            >
-              <span
-                className="w-[2px] h-3.5 bg-gradient-to-b from-[#30D158]/60 to-[#30D158]"
-                aria-hidden="true"
-              />
-              <span
-                title={
-                  closingClubIds.length > 1
-                    ? closingClubIds
-                        .map((id) => getClubDisplay(id).name)
-                        .join(', ')
-                    : undefined
-                }
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#30D158]/22 border border-[#30D158]/65 text-[#15803D] dark:text-[#6EE7B7] text-xs font-black shadow-[0_0_26px_-4px_rgba(48,209,88,0.85)]"
-              >
-                <ClubBadge
-                  clubId={closingClubIds[0]}
-                  size="xs"
-                  name={closingClubDisplay.name}
-                />
-                <span>{closingClubDisplay.name}</span>
-                {closingClubIds.length > 1 && (
-                  <span className="font-mono-num text-[10px] opacity-85">
-                    +{closingClubIds.length - 1}
-                  </span>
-                )}
-              </span>
-              <span
-                className="w-[2px] h-3.5 bg-gradient-to-b from-[#30D158] to-[#30D158]/60"
-                aria-hidden="true"
-              />
-            </motion.div>
-          ) : (
-            <div
-              className="flex flex-col items-center py-2"
-              aria-hidden="true"
-            >
-              <span className="w-[2px] h-4 border-l-2 border-dashed border-black/15 dark:border-white/20" />
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.05] border border-dashed border-black/[0.14] dark:border-white/[0.18] text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                <Link2 className="w-3 h-3 shrink-0 text-[#BF5AF2]" />
-                <span>
-                  {lang === 'pl'
-                    ? `Połącz ${currentAnchorPlayer.name} → ${activePuzzle.targetPlayer.name}`
-                    : `Link ${currentAnchorPlayer.name} → ${activePuzzle.targetPlayer.name}`}
-                </span>
-              </span>
-              <span className="w-[2px] h-4 border-l-2 border-dashed border-black/15 dark:border-white/20" />
-            </div>
-          )}
-
-          {/* 4. BOTTOM ANCHORED CARD: CEL (Player B + avatar + flag) */}
-          <div
-            data-testid="link-target-card"
-            className={`w-full rounded-2xl p-4 sm:p-4.5 border transition-colors ${
-              isWon
-                ? 'bg-gradient-to-br from-[#30D158]/[0.14] via-white/80 to-white/70 dark:from-[#30D158]/[0.18] dark:via-[#12191D]/92 dark:to-[#10141B]/92 border-[#30D158]/55 shadow-[0_12px_32px_-20px_rgba(48,209,88,0.85)]'
-                : 'bg-gradient-to-br from-[#FFB340]/[0.10] via-white/80 to-white/70 dark:from-[#FFB340]/[0.13] dark:via-[#16151E]/92 dark:to-[#11131D]/92 border-[#FFB340]/40 shadow-[0_12px_32px_-20px_rgba(255,179,64,0.65)]'
+          <span
+            data-testid="link-attempts-pill"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold font-mono-num border ${
+              isFinalShot
+                ? 'bg-amber-500/18 border-amber-400/55 text-amber-800 dark:text-amber-200'
+                : 'bg-slate-900/[0.05] dark:bg-white/[0.07] border-slate-300/70 dark:border-white/[0.12] text-slate-800 dark:text-slate-100'
             }`}
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <PlayerAvatar player={activePuzzle.targetPlayer} size="md" />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
-                        isWon
-                          ? 'bg-[#30D158] text-[#051B0D]'
-                          : 'bg-[#FFB340] text-[#221500]'
-                      }`}
-                    >
-                      <Target className="w-2.5 h-2.5" aria-hidden="true" />
-                      <span>{lang === 'pl' ? 'CEL' : 'TARGET'}</span>
-                    </span>
-                    <NationBadge
-                      nationality={activePuzzle.targetPlayer.nationality}
-                      size="xs"
-                      lang={lang}
+            {isFinalShot
+              ? lang === 'pl'
+                ? '⚡ Ostatni strzał!'
+                : '⚡ Final shot!'
+              : `${lang === 'pl' ? 'Próby:' : 'Tries:'} ${attempts.length}/${MAX_LINK_ATTEMPTS}`}
+          </span>
+        </div>
+      </header>
+
+      {/* 2. ICONIC 5-TEAMMATES VISUAL TREE */}
+      <section
+        data-testid="link-visual-tree"
+        aria-label={
+          lang === 'pl'
+            ? 'Drzewko 5 kolegów z drużyny'
+            : '5 Teammates visual tree'
+        }
+        className="max-w-[660px] mx-auto"
+      >
+        {/* Top Center: 120×120 Mystery Portrait Box (flips smoothly on win/reveal!) */}
+        <div className="flex flex-col items-center">
+          {!isGameOver ? (
+            <MysteryTreePortrait isFinalShot={isFinalShot} lang={lang} />
+          ) : (
+            <div
+              key={activePuzzle.targetPlayer.id}
+              data-testid="link-target-revealed"
+              className="vg-link-flip-reveal flex flex-col items-center"
+            >
+              <div
+                className={`relative w-[120px] h-[120px] rounded-2xl overflow-hidden border-2 shadow-xl ${
+                  isWon
+                    ? 'border-emerald-400 shadow-[0_0_34px_-6px_rgba(52,211,153,0.85)]'
+                    : 'border-amber-400 shadow-[0_0_34px_-6px_rgba(251,191,36,0.75)]'
+                }`}
+              >
+                <PlayerAvatar
+                  player={activePuzzle.targetPlayer}
+                  variant="square-card"
+                  className="absolute inset-0"
+                />
+                <span
+                  className={`absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider shadow ${
+                    isWon
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  {isWon
+                    ? lang === 'pl'
+                      ? 'TRAFIONY'
+                      : 'SOLVED'
+                    : lang === 'pl'
+                      ? 'ODPOWIEDŹ'
+                      : 'ANSWER'}
+                </span>
+              </div>
+              <p
+                data-testid="link-target-name"
+                className={`mt-2 font-display font-black text-base sm:text-lg uppercase tracking-wide text-center ${
+                  isWon
+                    ? 'text-emerald-600 dark:text-emerald-300'
+                    : 'text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {activePuzzle.targetPlayer.name}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Crisp Thin Cyan SVG Branching Connector Lines down to the 5 Cards */}
+        <div className="w-full" aria-hidden="true">
+          <svg
+            viewBox="0 0 500 56"
+            preserveAspectRatio="none"
+            className="w-full h-10 sm:h-14 block"
+          >
+            {/* Central vertical trunk from top portrait */}
+            <line
+              x1="250"
+              y1="0"
+              x2="250"
+              y2="26"
+              stroke={isWon ? '#34D399' : '#22D3EE'}
+              strokeWidth="1.75"
+              strokeOpacity="0.9"
+              vectorEffect="non-scaling-stroke"
+            />
+
+            {/* Subtle full horizontal rail */}
+            <line
+              x1="50"
+              y1="26"
+              x2="450"
+              y2="26"
+              stroke={isWon ? '#34D399' : '#22D3EE'}
+              strokeWidth="1.5"
+              strokeOpacity="0.28"
+              vectorEffect="non-scaling-stroke"
+            />
+
+            {/* Active illuminated horizontal bus + 5 vertical branches */}
+            {branchCentersX.map((cx, idx) => {
+              const isCardRevealed = isGameOver || idx + 1 <= revealedCount;
+              const strokeHex = isWon ? '#34D399' : '#22D3EE';
+              return (
+                <g key={cx}>
+                  {isCardRevealed && (
+                    <line
+                      x1="250"
+                      y1="26"
+                      x2={cx}
+                      y2="26"
+                      stroke={strokeHex}
+                      strokeWidth="1.75"
+                      strokeOpacity="0.85"
+                      vectorEffect="non-scaling-stroke"
                     />
-                    <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-                      {formatPositionShort(activePuzzle.targetPlayer.position, lang)} ·{' '}
-                      {lang === 'pl'
-                        ? activePuzzle.targetPlayer.nationality.namePl
-                        : activePuzzle.targetPlayer.nationality.nameEn}
+                  )}
+                  <line
+                    x1={cx}
+                    y1="26"
+                    x2={cx}
+                    y2="56"
+                    stroke={strokeHex}
+                    strokeWidth={isCardRevealed ? '1.75' : '1.4'}
+                    strokeOpacity={isCardRevealed ? '0.92' : '0.28'}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* 5 Big Square Portrait Cards in a Balanced Horizontal Row (Responsive on 375px+) */}
+        <div
+          data-testid="link-teammates-row"
+          className="grid grid-cols-5 gap-1.5 sm:gap-3"
+        >
+          {activePuzzle.teammates.map((slot) => {
+            const isRevealed = isGameOver || slot.index <= revealedCount;
+            const isJustFlipped = newlyFlippedIdx === slot.index;
+            const surnameUpper = getPlayerPrimarySurname(
+              slot.player.name
+            ).toLocaleUpperCase('pl-PL');
+
+            return (
+              <div
+                key={`${activePuzzle.id}-mate-${slot.index}`}
+                data-testid={`link-teammate-card-${slot.index}`}
+                data-revealed={isRevealed ? 'true' : 'false'}
+                className="flex flex-col items-center min-w-0"
+              >
+                <div
+                  className={`relative aspect-square w-full rounded-xl sm:rounded-2xl overflow-hidden transition-all select-none ${
+                    isRevealed
+                      ? isWon
+                        ? 'border-2 border-emerald-400/90 shadow-[0_10px_24px_-12px_rgba(52,211,153,0.75)]'
+                        : 'border-2 border-cyan-400/80 shadow-[0_10px_24px_-12px_rgba(34,211,238,0.65)]'
+                      : 'bg-slate-200/80 dark:bg-[#0B1733]/95 border border-slate-300 dark:border-cyan-400/30 shadow-inner'
+                  } ${isJustFlipped ? 'vg-link-flip-reveal' : ''}`}
+                >
+                  {isRevealed ? (
+                    <>
+                      <PlayerAvatar
+                        player={slot.player}
+                        variant="square-card"
+                        className="absolute inset-0"
+                      />
+                      {/* Small corner index number */}
+                      <span className="absolute top-1 left-1 sm:top-1.5 sm:left-1.5 z-10 w-4 h-4 sm:w-5 sm:h-5 rounded-md bg-slate-950/80 border border-cyan-400/45 text-cyan-300 font-mono-num font-black text-[9px] sm:text-[11px] flex items-center justify-center shadow">
+                        {slot.index}
+                      </span>
+
+                      {/* Reveal shared club chip ONLY after game over so mid-game stays pure */}
+                      {isGameOver && (
+                        <div className="absolute inset-x-0 bottom-0 z-10 bg-slate-950/88 py-0.5 px-1 text-center border-t border-white/10">
+                          <span className="block text-[8px] sm:text-[9.5px] font-bold text-cyan-300 truncate leading-tight">
+                            {slot.sharedClubName}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <span
+                        className="font-display font-black text-2xl sm:text-4xl text-cyan-600 dark:text-cyan-400 drop-shadow-[0_0_12px_rgba(34,211,238,0.55)]"
+                        aria-label={
+                          lang === 'pl'
+                            ? `Ukryty kolega numer ${slot.index}`
+                            : `Hidden teammate number ${slot.index}`
+                        }
+                      >
+                        {slot.index}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bold Uppercase Surname Directly Underneath */}
+                <div className="mt-1.5 w-full text-center min-h-[24px] sm:min-h-[28px] px-0.5">
+                  {isRevealed ? (
+                    <span
+                      title={slot.player.name}
+                      className="block font-display font-black text-[9.5px] sm:text-xs uppercase tracking-tight text-slate-900 dark:text-white leading-tight truncate"
+                    >
+                      {surnameUpper}
                     </span>
-                  </div>
-                  <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                    {activePuzzle.targetPlayer.name}
-                  </h2>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="block text-[10px] sm:text-xs font-bold tracking-widest text-slate-400 dark:text-slate-600 select-none"
+                    >
+                      • • •
+                    </span>
+                  )}
                 </div>
               </div>
-
-              <span
-                data-testid="link-target-club-count"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.07] dark:border-white/[0.10] text-xs font-bold font-mono-num text-[#1D1D1F] dark:text-[#F5F5F7] shrink-0 whitespace-nowrap"
-              >
-                <Shield
-                  className={`w-3.5 h-3.5 ${isWon ? 'text-[#30D158]' : 'text-[#FFB340]'}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {lang === 'pl'
-                    ? formatPolishClubsCount(activePuzzle.targetPlayer.clubs.length)
-                    : `${activePuzzle.targetPlayer.clubs.length} clubs`}
-                </span>
-              </span>
-            </div>
-          </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Revealed Optimal-Path Club Hints Strip */}
-      {revealedHintSteps.length > 0 && !isWon && (
-        <div
-          data-testid="link-hints-strip"
-          className="max-w-3xl mx-auto rounded-2xl p-3.5 bg-[#FFB340]/[0.09] dark:bg-[#FFB340]/[0.11] border border-[#FFB340]/35 space-y-2"
+      {/* 3. CRISP POLISH PROMPT + BRIGHT WHITE SEARCH BAR + BOLD AMBER "POMIŃ" BUTTON */}
+      <section className="max-w-[580px] mx-auto space-y-3">
+        <p
+          data-testid="link-prompt-text"
+          className="text-center font-display font-extrabold text-sm sm:text-base text-slate-800 dark:text-slate-100"
         >
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#92400E] dark:text-[#FFD685] flex items-center gap-1.5">
-            <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {lang === 'pl'
-                ? `Odkryte kluby z optymalnej ścieżki (${revealedHintSteps.length}/${totalOptimalHints})`
-                : `Revealed clubs along optimal path (${revealedHintSteps.length}/${totalOptimalHints})`}
-            </span>
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {revealedHintSteps.map((step, idx) => (
-              <span
-                key={`${step.sharedClubId}-${idx}`}
-                data-testid={`link-hint-club-${idx}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-[#1A1812] border border-[#FFB340]/45 text-xs font-bold text-[#1D1D1F] dark:text-[#F5F5F7]"
-              >
-                <span className="font-mono-num text-[10px] text-[#B45309] dark:text-[#FFB340]">
-                  #{idx + 1}
-                </span>
-                <ClubBadge
-                  clubId={step.sharedClubId}
-                  size="xs"
-                  name={step.sharedClubName}
+          {lang === 'pl'
+            ? 'Grałem z tymi 5 piłkarzami. Kim jestem?'
+            : 'I played with these 5 footballers. Who am I?'}
+        </p>
+
+        {!isGameOver && (
+          <div className="space-y-2">
+            <div className="flex items-stretch gap-2">
+              <div className="flex-1 min-w-0">
+                <PlayerSearchInput
+                  lang={lang}
+                  value={query}
+                  onValueChange={setQuery}
+                  onSelectPlayer={handleSelectPlayer}
+                  inputRef={searchInputRef}
+                  inputName="link-player-search"
+                  inputTestId="link-search-input"
+                  optionTestIdPrefix="link-search-option-"
+                  label={
+                    lang === 'pl'
+                      ? 'Wpisz nazwisko tajemniczego piłkarza'
+                      : 'Type the mystery footballer name'
+                  }
+                  labelSrOnly
+                  placeholder={
+                    lang === 'pl' ? 'Szukaj piłkarza...' : 'Search footballer...'
+                  }
+                  accent="blue"
+                  dropdownMode="popover"
+                  floatingDropdown
+                  hideSpoilers
+                  invalid={isShaking}
+                  ariaDescribedBy={statusBanner ? feedbackId : undefined}
+                  maxResults={8}
+                  getPlayerMeta={(player) => {
+                    const isClueMate = revealedTeammateIdSet.has(player.id);
+                    const wasTried = guessedWrongIdSet.has(player.id);
+                    return {
+                      disabled: isClueMate || wasTried,
+                      badgeLabel: isClueMate
+                        ? lang === 'pl'
+                          ? 'Podpowiedź'
+                          : 'Clue'
+                        : wasTried
+                          ? lang === 'pl'
+                            ? 'Pudło'
+                            : 'Tried'
+                          : undefined,
+                      badgeTone: isClueMate
+                        ? 'accent'
+                        : wasTried
+                          ? 'danger'
+                          : 'accent',
+                    };
+                  }}
                 />
-                <span>{step.sharedClubName}</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+              </div>
 
-      {/* Search Combobox + Rose Shake + Undo / Hint Action Bar */}
-      {!isWon && (
-        <div className="max-w-3xl mx-auto space-y-3 relative z-20">
-          <motion.div
-            animate={
-              isShaking && !prefersReducedMotion
-                ? { x: [0, -8, 8, -6, 6, -3, 3, 0] }
-                : { x: 0 }
-            }
-            transition={{ duration: 0.36, ease: 'easeOut' }}
-          >
-            <PlayerSearchInput
-              lang={lang}
-              value={query}
-              onValueChange={(next) => {
-                setQuery(next);
-                if (feedback?.tone === 'miss') {
-                  setFeedback(null);
-                }
-              }}
-              onSelectPlayer={handleSelectCandidate}
-              inputRef={searchInputRef}
-              inputName="link-player-search"
-              inputTestId="link-search-input"
-              optionTestIdPrefix="link-option-"
-              accent="purple"
-              maxResults={8}
-              hideSpoilers
-              showPositionHint={difficulty === 'easy'}
-              invalid={feedback?.tone === 'miss'}
-              ariaDescribedBy={feedback ? feedbackId : undefined}
-              label={
-                lang === 'pl'
-                  ? `Dodaj piłkarza ze wspólnym klubem z: ${currentAnchorPlayer.name}`
-                  : `Add a footballer who shared a club with: ${currentAnchorPlayer.name}`
-              }
-              placeholder={
-                lang === 'pl'
-                  ? 'Wpisz piłkarza… (np. Lewandowski, Messi, Modrić)'
-                  : 'Type footballer name… (e.g. Lewandowski, Messi, Modrić)'
-              }
-              getPlayerMeta={(player) => {
-                const isUsed = usedPlayerIdSet.has(player.id);
-                const isTarget = player.id === activePuzzle.targetPlayer.id;
-                return {
-                  disabled: isUsed,
-                  badgeLabel: isUsed
-                    ? lang === 'pl'
-                      ? 'W łańcuchu'
-                      : 'In chain'
-                    : isTarget
-                      ? lang === 'pl'
-                        ? 'CEL'
-                        : 'TARGET'
-                      : lang === 'pl'
-                        ? 'Połącz'
-                        : 'Link',
-                  badgeTone: isUsed ? 'muted' : isTarget ? 'warning' : 'accent',
-                };
-              }}
-            />
-          </motion.div>
+              {/* Bold Amber "Pomiń" Button (or "Poddaj się" on final shot) */}
+              <button
+                type="button"
+                data-testid="link-skip-btn"
+                onClick={handleSkipOrReveal}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[50px] px-4 sm:px-5 rounded-xl font-black text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 ${
+                  isFinalShot
+                    ? 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-950/90 dark:hover:bg-slate-900 border border-slate-700/80 dark:border-white/15 text-white shadow-lg'
+                    : 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_8px_22px_-8px_rgba(251,191,36,0.85)]'
+                }`}
+              >
+                {isFinalShot ? (
+                  <>
+                    <Flag
+                      className="w-3.5 h-3.5 text-rose-400"
+                      aria-hidden="true"
+                    />
+                    <span>{lang === 'pl' ? 'Poddaj się' : 'Give up'}</span>
+                  </>
+                ) : (
+                  <>
+                    <FastForward className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'pl' ? 'Pomiń' : 'Skip'}</span>
+                  </>
+                )}
+              </button>
+            </div>
 
-          {/* Live Feedback Banner (Rose on Miss / Emerald on Hit / Amber on Info) */}
-          {feedback && (
+            {/* Live Status Feedback */}
             <div
               id={feedbackId}
               role="status"
               aria-live="polite"
-              data-testid="link-feedback"
-              className={`px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
-                feedback.tone === 'hit'
-                  ? 'bg-[#30D158]/14 border-[#30D158]/35 text-[#15803D] dark:text-[#6EE7B7]'
-                  : feedback.tone === 'miss'
-                    ? 'bg-[#FF375F]/12 border-[#FF375F]/38 text-[#D70039] dark:text-[#FF6482]'
-                    : 'bg-[#FFB340]/14 border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685]'
-              }`}
+              data-testid="link-status-message"
+              className="min-h-[24px] flex items-center justify-center text-center px-2"
             >
-              {feedback.tone === 'hit' ? (
-                <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} aria-hidden="true" />
-              ) : feedback.tone === 'miss' ? (
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {statusBanner ? (
+                <p
+                  className={`text-xs sm:text-[13px] font-extrabold leading-snug ${
+                    statusBanner.tone === 'emerald'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : statusBanner.tone === 'amber'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : statusBanner.tone === 'cyan'
+                          ? 'text-cyan-700 dark:text-cyan-300'
+                          : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {statusBanner.text}
+                </p>
               ) : (
-                <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="leading-snug">{feedback.text}</span>
-            </div>
-          )}
-
-          {/* Action Buttons: Undo Step & Hint */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-testid="link-undo-btn"
-                onClick={handleUndoStep}
-                disabled={chainNodes.length === 0}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-2xl border text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
-                  chainNodes.length === 0
-                    ? 'opacity-45 cursor-not-allowed bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.08] text-[#86868B]'
-                    : 'bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] active:scale-[0.97] cursor-pointer'
-                }`}
-              >
-                <span>{lang === 'pl' ? '↩ Cofnij krok' : '↩ Undo step'}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="link-hint-btn"
-                onClick={handleRevealHint}
-                disabled={!hasMoreHints}
-                className={`inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-2xl border text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
-                  !hasMoreHints
-                    ? 'opacity-45 cursor-not-allowed bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.08] text-[#86868B]'
-                    : 'bg-[#FFB340]/14 hover:bg-[#FFB340]/22 border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685] active:scale-[0.97] cursor-pointer'
-                }`}
-              >
-                <span>
+                <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
                   {lang === 'pl'
-                    ? `💡 Podpowiedź (${revealedHintCount}/${totalOptimalHints})`
-                    : `💡 Hint (${revealedHintCount}/${totalOptimalHints})`}
-                </span>
-              </button>
+                    ? 'Błędny strzał lub „Pomiń” natychmiast odkrywa kolejnego kolegę (#2 → #5).'
+                    : 'A wrong guess or “Skip” immediately reveals the next teammate (#2 → #5).'}
+                </p>
+              )}
             </div>
-
-            <p className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-              {lang === 'pl'
-                ? 'Gdy dodany piłkarz dzieli klub z CELEM — łańcuch domknie się sam!'
-                : 'When an added player shares a club with TARGET, it auto-connects!'}
-            </p>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Subtle Rating Legend Footer */}
-      {!isWon && (
-        <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 px-2 text-[11px] font-semibold text-[#6E6E73] dark:text-[#8E8E93]">
-          <span>
-            ⭐⭐⭐ {lang === 'pl' ? `Perfekcyjny (${activePuzzle.optimalSteps})` : `Perfect (${activePuzzle.optimalSteps})`}
-          </span>
-          <span>
-            ⭐⭐ {lang === 'pl' ? `Świetnie (${activePuzzle.optimalSteps + 1})` : `Great (${activePuzzle.optimalSteps + 1})`}
-          </span>
-          <span>
-            ⭐ {lang === 'pl' ? `Połączono (${activePuzzle.optimalSteps + 2}+)` : `Connected (${activePuzzle.optimalSteps + 2}+)`}
-          </span>
-        </div>
-      )}
-    </div>
+        {/* Wrong Guesses Strip */}
+        {wrongGuessesOnly.length > 0 && (
+          <div
+            data-testid="link-wrong-guesses"
+            className="flex flex-wrap items-center justify-center gap-1.5"
+          >
+            {wrongGuessesOnly.map((g, idx) => (
+              <span
+                key={`${g.playerId}-${idx}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-400/35 text-rose-700 dark:text-rose-300 text-[11px] font-bold"
+              >
+                <X className="w-3 h-3 shrink-0" strokeWidth={2.6} aria-hidden="true" />
+                <span>{g.playerName}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* End-of-Game Summary & Viral Share Bar */}
+        {isGameOver && (
+          <ShareResultBar
+            lang={lang}
+            testId="link-summary-card"
+            shareTestId="link-share-btn"
+            playAgainTestId="link-play-unlimited-btn"
+            isVictory={isWon}
+            badgeLabel={
+              isWon
+                ? lang === 'pl'
+                  ? 'Zagadka rozwiązana!'
+                  : 'Puzzle solved!'
+                : lang === 'pl'
+                  ? 'Koniec rundy'
+                  : 'Round complete'
+            }
+            headline={
+              isWon
+                ? lang === 'pl'
+                  ? `${activePuzzle.targetPlayer.name} — ${attempts.length}/${MAX_LINK_ATTEMPTS}`
+                  : `${activePuzzle.targetPlayer.name} — ${attempts.length}/${MAX_LINK_ATTEMPTS}`
+                : activePuzzle.targetPlayer.name
+            }
+            subtitle={
+              isWon
+                ? lang === 'pl'
+                  ? `Odgadnięto po ${Math.min(attempts.length, TOTAL_TEAMMATES)} odkrytych kolegach z drużyny!`
+                  : `Guessed with ${Math.min(attempts.length, TOTAL_TEAMMATES)} teammates revealed!`
+                : lang === 'pl'
+                  ? 'Wspólne kluby z całą piątką zostały odkryte na kartach powyżej.'
+                  : 'Shared clubs with all 5 teammates are now shown on the cards above.'
+            }
+            onShare={handleShare}
+            onPlayAgain={handleStartUnlimited}
+            playAgainLabel={
+              lang === 'pl' ? 'Losuj kolejną zagadkę' : 'Next random puzzle'
+            }
+          />
+        )}
+
+        {/* Unlimited Shuffle shortcut during active unlimited round */}
+        {mode === 'unlimited' && !isGameOver && (
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              data-testid="link-next-unlimited-btn"
+              onClick={handleStartUnlimited}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-black/[0.07] dark:border-white/[0.12] text-xs font-bold text-slate-700 dark:text-slate-200 transition-all active:scale-[0.97] cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+              <span>{lang === 'pl' ? 'Inna zagadka' : 'Another puzzle'}</span>
+              <Sparkles className="w-3 h-3 text-amber-400" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </section>
+    </GameArena>
   );
 });
 

@@ -14,6 +14,7 @@ import { GAME_CLUBS, GAMES_PLAYERS, type GamePlayer } from './gamesPlayers';
 // ============================================================================
 
 export type Top10Category = 'ucl' | 'poland' | 'leagues' | 'world_cup' | 'awards';
+export type Top10Difficulty = 'easy' | 'medium' | 'hard';
 
 export interface Top10Entry {
   rank: number;
@@ -29,6 +30,7 @@ export interface Top10List {
   titlePl: string;
   titleEn: string;
   category: Top10Category;
+  difficulty: Top10Difficulty;
   subtitlePl: string;
   subtitleEn: string;
   entries: Top10Entry[];
@@ -40,6 +42,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Ligi Mistrzów',
     titleEn: 'UEFA Champions League All-Time Top Scorers',
     category: 'ucl',
+    difficulty: 'easy',
     subtitlePl: 'Faza główna Pucharu Europy / Ligi Mistrzów (bez eliminacji)',
     subtitleEn: 'European Cup & Champions League proper (excl. qualifiers)',
     entries: [
@@ -60,6 +63,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Reprezentacji Polski',
     titleEn: 'Poland National Team All-Time Top Scorers',
     category: 'poland',
+    difficulty: 'easy',
     subtitlePl: 'Oficjalne mecze seniorskiej reprezentacji Polski',
     subtitleEn: 'Official senior Poland international matches',
     entries: [
@@ -80,6 +84,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najwięcej występów w Reprezentacji Polski',
     titleEn: 'Most Capped Poland Internationals',
     category: 'poland',
+    difficulty: 'easy',
     subtitlePl: 'Klub Wybitnego Reprezentanta — rekordziści liczby meczów',
     subtitleEn: 'Most appearances for Poland senior national team',
     entries: [
@@ -100,6 +105,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Zdobywcy Złotej Piłki XXI wieku',
     titleEn: "21st Century Ballon d'Or Winners",
     category: 'awards',
+    difficulty: 'easy',
     subtitlePl: '10 słynnych laureatów Złotej Piłki France Football od 2001 roku',
     subtitleEn: '10 iconic Ballon d’Or laureates since 2001',
     entries: [
@@ -120,6 +126,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Premier League',
     titleEn: 'Premier League All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'easy',
     subtitlePl: 'Era Premier League od sezonu 1992/93',
     subtitleEn: 'Premier League era since 1992/93',
     entries: [
@@ -140,6 +147,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii La Liga',
     titleEn: 'La Liga All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Hiszpańska Primera División od 1929 roku',
     subtitleEn: 'Spanish top flight since 1929',
     entries: [
@@ -160,6 +168,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Bundesligi',
     titleEn: 'Bundesliga All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Niemiecka ekstraklasa od utworzenia ligi w 1963 roku',
     subtitleEn: 'German Bundesliga since 1963',
     entries: [
@@ -180,6 +189,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najwięcej goli na Mistrzostwach Świata',
     titleEn: 'FIFA World Cup All-Time Top Scorers',
     category: 'world_cup',
+    difficulty: 'easy',
     subtitlePl: 'Wszystkie turnieje finałowe MŚ (1930–2022)',
     subtitleEn: 'All FIFA World Cup finals tournaments (1930–2022)',
     entries: [
@@ -200,6 +210,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Polacy z największą liczbą goli w top 5 ligach',
     titleEn: 'Top Polish Goalscorers in Europe’s Top 5 Leagues',
     category: 'poland',
+    difficulty: 'medium',
     subtitlePl: 'Łączne bramki w Premier League, La Liga, Serie A, Bundeslidze i Ligue 1',
     subtitleEn: 'Combined goals in Premier League, La Liga, Serie A, Bundesliga & Ligue 1',
     entries: [
@@ -220,6 +231,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Serie A',
     titleEn: 'Serie A All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Włoska ekstraklasa od sezonu 1929/30',
     subtitleEn: 'Italian Serie A since 1929/30',
     entries: [
@@ -240,6 +252,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Mistrzostw Europy',
     titleEn: 'UEFA Euro All-Time Top Scorers',
     category: 'world_cup',
+    difficulty: 'easy',
     subtitlePl: 'Turnieje finałowe UEFA Euro (1960–2024)',
     subtitleEn: 'UEFA European Championship finals (1960–2024)',
     entries: [
@@ -260,6 +273,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najwięcej występów w historii Ligi Mistrzów',
     titleEn: 'UEFA Champions League All-Time Appearances',
     category: 'ucl',
+    difficulty: 'easy',
     subtitlePl: 'Mecze rozegrane w fazie głównej Ligi Mistrzów (bez eliminacji)',
     subtitleEn: 'Appearances in UEFA Champions League proper',
     entries: [
@@ -280,6 +294,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Piłkarze z największą liczbą Pucharów Europy / LM',
     titleEn: 'Players with Most UEFA Champions League Titles',
     category: 'ucl',
+    difficulty: 'medium',
     subtitlePl: 'Absolutni rekordziści trofeów w najważniejszych rozgrywkach klubowych',
     subtitleEn: 'Most European Cup / UEFA Champions League titles won',
     entries: [
@@ -300,6 +315,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi asystenci w historii Premier League',
     titleEn: 'Premier League All-Time Top Assist Providers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Najwięcej kluczowych podań zakończonych golem od 1992 roku',
     subtitleEn: 'Most assists in Premier League history since 1992',
     entries: [
@@ -320,6 +336,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Ekstraklasy (Klub 100)',
     titleEn: 'Polish Ekstraklasa All-Time Top Scorers',
     category: 'poland',
+    difficulty: 'hard',
     subtitlePl: 'Najwyższa klasa rozgrywkowa w Polsce od 1927 roku',
     subtitleEn: 'Polish top division all-time goalscorers since 1927',
     entries: [
@@ -340,6 +357,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Realu Madryt',
     titleEn: 'Real Madrid All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'easy',
     subtitlePl: 'Wszystkie oficjalne rozgrywki w barwach Królewskich',
     subtitleEn: 'All official competitions for Real Madrid',
     entries: [
@@ -360,6 +378,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii FC Barcelony',
     titleEn: 'FC Barcelona All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'easy',
     subtitlePl: 'Oficjalne rozgrywki w koszulce Blaugrany',
     subtitleEn: 'Official competitions for FC Barcelona',
     entries: [
@@ -380,6 +399,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii piłki reprezentacyjnej',
     titleEn: 'All-Time Men’s International Top Goalscorers',
     category: 'world_cup',
+    difficulty: 'hard',
     subtitlePl: 'Oficjalne bramki w seniorskich reprezentacjach narodowych FIFA',
     subtitleEn: 'Official men’s senior international goals',
     entries: [
@@ -400,6 +420,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najwięcej meczów na Mistrzostwach Świata',
     titleEn: 'Most FIFA World Cup Appearances',
     category: 'world_cup',
+    difficulty: 'hard',
     subtitlePl: 'Rekordziści liczby spotkań na mundialach (1930–2022)',
     subtitleEn: 'Players with the most matches played at FIFA World Cups',
     entries: [
@@ -420,6 +441,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Ligue 1',
     titleEn: 'Ligue 1 All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Najwyższa klasa rozgrywkowa we Francji od 1932 roku',
     subtitleEn: 'French top flight all-time scorers since 1932',
     entries: [
@@ -440,6 +462,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Bayernu Monachium',
     titleEn: 'Bayern Munich All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Wszystkie oficjalne rozgrywki w barwach Bawarczyków',
     subtitleEn: 'All official competitions for FC Bayern Munich',
     entries: [
@@ -460,6 +483,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Manchesteru United',
     titleEn: 'Manchester United All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Wszystkie oficjalne mecze Czerwonych Diabłów',
     subtitleEn: 'All official competitions for Manchester United',
     entries: [
@@ -480,6 +504,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Liverpoolu',
     titleEn: 'Liverpool FC All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Wszystkie oficjalne rozgrywki w koszulce The Reds',
     subtitleEn: 'All official competitions for Liverpool FC',
     entries: [
@@ -500,6 +525,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Juventusu',
     titleEn: 'Juventus All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Wszystkie oficjalne rozgrywki Starej Damy',
     subtitleEn: 'All official competitions for Juventus FC',
     entries: [
@@ -520,6 +546,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii AC Milanu',
     titleEn: 'AC Milan All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Wszystkie oficjalne rozgrywki Rossonerich',
     subtitleEn: 'All official competitions for AC Milan',
     entries: [
@@ -540,6 +567,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Arsenalu',
     titleEn: 'Arsenal FC All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Oficjalne rozgrywki w koszulce Kanonierów',
     subtitleEn: 'All official competitions for Arsenal FC',
     entries: [
@@ -560,6 +588,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Interu Mediolan',
     titleEn: 'Inter Milan All-Time Top Scorers',
     category: 'leagues',
+    difficulty: 'hard',
     subtitlePl: 'Wszystkie oficjalne rozgrywki Nerazzurrich',
     subtitleEn: 'All official competitions for FC Internazionale Milano',
     entries: [
@@ -580,6 +609,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi asystenci w historii Ligi Mistrzów',
     titleEn: 'UEFA Champions League All-Time Top Assist Providers',
     category: 'ucl',
+    difficulty: 'medium',
     subtitlePl: 'Najwięcej ostatnich podań w fazie głównej Ligi Mistrzów',
     subtitleEn: 'Most assists in UEFA Champions League proper',
     entries: [
@@ -600,6 +630,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Bramkarze z największą liczbą czystych kont w Premier League',
     titleEn: 'Premier League All-Time Clean Sheets Leaders',
     category: 'leagues',
+    difficulty: 'medium',
     subtitlePl: 'Mecze bez straty gola od powstania Premier League w 1992 roku',
     subtitleEn: 'Most goalkeeping clean sheets in Premier League history',
     entries: [
@@ -620,6 +651,7 @@ export const TOP10_LISTS: readonly Top10List[] = [
     titlePl: 'Najlepsi strzelcy w historii Reprezentacji Brazylii',
     titleEn: 'Brazil National Team All-Time Top Scorers',
     category: 'world_cup',
+    difficulty: 'hard',
     subtitlePl: 'Oficjalne mecze seniorskiej reprezentacji Canarinhos (FIFA)',
     subtitleEn: 'Official FIFA senior goals for Brazil',
     entries: [
@@ -636,6 +668,17 @@ export const TOP10_LISTS: readonly Top10List[] = [
     ],
   },
 ];
+
+export const TOP10_LISTS_BY_DIFFICULTY: Readonly<Record<Top10Difficulty, readonly Top10List[]>> = {
+  easy: TOP10_LISTS.filter((list) => list.difficulty === 'easy'),
+  medium: TOP10_LISTS.filter((list) => list.difficulty === 'medium'),
+  hard: TOP10_LISTS.filter((list) => list.difficulty === 'hard'),
+};
+
+export function getTop10ListsByDifficulty(difficulty: Top10Difficulty): readonly Top10List[] {
+  const pool = TOP10_LISTS_BY_DIFFICULTY[difficulty];
+  return pool.length > 0 ? pool : TOP10_LISTS;
+}
 
 // ============================================================================
 // 2. FAMOUS STARTING XIs (21 iconic real men's football matches — 11 starters each)
