@@ -8,7 +8,12 @@ import {
   playerMatchesCriterion,
   type GamePlayer,
 } from './gamesPlayers';
-import { seededRandom, seededShuffle } from '../utils/gamesEngine';
+import {
+  seededRandom,
+  seededShuffle,
+  type GameDifficulty,
+} from '../utils/gamesEngine';
+import { filterPlayersByDifficulty } from '../utils/gamesDifficulty';
 
 export type ConnectionsDifficulty = 'yellow' | 'green' | 'blue' | 'purple';
 
@@ -1044,19 +1049,30 @@ function getDayIndexFromDateKey(dateKey: string): number {
 }
 
 /**
- * Returns today's deterministic hand-crafted Daily Connections puzzle.
+ * Returns today's deterministic hand-crafted Daily Connections puzzle (distinct offset per difficulty).
  */
-export function getDailyConnectionsPuzzle(todayKey: string): ConnectionsPuzzle {
-  const idx = getDayIndexFromDateKey(todayKey) % CURATED_CONNECTIONS_PUZZLES.length;
+export function getDailyConnectionsPuzzle(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): ConnectionsPuzzle {
+  const offset = difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 0;
+  const idx =
+    (getDayIndexFromDateKey(todayKey) + offset) %
+    CURATED_CONNECTIONS_PUZZLES.length;
   return CURATED_CONNECTIONS_PUZZLES[idx];
 }
 
 /**
  * Generates a mathematically disjoint (zero cross-group overlap) Unlimited
- * Connections 4×4 puzzle from the verified 220-player database.
+ * Connections 4×4 puzzle from the verified database, shaped by difficulty.
  */
-export function generateUnlimitedConnectionsPuzzle(seed: string): ConnectionsPuzzle {
-  const rng = seededRandom(seed);
+export function generateUnlimitedConnectionsPuzzle(
+  seed: string,
+  difficulty: GameDifficulty = 'medium'
+): ConnectionsPuzzle {
+  const rng = seededRandom(`${seed}:${difficulty}`);
+  const diffPlayers = filterPlayersByDifficulty(GAMES_PLAYERS, difficulty);
+  const candidatePlayers = diffPlayers.length >= 60 ? diffPlayers : GAMES_PLAYERS;
   const byTier: Record<ConnectionsDifficulty, DynamicTraitRule[]> = {
     yellow: DYNAMIC_TRAIT_RULES.filter((r) => r.difficulty === 'yellow'),
     green: DYNAMIC_TRAIT_RULES.filter((r) => r.difficulty === 'green'),
@@ -1078,8 +1094,9 @@ export function generateUnlimitedConnectionsPuzzle(seed: string): ConnectionsPuz
     ];
 
     // Strictly exclusive pools: every player matches ONLY their own group's rule
+    const sourcePlayers = attempt < 150 ? candidatePlayers : GAMES_PLAYERS;
     const exclusivePools: GamePlayer[][] = pickedRules.map((rule, idx) =>
-      GAMES_PLAYERS.filter(
+      sourcePlayers.filter(
         (player) =>
           rule.matches(player) &&
           pickedRules.every((other, j) => j === idx || !other.matches(player))
@@ -1104,7 +1121,7 @@ export function generateUnlimitedConnectionsPuzzle(seed: string): ConnectionsPuz
       }) as ConnectionsPuzzle['groups'];
 
       return {
-        id: `gen:${seed}`,
+        id: `gen:${seed}:${difficulty}`,
         source: 'generated',
         groups,
       };

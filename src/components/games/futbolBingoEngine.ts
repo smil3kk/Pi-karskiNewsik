@@ -17,6 +17,13 @@ import {
   seededShuffle,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
+import {
+  DIFFICULTY_CLUB_SETS,
+  DIFFICULTY_LEAGUE_SETS,
+  DIFFICULTY_NATION_SETS,
+  DIFFICULTY_TROPHY_SETS,
+  filterPlayersByDifficulty,
+} from '../../utils/gamesDifficulty';
 
 export type BingoCriterionKind = 'club' | 'nationality' | 'position' | 'trophy' | 'league';
 
@@ -272,33 +279,32 @@ function getBingoPoolForDifficulty(
   seed: string,
   difficulty: GameDifficulty
 ): BingoCriterion[] {
-  const isEasyOrDaily =
-    difficulty === 'easy' || (difficulty === 'medium' && isDailyBingoSeed(seed));
-  if (isEasyOrDaily) {
-    return BINGO_CRITERIA_POOL.filter((c) => {
-      if (c.kind === 'club') return getClubTier(c.value) === 1;
-      if (c.kind === 'nationality') return BINGO_MAJOR_NATION_CODES.has(c.value);
-      if (c.kind === 'league') return BINGO_TOP_5_LEAGUES.has(c.value);
-      if (c.kind === 'trophy') {
-        return c.value === 'ucl' || c.value === 'world_cup' || c.value === 'euro' || c.value === 'ballon_dor';
-      }
-      return true;
-    });
-  }
-  if (difficulty === 'medium') {
-    return BINGO_CRITERIA_POOL.filter((c) => {
-      if (c.kind === 'club') return getClubTier(c.value) <= 2;
-      if (c.kind === 'league') {
-        return (
-          BINGO_TOP_5_LEAGUES.has(c.value) ||
-          c.value === 'Ekstraklasa' ||
-          c.value === 'Emerytura'
-        );
-      }
-      return true;
-    });
-  }
-  return BINGO_CRITERIA_POOL;
+  const clubSet =
+    difficulty === 'easy'
+      ? DIFFICULTY_CLUB_SETS.easy
+      : difficulty === 'medium'
+        ? isDailyBingoSeed(seed)
+          ? DIFFICULTY_CLUB_SETS.medium
+          : DIFFICULTY_CLUB_SETS.medium
+        : DIFFICULTY_CLUB_SETS.hard;
+  const nationSet = DIFFICULTY_NATION_SETS[difficulty];
+  const leagueSet = DIFFICULTY_LEAGUE_SETS[difficulty];
+  const trophySet = DIFFICULTY_TROPHY_SETS[difficulty];
+
+  return BINGO_CRITERIA_POOL.filter((c) => {
+    if (c.kind === 'club') return clubSet.has(c.value);
+    if (c.kind === 'nationality') return nationSet.has(c.value);
+    if (c.kind === 'league') {
+      return (
+        leagueSet.has(c.value) ||
+        (difficulty !== 'easy' && c.value === 'Emerytura')
+      );
+    }
+    if (c.kind === 'trophy') {
+      return trophySet.has(c.value as GameTrophyId);
+    }
+    return true;
+  });
 }
 
 function pickSixteenWitnessPlayers(
@@ -333,7 +339,7 @@ function pickSixteenWitnessPlayers(
 /**
  * Generates a deterministic 4×4 Bingo board + difficulty-scaled shuffled deck (42 / 34 / 26)
  * where all 16 squares (including Full Card 16/16 Złote Bingo) are guaranteed reachable.
- * Never puts Tier-3/obscure clubs on Daily, Easy, or Medium boards!
+ * Uses canonical 3-tier difficulty club, nation, league, trophy, and player pools.
  */
 export function generateBingoSession(
   seed: string,
@@ -341,10 +347,13 @@ export function generateBingoSession(
 ): BingoSession {
   const rng = seededRandom(`${seed}:${difficulty}`);
   const deckSize = getBingoDeckSize(difficulty);
+  const diffPlayers = filterPlayersByDifficulty(GAMES_PLAYERS, difficulty);
   const playerPool =
-    difficulty === 'easy'
-      ? GAMES_PLAYERS.filter((p) => p.popularityTier <= 2)
-      : GAMES_PLAYERS;
+    diffPlayers.length >= deckSize
+      ? diffPlayers
+      : difficulty === 'easy'
+        ? GAMES_PLAYERS.filter((p) => p.popularityTier <= 2)
+        : GAMES_PLAYERS;
 
   const activeCriteria = getBingoPoolForDifficulty(seed, difficulty);
   const clubs = activeCriteria.filter((c) => c.kind === 'club');

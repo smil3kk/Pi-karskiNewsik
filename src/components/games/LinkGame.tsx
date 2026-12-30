@@ -38,6 +38,10 @@ import {
   VELOGOAL_SHARE_URL,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
+import {
+  DIFFICULTY_PLAYER_MAX_TIER,
+  filterPlayersByDifficulty,
+} from '../../utils/gamesDifficulty';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
@@ -426,12 +430,13 @@ export function generateLinkPuzzle(
       ? [3, 2]
       : [2, 3];
 
-  const filteredPool =
-    difficulty === 'easy'
-      ? ELIGIBLE_PLAYER_INDICES.filter((i) => GAMES_PLAYERS[i].popularityTier === 1)
-      : difficulty === 'medium'
-      ? ELIGIBLE_PLAYER_INDICES.filter((i) => GAMES_PLAYERS[i].popularityTier <= 2)
-      : ELIGIBLE_PLAYER_INDICES;
+  const eligiblePlayers = ELIGIBLE_PLAYER_INDICES.map((i) => GAMES_PLAYERS[i]);
+  const allowedIds = new Set(
+    filterPlayersByDifficulty(eligiblePlayers, difficulty).map((p) => p.id)
+  );
+  const filteredPool = ELIGIBLE_PLAYER_INDICES.filter((i) =>
+    allowedIds.has(GAMES_PLAYERS[i].id)
+  );
   const pool = filteredPool.length >= 20 ? filteredPool : ELIGIBLE_PLAYER_INDICES;
   const poolLen = pool.length;
 
@@ -443,7 +448,7 @@ export function generateLinkPuzzle(
       if (!rawTargets || rawTargets.length === 0) continue;
 
       const startPlayer = GAMES_PLAYERS[startIdx];
-      const maxTargetTier = difficulty === 'easy' ? 1 : difficulty === 'medium' ? 2 : 3;
+      const maxTargetTier = DIFFICULTY_PLAYER_MAX_TIER[difficulty];
       const preferredTargets = rawTargets.filter((tIdx) => {
         const p = GAMES_PLAYERS[tIdx];
         if (p.clubs.length < 2) return false;

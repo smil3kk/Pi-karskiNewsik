@@ -12,6 +12,12 @@ import {
   type GameTrophyId,
 } from '../../data/gamesPlayers';
 import type { GameDifficulty } from '../../utils/gamesEngine';
+import {
+  DIFFICULTY_CLUB_POOLS,
+  DIFFICULTY_CLUB_SETS,
+  DIFFICULTY_NATION_SETS,
+  filterPlayersByDifficulty,
+} from '../../utils/gamesDifficulty';
 
 export type SprintQuestionType =
   | 'club_played'
@@ -46,52 +52,21 @@ export function getSprintDurationSec(difficulty: GameDifficulty = 'medium'): num
   return 60;
 }
 
-const MAJOR_CLUB_IDS: readonly string[] = [
-  'real_madrid',
-  'barcelona',
-  'atletico',
-  'man_city',
-  'liverpool',
-  'arsenal',
-  'chelsea',
-  'man_utd',
-  'tottenham',
-  'bayern',
-  'dortmund',
-  'leverkusen',
-  'juventus',
-  'ac_milan',
-  'inter',
-  'napoli',
-  'roma',
-  'psg',
-  'monaco',
-  'ajax',
-  'benfica',
-  'porto',
-  'sporting',
-  'sevilla',
-  'lech',
-  'legia',
-  'inter_miami',
-  'al_nassr',
-] as const;
-
-const MAJOR_CLUB_SET = new Set<string>(MAJOR_CLUB_IDS);
+const MAJOR_CLUB_IDS: readonly string[] = Array.from(
+  new Set([
+    ...DIFFICULTY_CLUB_POOLS.easy,
+    ...DIFFICULTY_CLUB_POOLS.medium,
+    ...DIFFICULTY_CLUB_POOLS.hard,
+  ])
+);
 
 const ALL_NATIONALITIES: readonly GamePlayerNationality[] = Array.from(
   new Map(GAMES_PLAYERS.map((p) => [p.nationality.code, p.nationality])).values()
 );
 
 function getPoolForDifficulty(difficulty: GameDifficulty): readonly GamePlayer[] {
-  if (difficulty === 'easy') {
-    const pop = GAMES_PLAYERS.filter((p) => p.popularityTier === 1);
-    return pop.length >= 40 ? pop : GAMES_PLAYERS;
-  }
-  if (difficulty === 'medium') {
-    return GAMES_PLAYERS.filter((p) => p.popularityTier <= 2);
-  }
-  return GAMES_PLAYERS;
+  const filtered = filterPlayersByDifficulty(GAMES_PLAYERS, difficulty);
+  return filtered.length >= 40 ? filtered : GAMES_PLAYERS;
 }
 
 interface DualClubPair {
@@ -137,20 +112,23 @@ function pickRandom<T>(items: readonly T[], rng: () => number): T {
 function buildClubPlayedQuestion(
   rng: () => number,
   seq: number,
-  pool: readonly GamePlayer[]
+  pool: readonly GamePlayer[],
+  difficulty: GameDifficulty
 ): SprintQuestion | null {
+  const diffClubSet = DIFFICULTY_CLUB_SETS[difficulty];
+  const diffClubList = DIFFICULTY_CLUB_POOLS[difficulty];
   const eligible = pool.filter((p) =>
-    p.clubs.some((c) => MAJOR_CLUB_SET.has(c))
+    p.clubs.some((c) => diffClubSet.has(c))
   );
   if (eligible.length === 0) return null;
 
   const player = pickRandom(eligible, rng);
-  const playerMajorClubs = Array.from(
-    new Set(player.clubs.filter((c) => MAJOR_CLUB_SET.has(c)))
+  const playerDiffClubs = Array.from(
+    new Set(player.clubs.filter((c) => diffClubSet.has(c)))
   );
-  const correctClubId = pickRandom(playerMajorClubs, rng);
+  const correctClubId = pickRandom(playerDiffClubs, rng);
   const distractorClubIds = shuffleArray(
-    MAJOR_CLUB_IDS.filter(
+    diffClubList.filter(
       (c) => !playerMatchesCriterion(player, { type: 'club', value: c })
     ),
     rng
@@ -239,13 +217,20 @@ function buildTrophyWinnerQuestion(
 function buildNationalityQuestion(
   rng: () => number,
   seq: number,
-  pool: readonly GamePlayer[]
+  pool: readonly GamePlayer[],
+  difficulty: GameDifficulty
 ): SprintQuestion | null {
-  const player = pickRandom(pool, rng);
-  const distractors = shuffleArray(
-    ALL_NATIONALITIES.filter((n) => n.code !== player.nationality.code),
-    rng
-  ).slice(0, 3);
+  const nationSet = DIFFICULTY_NATION_SETS[difficulty];
+  const eligible = pool.filter((p) => nationSet.has(p.nationality.code));
+  const player = pickRandom(eligible.length > 0 ? eligible : pool, rng);
+  const diffNations = ALL_NATIONALITIES.filter(
+    (n) => n.code !== player.nationality.code && nationSet.has(n.code)
+  );
+  const distractorSource =
+    diffNations.length >= 3
+      ? diffNations
+      : ALL_NATIONALITIES.filter((n) => n.code !== player.nationality.code);
+  const distractors = shuffleArray(distractorSource, rng).slice(0, 3);
   if (distractors.length < 3) return null;
 
   const toNatOption = (n: GamePlayerNationality): SprintOption => ({
@@ -274,13 +259,19 @@ function buildNationalityQuestion(
 function buildBothClubsQuestion(
   rng: () => number,
   seq: number,
-  pool: readonly GamePlayer[]
+  pool: readonly GamePlayer[],
+  difficulty: GameDifficulty
 ): SprintQuestion | null {
   const poolIds = new Set(pool.map((p) => p.id));
-  const filteredPairs = DUAL_CLUB_PAIRS.map((pair) => ({
-    ...pair,
-    matches: pair.matches.filter((m) => poolIds.has(m.id)),
-  })).filter((pair) => pair.matches.length >= 1);
+  const clubSet = DIFFICULTY_CLUB_SETS[difficulty];
+  const filteredPairs = DUAL_CLUB_PAIRS.filter(
+    (pair) => clubSet.has(pair.clubA) && clubSet.has(pair.clubB)
+  )
+    .map((pair) => ({
+      ...pair,
+      matches: pair.matches.filter((m) => poolIds.has(m.id)),
+    }))
+    .filter((pair) => pair.matches.length >= 1);
   const activePairs = filteredPairs.length > 0 ? filteredPairs : DUAL_CLUB_PAIRS;
   if (activePairs.length === 0) return null;
 
@@ -358,16 +349,16 @@ export function generateSprintQuestion(
   const type = forcedType ?? types[Math.floor(rng() * types.length)];
 
   const builders: Record<SprintQuestionType, () => SprintQuestion | null> = {
-    club_played: () => buildClubPlayedQuestion(rng, seq, pool),
+    club_played: () => buildClubPlayedQuestion(rng, seq, pool, difficulty),
     trophy_winner: () => buildTrophyWinnerQuestion(rng, seq, pool),
-    nationality: () => buildNationalityQuestion(rng, seq, pool),
-    both_clubs: () => buildBothClubsQuestion(rng, seq, pool),
+    nationality: () => buildNationalityQuestion(rng, seq, pool, difficulty),
+    both_clubs: () => buildBothClubsQuestion(rng, seq, pool, difficulty),
   };
 
   return (
     builders[type]() ??
-    buildNationalityQuestion(rng, seq, pool) ??
-    buildClubPlayedQuestion(rng, seq, GAMES_PLAYERS)!
+    buildNationalityQuestion(rng, seq, pool, difficulty) ??
+    buildClubPlayedQuestion(rng, seq, GAMES_PLAYERS, difficulty)!
   );
 }
 

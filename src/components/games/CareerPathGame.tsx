@@ -19,11 +19,13 @@ import {
 } from '../../data/gamesPlayers';
 import {
   ClubBadge,
+  ClubKitIcon,
   NationBadge,
   PlayerAvatar,
   PlayerSearchInput,
 } from './ui';
 import {
+  getPlayerSurnameHint,
   readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
@@ -431,7 +433,7 @@ export const CareerPathGame = memo(function CareerPathGame({
                   </span>
                   {isUnlocked ? (
                     <>
-                      <ClubBadge clubId={clubId} size="xs" name={info.name} shortName={info.shortName} />
+                      <ClubKitIcon clubId={clubId} size="xs" showCrest name={info.name} />
                       <span>{info.name}</span>
                     </>
                   ) : (
@@ -470,6 +472,11 @@ export const CareerPathGame = memo(function CareerPathGame({
               <strong>
                 {lang === 'pl' ? 'Pozycja:' : 'Position:'}{' '}
                 {formatPositionLabel(target.position, lang)}
+              </strong>
+              <span>·</span>
+              <strong className="font-mono-num">
+                {lang === 'pl' ? 'Nazwisko:' : 'Surname:'}{' '}
+                {getPlayerSurnameHint(target.name)}
               </strong>
             </span>
           </div>

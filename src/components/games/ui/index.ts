@@ -1,5 +1,21 @@
-export { PlayerAvatar, type PlayerAvatarPlayer, type PlayerAvatarProps, type PlayerAvatarSize } from './PlayerAvatar';
+export {
+  PlayerAvatar,
+  type PlayerAvatarPlayer,
+  type PlayerAvatarProps,
+  type PlayerAvatarSize,
+  type PlayerAvatarVariant,
+} from './PlayerAvatar';
 export { ClubBadge, type ClubBadgeProps, type ClubBadgeSize } from './ClubBadge';
+export {
+  ClubKitIcon,
+  CLUB_KIT_DESIGNS,
+  resolveClubKitDesign,
+  type ClubKitDesign,
+  type ClubKitIconProps,
+  type ClubKitIconSize,
+  type ClubKitPattern,
+} from './ClubKitIcon';
+export { GameArena, type GameArenaProps } from './GameArena';
 export { NationBadge, type NationBadgeProps, type NationBadgeSize } from './NationBadge';
 export { TrophyBadge, type TrophyBadgeProps, type TrophyBadgeSize } from './TrophyBadge';
 export {

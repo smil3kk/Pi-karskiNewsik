@@ -5,6 +5,7 @@
 
 import { GAMES_PLAYERS, type GamePlayer } from '../../data/gamesPlayers';
 import type { GameDifficulty } from '../../utils/gamesEngine';
+import { filterPlayersByDifficulty } from '../../utils/gamesDifficulty';
 
 export type HigherLowerMetric = 'goals' | 'caps';
 export type HigherLowerChoice = 'higher' | 'lower';
@@ -25,11 +26,8 @@ export function getEligibleHigherLowerPool(
     metric === 'goals'
       ? players.filter((p) => p.careerGoalsApprox >= 10)
       : players.filter((p) => p.intlCapsApprox >= 10);
-  if (difficulty === 'easy') {
-    const stars = base.filter((p) => p.popularityTier === 1);
-    return stars.length >= 20 ? stars : base;
-  }
-  return base;
+  const filtered = filterPlayersByDifficulty(base, difficulty);
+  return filtered.length >= 20 ? filtered : base;
 }
 
 /**

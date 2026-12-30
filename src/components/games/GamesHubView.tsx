@@ -52,6 +52,7 @@ import {
 } from '../../utils/gamesEngine';
 
 import { DifficultySelector } from './ui/DifficultySelector';
+import { GameArena } from './ui/GameArena';
 import { GameCardArtwork } from './ui/GameCardArtwork';
 
 // Lazy-loaded 6 Classic Games — keeps GamesHubView lightweight and gamesPlayers.ts in its own shared lazy chunk
@@ -533,14 +534,14 @@ export const GamesHubView = memo(function GamesHubView({
     const isCompleted = isGameCompletedToday(stats, activeGame.id, todayKey);
 
     return (
-      <div className="space-y-5" data-testid={`game-stage-${activeGame.id}`}>
-        {/* Sticky Apple Glass Back Bar + Live 3-Level Difficulty Switcher */}
-        <div className="sticky top-[74px] sm:top-[82px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 bg-white/88 dark:bg-[#12131A]/88 backdrop-blur-xl border border-black/[0.07] dark:border-white/[0.10] shadow-[0_10px_28px_-16px_rgba(0,0,0,0.65)]">
+      <GameArena testId={`game-stage-${activeGame.id}`}>
+        {/* Sticky Apple Glass Back Bar + Bold 3-Pill Difficulty Switcher */}
+        <div className="sticky top-[74px] sm:top-[82px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 bg-white/92 dark:bg-[#0D162C]/92 backdrop-blur-xl border border-black/[0.07] dark:border-sky-400/[0.16] shadow-[0_12px_30px_-14px_rgba(2,8,23,0.75)]">
           <button
             type="button"
             data-testid="games-back-btn"
             onClick={handleBackToHub}
-            className="inline-flex items-center gap-2 min-h-[38px] px-3 rounded-xl bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
+            className="inline-flex items-center gap-2 min-h-[38px] px-3 rounded-xl bg-black/[0.045] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{lang === 'pl' ? 'Wszystkie gry' : 'All games'}</span>
@@ -699,7 +700,7 @@ export const GamesHubView = memo(function GamesHubView({
           )}
           {activeGame.id === 'memory_xi' && (
             <MemoryXIGame
-              key={`memory_xi:${todayKey}`}
+              key={`memory_xi:${todayKey}:${difficulty}`}
               lang={lang}
               todayKey={todayKey}
               difficulty={difficulty}
@@ -722,7 +723,7 @@ export const GamesHubView = memo(function GamesHubView({
             />
           )}
         </Suspense>
-      </div>
+      </GameArena>
     );
   }
 

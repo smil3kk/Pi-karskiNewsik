@@ -10,6 +10,7 @@ import {
   type GamePlayerPosition,
 } from '../../data/gamesPlayers';
 import { seededRandom, type GameDifficulty } from '../../utils/gamesEngine';
+import { filterPlayersByDifficulty } from '../../utils/gamesDifficulty';
 
 export type FeedbackTone = 'exact' | 'close' | 'miss';
 
@@ -47,17 +48,14 @@ const ELIGIBLE_CAREER_PLAYERS: readonly GamePlayer[] = GAMES_PLAYERS.filter(
 
 /**
  * Selects a deterministic secret footballer with >= 3 senior clubs for Career Path,
- * filtered by difficulty (`easy` = tier 1, `medium` = tier 1-2, `hard` = tier 1-3).
+ * using canonical 3-tier difficulty pools (`easy` = Top 120 superstars, `medium` = tier 1-2, `hard` = full roster).
  */
 export function selectCareerTarget(
   seed: string,
   difficulty: GameDifficulty = 'medium'
 ): GamePlayer {
   const rng = seededRandom(`${seed}:${difficulty}`);
-  const maxTier = difficulty === 'easy' ? 1 : difficulty === 'medium' ? 2 : 3;
-  const filtered = ELIGIBLE_CAREER_PLAYERS.filter(
-    (p) => p.popularityTier <= maxTier
-  );
+  const filtered = filterPlayersByDifficulty(ELIGIBLE_CAREER_PLAYERS, difficulty);
   const pool =
     filtered.length > 0
       ? filtered

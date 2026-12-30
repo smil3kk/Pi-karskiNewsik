@@ -1549,7 +1549,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
 
               <div className="relative flex items-center">
                 <Search
-                  className="w-4 h-4 text-[#34D399] absolute left-4 pointer-events-none"
+                  className="w-4 h-4 text-slate-400 absolute left-4 pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
@@ -1580,7 +1580,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="search"
-                  className="w-full min-h-[50px] pl-11 pr-11 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#34D399]/60 focus:border-[#34D399]"
+                  className="w-full min-h-[50px] bg-white text-slate-900 placeholder:text-slate-400 rounded-xl pl-11 pr-11 py-3 text-base font-semibold shadow-lg border border-slate-200/90 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/35 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden"
                 />
                 {query && (
                   <button
@@ -1593,7 +1593,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                     aria-label={
                       lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'
                     }
-                    className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
+                    className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>

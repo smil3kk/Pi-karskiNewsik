@@ -210,20 +210,20 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   );
 
   const dailyPuzzle = useMemo(
-    () => getDailyConnectionsPuzzle(todayKey),
-    [todayKey]
+    () => getDailyConnectionsPuzzle(todayKey, difficulty),
+    [todayKey, difficulty]
   );
 
   const activePuzzle: ConnectionsPuzzle = useMemo(
     () =>
       mode === 'daily'
         ? dailyPuzzle
-        : generateUnlimitedConnectionsPuzzle(unlimitedSeed),
-    [mode, dailyPuzzle, unlimitedSeed]
+        : generateUnlimitedConnectionsPuzzle(unlimitedSeed, difficulty),
+    [mode, dailyPuzzle, unlimitedSeed, difficulty]
   );
 
   const activeSeed =
-    mode === 'daily' ? `${todayKey}:connections` : unlimitedSeed;
+    mode === 'daily' ? `${todayKey}:connections:${difficulty}` : unlimitedSeed;
 
   const initialDaily = useMemo(
     () => readPersistedDailyConnections(todayKey, dailyPuzzle.id, difficulty),

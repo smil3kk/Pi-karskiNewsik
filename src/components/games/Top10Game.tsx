@@ -37,6 +37,7 @@ import {
   type Top10List,
 } from '../../data/gamesExtendedData';
 import {
+  getPlayerSurnameHint,
   readGameDifficulty,
   recordGameCompletion,
   seededRandom,
@@ -160,13 +161,18 @@ function formatDateDots(dateKey: string): string {
 }
 
 function getMaskedFirstLetter(playerName: string): string {
-  const chars = Array.from(playerName.trim());
-  const first = chars[0] ?? '?';
-  return `${first}•••••••`;
+  return getPlayerSurnameHint(playerName);
 }
 
-function pickDailyTop10List(todayKey: string): Top10List {
-  const rng = seededRandom(`${todayKey}:top10`);
+function pickDailyTop10List(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): Top10List {
+  const seed =
+    difficulty === 'medium'
+      ? `${todayKey}:top10`
+      : `${todayKey}:top10:${difficulty}`;
+  const rng = seededRandom(seed);
   const index = Math.floor(rng() * TOP10_LISTS.length);
   return TOP10_LISTS[index] ?? TOP10_LISTS[0];
 }
@@ -603,7 +609,10 @@ export const Top10Game = memo(function Top10Game({
 }: LazyGameComponentProps) {
   const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const { maxLives, maxHints, defaultShowFlags } = getTop10DifficultyConfig(difficulty);
-  const dailyList = useMemo(() => pickDailyTop10List(todayKey), [todayKey]);
+  const dailyList = useMemo(
+    () => pickDailyTop10List(todayKey, difficulty),
+    [todayKey, difficulty]
+  );
 
   const initialDaily = useMemo(
     () => readPersistedDailyTop10(todayKey, dailyList.id, difficulty),
@@ -964,13 +973,13 @@ export const Top10Game = memo(function Top10Game({
     setHintedRanks((prev) =>
       prev.includes(targetEntry.rank) ? prev : [...prev, targetEntry.rank]
     );
-    const firstLetter = Array.from(targetEntry.playerName.trim())[0] ?? '?';
+    const surnameHint = getPlayerSurnameHint(targetEntry.playerName);
     setFeedback({
       tone: 'hint',
       text:
         lang === 'pl'
-          ? `Podpowiedź #${targetEntry.rank}: zaczyna się na «${firstLetter}» · ${targetEntry.hint}`
-          : `Hint #${targetEntry.rank}: starts with «${firstLetter}» · ${targetEntry.hint}`,
+          ? `Podpowiedź #${targetEntry.rank}: nazwisko «${surnameHint}» · ${targetEntry.hint}`
+          : `Hint #${targetEntry.rank}: surname «${surnameHint}» · ${targetEntry.hint}`,
     });
 
     const rowEl = rowRefs.current[targetEntry.rank];

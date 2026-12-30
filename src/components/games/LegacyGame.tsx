@@ -38,6 +38,7 @@ import {
   type GameTrophyId,
 } from '../../data/gamesPlayers';
 import {
+  getPlayerSurnameHint,
   readGameDifficulty,
   recordGameCompletion,
   seededRandom,
@@ -45,11 +46,12 @@ import {
   VELOGOAL_SHARE_URL,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
+import { filterPlayersByDifficulty } from '../../utils/gamesDifficulty';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
 import {
-  ClubBadge,
+  ClubKitIcon,
   NationBadge,
   ConfettiBurst,
   PlayerAvatar,
@@ -107,15 +109,8 @@ const LEGACY_POOL: readonly GamePlayer[] =
   RICH_LEGACY_PLAYERS.length > 0 ? RICH_LEGACY_PLAYERS : GAMES_PLAYERS;
 
 function getLegacyPoolForDifficulty(difficulty: GameDifficulty = 'medium'): readonly GamePlayer[] {
-  if (difficulty === 'easy') {
-    const tier1 = LEGACY_POOL.filter((p) => p.popularityTier === 1);
-    return tier1.length >= 15 ? tier1 : LEGACY_POOL;
-  }
-  if (difficulty === 'medium') {
-    const tier12 = LEGACY_POOL.filter((p) => p.popularityTier <= 2);
-    return tier12.length >= 25 ? tier12 : LEGACY_POOL;
-  }
-  return LEGACY_POOL;
+  const filtered = filterPlayersByDifficulty(LEGACY_POOL, difficulty);
+  return filtered.length >= 15 ? filtered : LEGACY_POOL;
 }
 
 const LEGACY_TROPHY_ICON: Record<GameTrophyId, string> = {
@@ -308,6 +303,7 @@ function formatPlayerInitials(name: string, lang: Language): {
   initials: string;
   note: string | null;
 } {
+  const surnameHint = getPlayerSurnameHint(name);
   const parts = name
     .trim()
     .split(/\s+/)
@@ -315,9 +311,7 @@ function formatPlayerInitials(name: string, lang: Language): {
 
   if (parts.length <= 1) {
     const word = parts[0] ?? '';
-    const letters = Array.from(word);
-    const first = (letters[0] ?? '?').toLocaleUpperCase('pl-PL');
-    const len = letters.length;
+    const len = Array.from(word).length;
     const plLetters =
       len === 1
         ? '1 litera'
@@ -325,7 +319,7 @@ function formatPlayerInitials(name: string, lang: Language): {
           ? `${len} litery`
           : `${len} liter`;
     return {
-      initials: `${first}.`,
+      initials: surnameHint,
       note:
         lang === 'pl'
           ? `1 człon · ${plLetters}`
@@ -333,14 +327,13 @@ function formatPlayerInitials(name: string, lang: Language): {
     };
   }
 
-  const initials = parts
-    .map((part) => {
-      const first = Array.from(part)[0] ?? '?';
-      return `${first.toLocaleUpperCase('pl-PL')}.`;
-    })
-    .join(' ');
-
-  return { initials, note: null };
+  return {
+    initials: surnameHint,
+    note:
+      lang === 'pl'
+        ? `nazwisko · ${parts.length} człony`
+        : `surname · ${parts.length} parts`,
+  };
 }
 
 function getLegacyRank(attemptsUsed: number, won: boolean): LegacyRankMeta {
@@ -1293,7 +1286,7 @@ export const LegacyGame = memo(function LegacyGame({
                         <span className="font-mono-num text-[10px] text-[#6E6E73] dark:text-[#8E8E93]">
                           {idx + 1}.
                         </span>
-                        <ClubBadge clubId={clubId} size="xs" name={club.name} />
+                        <ClubKitIcon clubId={clubId} size="xs" showCrest name={club.name} />
                         <span>{club.name}</span>
                       </span>
                       {idx < target.clubs.length - 1 && (

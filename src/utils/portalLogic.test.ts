@@ -3001,11 +3001,108 @@ test('Games Revolution: >=75% baked real player photos, Lucas Hernandez photo, D
   assert.ok(apiCount <= 9, `Expected non-_lib api/ count <= 9, got ${apiCount}`);
 });
 
+test('v5-p01: Futbol11 surname hints (R... not C...), 3-tier non-overlapping club pools in CLUB_METADATA, ClubKitIcon & square-card portrait foundation', async () => {
+  const [engineMod, diffMod, playersMod] = await Promise.all([
+    import('./gamesEngine.ts'),
+    import('./gamesDifficulty.ts'),
+    import('../data/gamesPlayers.ts'),
+  ]);
 
+  // 1. Surname-first letter hints: NEVER "C..." for Cristiano Ronaldo!
+  assert.equal(engineMod.getPlayerSurnameHint('Cristiano Ronaldo'), 'R...');
+  assert.notEqual(engineMod.getPlayerSurnameHint('Cristiano Ronaldo'), 'C...');
+  const expectedHints: readonly [string, string][] = [
+    ['Robert Lewandowski', 'L...'],
+    ['Lionel Messi', 'M...'],
+    ['Kylian Mbappé', 'M...'],
+    ['Lamine Yamal', 'Y...'],
+    ['Kevin De Bruyne', 'D...'],
+    ['Virgil van Dijk', 'D...'],
+    ['Son Heung-min', 'S...'],
+    ['Neymar', 'N...'],
+    ['Neymar Jr.', 'N...'],
+    ['Ronaldinho', 'R...'],
+    ['Vinícius Júnior', 'V...'],
+    ['Pedri', 'P...'],
+    ['Gavi', 'G...'],
+    ['Rodri', 'R...'],
+    ['Kaká', 'K...'],
+    ['Cafu', 'C...'],
+    ['Pelé', 'P...'],
+  ];
+  for (const [fullName, expected] of expectedHints) {
+    assert.equal(
+      engineMod.getPlayerSurnameHint(fullName),
+      expected,
+      `Expected getPlayerSurnameHint("${fullName}") === "${expected}"`
+    );
+  }
 
+  // 2. DIFFICULTY_CLUB_POOLS.easy / .medium / .hard have distinct tier clubs & EVERY club ID exists in CLUB_METADATA
+  const { DIFFICULTY_CLUB_POOLS, DIFFICULTY_EXCLUSIVE_CLUB_TIERS } = diffMod;
+  assert.equal(DIFFICULTY_CLUB_POOLS.easy.length, 12);
+  assert.ok(DIFFICULTY_CLUB_POOLS.medium.length > DIFFICULTY_CLUB_POOLS.easy.length);
+  assert.ok(DIFFICULTY_CLUB_POOLS.hard.length >= 20);
 
+  const easyTierSet = new Set(DIFFICULTY_EXCLUSIVE_CLUB_TIERS.easy);
+  const mediumTierSet = new Set(DIFFICULTY_EXCLUSIVE_CLUB_TIERS.medium);
+  const hardTierSet = new Set(DIFFICULTY_EXCLUSIVE_CLUB_TIERS.hard);
 
+  for (const clubId of mediumTierSet) {
+    assert.equal(easyTierSet.has(clubId), false, `Tier-2 club "${clubId}" must not be in Easy tier`);
+    assert.equal(DIFFICULTY_CLUB_POOLS.easy.includes(clubId), false, `Easy pool must exclude Tier-2 club "${clubId}"`);
+    assert.equal(DIFFICULTY_CLUB_POOLS.medium.includes(clubId), true, `Medium pool must include Tier-2 club "${clubId}"`);
+  }
+  for (const clubId of hardTierSet) {
+    assert.equal(easyTierSet.has(clubId), false, `Tier-3 club "${clubId}" must not be in Easy tier`);
+    assert.equal(mediumTierSet.has(clubId), false, `Tier-3 club "${clubId}" must not be in Medium tier`);
+    assert.equal(DIFFICULTY_CLUB_POOLS.easy.includes(clubId), false, `Easy pool must exclude Tier-3 club "${clubId}"`);
+    assert.equal(DIFFICULTY_CLUB_POOLS.medium.includes(clubId), false, `Medium pool must exclude Tier-3 club "${clubId}"`);
+    assert.equal(DIFFICULTY_CLUB_POOLS.hard.includes(clubId), true, `Hard pool must include Tier-3 club "${clubId}"`);
+  }
 
+  for (const level of ['easy', 'medium', 'hard'] as const) {
+    for (const clubId of DIFFICULTY_CLUB_POOLS[level]) {
+      assert.ok(
+        Boolean(playersMod.CLUB_METADATA[clubId]),
+        `DIFFICULTY_CLUB_POOLS.${level} club "${clubId}" must exist in CLUB_METADATA`
+      );
+    }
+  }
 
+  // 3. Difficulty player pool scaling
+  const easyPlayers = diffMod.filterPlayersByDifficulty(playersMod.GAMES_PLAYERS, 'easy');
+  const medPlayers = diffMod.filterPlayersByDifficulty(playersMod.GAMES_PLAYERS, 'medium');
+  const hardPlayers = diffMod.filterPlayersByDifficulty(playersMod.GAMES_PLAYERS, 'hard');
+  assert.ok(easyPlayers.length > 0 && easyPlayers.length <= 120);
+  assert.ok(easyPlayers.every((p) => p.popularityTier === 1));
+  assert.ok(medPlayers.length > easyPlayers.length);
+  assert.ok(medPlayers.every((p) => p.popularityTier <= 2));
+  assert.equal(hardPlayers.length, playersMod.GAMES_PLAYERS.length);
+  assert.ok(hardPlayers.length >= 600);
 
+  // 4. Futbol11 UI foundation contracts (square-card portraits, ClubKitIcon, white search input, single clear button)
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const avatarSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/games/ui/PlayerAvatar.tsx'),
+    'utf8'
+  );
+  assert.ok(avatarSrc.includes("variant?: PlayerAvatarVariant") && avatarSrc.includes("'square-card'"));
+  assert.ok(avatarSrc.includes('from-sky-600 to-blue-800'));
 
+  const searchSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/games/ui/PlayerSearchInput.tsx'),
+    'utf8'
+  );
+  assert.ok(searchSrc.includes('bg-white text-slate-900'));
+  assert.ok(searchSrc.includes('-webkit-search-cancel-button'));
+
+  const kitSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/games/ui/ClubKitIcon.tsx'),
+    'utf8'
+  );
+  assert.ok(kitSrc.includes('export const ClubKitIcon'));
+  for (const clubId of DIFFICULTY_CLUB_POOLS.easy) {
+    assert.ok(kitSrc.includes(`${clubId}:`), `ClubKitIcon must define iconic shirt for ${clubId}`);
+  }
+});

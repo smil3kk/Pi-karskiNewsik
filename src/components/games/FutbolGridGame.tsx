@@ -29,6 +29,7 @@ import {
 } from '../../data/gamesPlayers';
 import {
   ClubBadge,
+  ClubKitIcon,
   ConfettiBurst,
   getLeagueAmbientHex,
   LeagueBadge,
@@ -741,7 +742,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                 />
                 <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
                   {col.type === 'club' ? (
-                    <ClubBadge clubId={col.value} size="md" />
+                    <ClubKitIcon clubId={col.value} size="md" showCrest />
                   ) : col.type === 'league' ? (
                     <LeagueBadge league={col.value} size="md" />
                   ) : col.type === 'nationality' ? (
@@ -790,7 +791,7 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                   />
                   <span className="relative z-10 inline-flex items-center justify-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.28)]">
                     {row.type === 'club' ? (
-                      <ClubBadge clubId={row.value} size="md" />
+                      <ClubKitIcon clubId={row.value} size="md" showCrest />
                     ) : row.type === 'league' ? (
                       <LeagueBadge league={row.value} size="md" />
                     ) : row.type === 'nationality' ? (
@@ -858,11 +859,13 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                           ? `${rowLabel} × ${colLabel}: ${filled.playerName} (${filled.rarityPct}%)`
                           : `${rowLabel} × ${colLabel}`
                       }
-                      className={`relative overflow-hidden rounded-[18px] min-h-[96px] sm:min-h-[118px] p-1.5 sm:p-2.5 flex flex-col items-center justify-center text-center transition-all select-none focus-visible:outline-[#0A84FF] ${
+                      className={`relative overflow-hidden rounded-[18px] min-h-[104px] sm:min-h-[126px] ${
+                        filled ? 'p-0' : 'p-1.5 sm:p-2.5'
+                      } flex flex-col items-center justify-center text-center transition-all select-none focus-visible:outline-[#0A84FF] ${
                         filled
                           ? isRarePick
-                            ? 'bg-gradient-to-b from-cyan-500/18 via-emerald-500/14 to-slate-900/12 dark:from-cyan-500/20 dark:via-emerald-500/16 dark:to-[#0C1220]/90 border border-cyan-400/55 shadow-[0_0_26px_-10px_rgba(56,189,248,0.85),inset_0_1px_0_rgba(255,255,255,0.22)] cursor-default'
-                            : 'bg-gradient-to-b from-[#30D158]/18 via-[#30D158]/10 to-slate-900/8 dark:from-[#30D158]/20 dark:via-[#16A34A]/12 dark:to-[#0B1218]/90 border border-[#30D158]/48 shadow-[0_0_24px_-12px_rgba(48,209,88,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] cursor-default'
+                            ? 'border-2 border-cyan-400/80 shadow-[0_0_26px_-8px_rgba(56,189,248,0.85)] cursor-default'
+                            : 'border-2 border-[#30D158]/75 shadow-[0_0_24px_-10px_rgba(48,209,88,0.85)] cursor-default'
                           : isShaking
                           ? 'bg-[#FF375F]/18 border border-[#FF375F]/65 shadow-[0_0_20px_-8px_rgba(255,55,95,0.8)] cursor-pointer'
                           : isGameOver
@@ -873,56 +876,53 @@ export const FutbolGridGame = memo(function FutbolGridGame({
                       {filled && filledPlayer ? (
                         <div
                           key={filled.playerId}
-                          className={`flex flex-col items-center justify-center gap-1 w-full min-w-0 ${
+                          className={`relative w-full h-full min-h-[104px] sm:min-h-[126px] overflow-hidden ${
                             isNewlySolved ? 'vg-grid-tile-pop' : ''
                           }`}
                         >
-                          {/* Collector Portrait + Crisp Flag Dot */}
-                          <div className="relative inline-flex items-center justify-center">
-                            <PlayerAvatar
-                              player={filledPlayer}
+                          {/* Full-Tile Edge-to-Edge Studio Portrait */}
+                          <PlayerAvatar
+                            player={filledPlayer}
+                            variant="square-card"
+                            className="absolute inset-0"
+                          />
+
+                          {/* Top-Right Flag Badge */}
+                          <span className="absolute top-1.5 right-1.5 z-10 rounded-full ring-[1.5px] ring-white/90 shadow-md">
+                            <NationBadge
+                              nationality={
+                                'nationality' in filledPlayer && filledPlayer.nationality
+                                  ? filledPlayer.nationality
+                                  : filled.flag
+                              }
                               size="xs"
-                              className={`sm:w-10 sm:h-10 ring-2 ${
-                                isRarePick
-                                  ? 'ring-cyan-400/75 shadow-[0_0_14px_-3px_rgba(56,189,248,0.85)]'
-                                  : 'ring-[#30D158]/60 shadow-[0_0_12px_-3px_rgba(48,209,88,0.65)]'
-                              }`}
+                              lang={lang}
+                              className="w-4 h-4"
                             />
-                            <span className="absolute -bottom-0.5 -right-1 rounded-full ring-[1.5px] ring-white dark:ring-[#0B111C] shadow-sm">
-                              <NationBadge
-                                nationality={
-                                  'nationality' in filledPlayer && filledPlayer.nationality
-                                    ? filledPlayer.nationality
-                                    : filled.flag
-                                }
-                                size="xs"
-                                lang={lang}
-                                className="w-3.5 h-3.5"
-                              />
+                          </span>
+
+                          {/* Bottom Dark Scrim + Bold Surname + Rarity Pill */}
+                          <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent pt-5 pb-1.5 px-1.5 flex flex-col items-center gap-0.5">
+                            <span className="font-display font-extrabold text-[11px] sm:text-[13px] leading-tight text-white drop-shadow max-w-full truncate">
+                              {filled.displaySurname}
+                            </span>
+
+                            <span
+                              className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full border text-[8.5px] sm:text-[10px] font-extrabold font-mono-num leading-none whitespace-nowrap max-w-full truncate ${
+                                isRarePick
+                                  ? 'bg-cyan-500/30 border-cyan-300/70 text-cyan-100'
+                                  : isMidRarity
+                                    ? 'bg-emerald-500/30 border-emerald-300/60 text-emerald-100'
+                                    : 'bg-emerald-600/35 border-emerald-400/50 text-emerald-100'
+                              }`}
+                            >
+                              {isRarePick
+                                ? `💎 ${filled.rarityPct}% ${lang === 'pl' ? 'Rzadki!' : 'Rare!'}`
+                                : isMidRarity
+                                  ? `✨ ${filled.rarityPct}%`
+                                  : `${filled.rarityPct}%`}
                             </span>
                           </div>
-
-                          {/* Bold Surname */}
-                          <span className="font-display font-extrabold text-[11px] sm:text-[13px] leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] max-w-full truncate px-0.5 mt-0.5">
-                            {filled.displaySurname}
-                          </span>
-
-                          {/* Glowing Rarity Collector Pill */}
-                          <span
-                            className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full border text-[8.5px] sm:text-[10px] font-extrabold font-mono-num leading-none whitespace-nowrap max-w-full truncate ${
-                              isRarePick
-                                ? 'bg-gradient-to-r from-cyan-500/25 via-sky-500/25 to-violet-500/25 border-cyan-400/60 text-cyan-800 dark:text-cyan-200 shadow-[0_0_12px_-3px_rgba(56,189,248,0.9)]'
-                                : isMidRarity
-                                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-800 dark:text-emerald-200 shadow-[0_0_10px_-4px_rgba(52,211,153,0.75)]'
-                                  : 'bg-[#30D158]/18 border-[#30D158]/35 text-[#15803D] dark:text-[#4ADE80]'
-                            }`}
-                          >
-                            {isRarePick
-                              ? `💎 ${filled.rarityPct}% ${lang === 'pl' ? 'Rzadki!' : 'Rare!'}`
-                              : isMidRarity
-                                ? `✨ ${filled.rarityPct}%`
-                                : `${filled.rarityPct}%`}
-                          </span>
                         </div>
                       ) : isShaking ? (
                         <div className="flex flex-col items-center justify-center gap-1">

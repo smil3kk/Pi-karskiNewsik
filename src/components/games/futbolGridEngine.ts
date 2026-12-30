@@ -19,6 +19,12 @@ import {
   seededShuffle,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
+import {
+  DIFFICULTY_CLUB_SETS,
+  DIFFICULTY_LEAGUE_SETS,
+  DIFFICULTY_NATION_SETS,
+  DIFFICULTY_TROPHY_SETS,
+} from '../../utils/gamesDifficulty';
 
 export type GridCriterionType = 'club' | 'nationality' | 'trophy' | 'league';
 
@@ -80,6 +86,12 @@ const SHORT_CLUB_NAMES: Record<string, string> = {
   sevilla: 'Sevilla',
   valencia: 'Valencia',
   villarreal: 'Villarreal',
+  athletic_bilbao: 'Athletic Club',
+  atalanta: 'Atalanta',
+  lazio: 'Lazio',
+  fiorentina: 'Fiorentina',
+  sporting: 'Sporting CP',
+  psv: 'PSV',
   newcastle: 'Newcastle',
   aston_villa: 'Aston Villa',
   lech: 'Lech Poznań',
@@ -572,36 +584,52 @@ function isDailyDateSeed(seed: string): boolean {
 }
 
 /**
- * Resolves the effective criteria pool for a given seed & difficulty:
- * - Easy & Daily Default (date seed on medium): ONLY Tier 1 Mega Clubs + Top 5 Leagues + 12 Major Nations + Wygrał LM / Mistrz Świata
- * - Medium (non-daily): ONLY Tier 1–2 clubs (ZERO Tier 3!) + major leagues/nations/trophies
- * - Hard: Tier 1–2 + Tier 3 clubs that have >= 4 Tier-1/2 players matching
+ * Resolves the effective criteria pool for a given seed & difficulty using canonical `gamesDifficulty.ts` pools:
+ * - `easy`: ONLY the 12 mega global clubs (`DIFFICULTY_CLUB_SETS.easy`) + Top 10 nations + Top 5 leagues + Wygrał LM / Mistrz Świata
+ * - `medium` (daily): Tier-1 global clubs + Medium nations + Top 5 leagues + Wygrał LM / Mistrz Świata
+ * - `medium` (unlimited): Strong European Tier-2 mixed with Tier-1 (`DIFFICULTY_CLUB_SETS.medium`, ZERO Tier-3) + Medium nations/leagues/trophies
+ * - `hard`: Deep European Tier-3 + Tier-2 clubs (`DIFFICULTY_CLUB_SETS.hard`) + full nations/leagues/trophies
  */
 function getCriteriaPoolForSeed(
   seed: string,
   difficulty: GameDifficulty
 ): GridCriterion[] {
-  const useDailyOrEasyRules =
-    difficulty === 'easy' || (difficulty === 'medium' && isDailyDateSeed(seed));
-
-  if (useDailyOrEasyRules) {
+  if (difficulty === 'easy') {
     return CRITERIA_POOL.filter((c) => {
-      if (c.type === 'club') return getClubTier(c.value) === 1;
-      if (c.type === 'league') return TOP_5_LEAGUES.has(c.value);
-      if (c.type === 'nationality') return MAJOR_NATION_CODES.has(c.value);
-      return c.value === 'ucl' || c.value === 'world_cup';
+      if (c.type === 'club') return DIFFICULTY_CLUB_SETS.easy.has(c.value);
+      if (c.type === 'league') return DIFFICULTY_LEAGUE_SETS.easy.has(c.value);
+      if (c.type === 'nationality') return DIFFICULTY_NATION_SETS.easy.has(c.value);
+      return DIFFICULTY_TROPHY_SETS.easy.has(c.value as GameTrophyId);
     });
   }
 
   if (difficulty === 'medium') {
+    const daily = isDailyDateSeed(seed);
     return CRITERIA_POOL.filter((c) => {
-      if (c.type === 'club') return getClubTier(c.value) <= 2;
-      return true;
+      if (c.type === 'club') {
+        return daily
+          ? TIER_1_CLUB_IDS.has(c.value) && DIFFICULTY_CLUB_SETS.medium.has(c.value)
+          : DIFFICULTY_CLUB_SETS.medium.has(c.value);
+      }
+      if (c.type === 'league') {
+        return daily
+          ? DIFFICULTY_LEAGUE_SETS.easy.has(c.value)
+          : DIFFICULTY_LEAGUE_SETS.medium.has(c.value);
+      }
+      if (c.type === 'nationality') return DIFFICULTY_NATION_SETS.medium.has(c.value);
+      return daily
+        ? DIFFICULTY_TROPHY_SETS.easy.has(c.value as GameTrophyId)
+        : DIFFICULTY_TROPHY_SETS.medium.has(c.value as GameTrophyId);
     });
   }
 
-  // Hard mode: wider pool, Tier 3 clubs already gated to >= 4 recognizable players
-  return CRITERIA_POOL;
+  // Hard mode: deep European Tier-3 + Tier-2 clubs + broader nations/leagues/trophies
+  return CRITERIA_POOL.filter((c) => {
+    if (c.type === 'club') return DIFFICULTY_CLUB_SETS.hard.has(c.value);
+    if (c.type === 'league') return DIFFICULTY_LEAGUE_SETS.hard.has(c.value);
+    if (c.type === 'nationality') return DIFFICULTY_NATION_SETS.hard.has(c.value);
+    return DIFFICULTY_TROPHY_SETS.hard.has(c.value as GameTrophyId);
+  });
 }
 
 function getMinCellMatchesForSeed(
@@ -721,9 +749,10 @@ export function getCriterionCountryDomain(criterion: GridCriterion): string | nu
 }
 
 /**
- * Prevents monotonous / country-clustered 3×3 grids:
+ * Prevents monotonous / country-clustered or all-country 3×3 grids:
  * - Strictly at most 2 criteria from the same country/league across all 6 headers
  *   (e.g. never AC Milan + Inter + AS Roma, never AC Milan + Inter + Włochy).
+ * - Never generates boring all-country grids (at most 2 nationality headers total & at least 2 club headers).
  * - Never places 2 clubs from the same domestic league on BOTH rows and columns alongside that nation.
  */
 export function hasValidGridDiversity(
@@ -732,13 +761,18 @@ export function hasValidGridDiversity(
 ): boolean {
   const domainCounts = new Map<string, number>();
   const all = [...rows, ...cols];
+  let nationCount = 0;
+  let clubCount = 0;
   for (const c of all) {
+    if (c.type === 'nationality') nationCount += 1;
+    if (c.type === 'club') clubCount += 1;
     const dom = getCriterionCountryDomain(c);
     if (!dom) continue;
     const next = (domainCounts.get(dom) ?? 0) + 1;
     if (next > 2) return false;
     domainCounts.set(dom, next);
   }
+  if (nationCount > 2 || clubCount < 2) return false;
 
   // Also avoid putting 3 clubs from the exact same league or 2 clubs from league X on rows + 2 on cols
   const rowLeagueCounts = new Map<string, number>();

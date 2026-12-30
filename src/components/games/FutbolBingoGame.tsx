@@ -40,7 +40,7 @@ import {
 } from './futbolBingoEngine';
 import { formatCriterionFeedback } from './futbolGridEngine';
 import {
-  ClubBadge,
+  ClubKitIcon,
   LeagueBadge,
   NationBadge,
   PlayerAvatar,
@@ -132,7 +132,7 @@ function explainBingoMismatch(
 
 function renderBingoCriterionBadge(criterion: BingoCriterion, lang: Language) {
   if (criterion.kind === 'club') {
-    return <ClubBadge clubId={criterion.value} size="sm" />;
+    return <ClubKitIcon clubId={criterion.value} size="sm" showCrest />;
   }
   if (criterion.kind === 'nationality') {
     return <NationBadge nationality={criterion.value} size="sm" lang={lang} />;
@@ -664,13 +664,15 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                 aria-label={
                   placed ? `${label}: ${placed.playerName}` : label
                 }
-                className={`relative rounded-[14px] sm:rounded-[18px] min-h-[82px] sm:min-h-[98px] p-1.5 sm:p-2.5 flex flex-col items-center justify-center text-center gap-1 select-none transition-all focus-visible:outline-[#0A84FF] ${
+                className={`relative overflow-hidden rounded-[14px] sm:rounded-[18px] min-h-[92px] sm:min-h-[108px] ${
+                  placed ? 'p-0' : 'p-1.5 sm:p-2.5'
+                } flex flex-col items-center justify-center text-center gap-1 select-none transition-all focus-visible:outline-[#0A84FF] ${
                   placed
                     ? isFullCard
-                      ? 'bg-[#FFB340]/18 dark:bg-[#FFB340]/20 border border-[#FFB340]/55 shadow-[0_0_24px_-12px_rgba(255,179,64,0.85)] cursor-default'
+                      ? 'border-2 border-[#FFB340]/85 shadow-[0_0_24px_-10px_rgba(255,179,64,0.9)] cursor-default'
                       : isInWinningLine
-                      ? 'bg-[#30D158]/20 dark:bg-[#30D158]/22 border border-[#30D158]/65 shadow-[0_0_24px_-10px_rgba(48,209,88,0.9)] cursor-default'
-                      : 'bg-[#30D158]/13 dark:bg-[#30D158]/15 border border-[#30D158]/40 cursor-default'
+                      ? 'border-2 border-[#30D158]/85 shadow-[0_0_24px_-10px_rgba(48,209,88,0.9)] cursor-default'
+                      : 'border-2 border-[#30D158]/60 cursor-default'
                     : isShaking
                     ? 'bg-[#FF375F]/18 border border-[#FF375F]/65 shadow-[0_0_20px_-8px_rgba(255,55,95,0.8)] cursor-pointer'
                     : isGameOver
@@ -679,19 +681,23 @@ export const FutbolBingoGame = memo(function FutbolBingoGame({
                 }`}
               >
                 {placed ? (
-                  <>
-                    <span className="text-[8.5px] sm:text-[10px] font-semibold text-[#15803D] dark:text-[#6EE7B7] leading-none truncate max-w-full opacity-85">
-                      {label}
+                  <div className="relative w-full h-full min-h-[92px] sm:min-h-[108px] overflow-hidden">
+                    <PlayerAvatar
+                      player={placedPlayer ?? { name: placed.playerName }}
+                      variant="square-card"
+                      className="absolute inset-0"
+                    />
+                    <span className="absolute top-1 left-1 right-1 z-10 inline-flex justify-center">
+                      <span className="px-1.5 py-0.5 rounded-full bg-slate-950/75 backdrop-blur-sm border border-white/15 text-[8px] sm:text-[9px] font-bold text-emerald-300 leading-none truncate max-w-full">
+                        {label}
+                      </span>
                     </span>
-                    {placedPlayer ? (
-                      <PlayerAvatar player={placedPlayer} size="xs" className="ring-1 ring-[#30D158]/50" />
-                    ) : (
-                      <NationBadge nationality={placed.flag} size="xs" lang={lang} />
-                    )}
-                    <span className="font-display font-bold text-[10px] sm:text-xs leading-tight text-[#1D1D1F] dark:text-[#F5F5F7] truncate max-w-full px-0.5">
-                      {placed.shortName}
-                    </span>
-                  </>
+                    <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent pt-4 pb-1 px-1">
+                      <span className="block font-display font-extrabold text-[10px] sm:text-xs leading-tight text-white drop-shadow truncate max-w-full">
+                        {placed.shortName}
+                      </span>
+                    </div>
+                  </div>
                 ) : isShaking ? (
                   <div className="flex flex-col items-center justify-center gap-0.5">
                     <X className="w-4 h-4 text-[#FF375F]" strokeWidth={2.6} aria-hidden="true" />

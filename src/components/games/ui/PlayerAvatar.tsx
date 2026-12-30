@@ -17,6 +17,7 @@ import {
 } from './visualAssets';
 
 export type PlayerAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type PlayerAvatarVariant = 'circle' | 'square-card';
 
 export interface PlayerAvatarPlayer {
   id?: string;
@@ -31,6 +32,11 @@ export interface PlayerAvatarPlayer {
 export interface PlayerAvatarProps {
   player?: PlayerAvatarPlayer | null;
   size?: PlayerAvatarSize;
+  /**
+   * 'circle' (default) renders a circular avatar;
+   * 'square-card' fills 100% of any square tile edge-to-edge over a crisp studio royal-blue/sky portrait backdrop.
+   */
+  variant?: PlayerAvatarVariant;
   /** Mystery cutout mode (dark glowing silhouette + '?' badge) for unsolved Legacy & Career Path puzzles. */
   silhouette?: boolean;
   /** When true (e.g. spoiler-free autocomplete), fallback monogram uses neutral slate instead of club colors. */
@@ -173,10 +179,12 @@ function fetchWikiSummaryPhotoCached(cacheKey: string, playerName: string): Prom
 export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   player,
   size = 'md',
+  variant = 'circle',
   silhouette = false,
   neutralFallback = false,
   className = '',
 }) => {
+  const isSquareCard = variant === 'square-card';
   const uid = useId().replace(/:/g, '');
   const mappedPhotoUrl =
     !silhouette && player?.id ? PLAYER_PHOTOS_MAP[player.id] ?? null : null;
@@ -255,8 +263,8 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           ? wikiFallbackUrl
           : null;
 
-  const sizeClass = SIZE_CLASSES[size];
-  const dim = PIXEL_DIMS[size];
+  const sizeClass = isSquareCard ? 'w-full h-full' : SIZE_CLASSES[size];
+  const dim = isSquareCard ? 240 : PIXEL_DIMS[size];
 
   // Mystery mode (Legacy / Career Path before solving): zero player data exposed in DOM or tint
   if (silhouette) {
@@ -265,10 +273,19 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     return (
       <span
         data-testid="player-avatar-silhouette"
-        className={`relative inline-flex items-center justify-center shrink-0 rounded-full select-none ${sizeClass} ${className}`}
+        data-variant={variant}
+        className={`relative inline-flex items-center justify-center shrink-0 select-none ${
+          isSquareCard ? 'w-full h-full' : `rounded-full ${sizeClass}`
+        } ${className}`}
         aria-label="Tajemniczy piłkarz"
       >
-        <span className="relative w-full h-full rounded-full overflow-hidden ring-2 ring-[#0A84FF]/45 dark:ring-[#5AC8FA]/40 shadow-[0_0_24px_-4px_rgba(10,132,255,0.65)] bg-[#0C101B]">
+        <span
+          className={`relative w-full h-full overflow-hidden bg-[#0C101B] ${
+            isSquareCard
+              ? 'bg-gradient-to-b from-sky-700/80 to-blue-950'
+              : 'rounded-full ring-2 ring-[#0A84FF]/45 dark:ring-[#5AC8FA]/40 shadow-[0_0_24px_-4px_rgba(10,132,255,0.65)]'
+          }`}
+        >
           <svg
             viewBox="0 0 64 64"
             width={dim}
@@ -307,12 +324,14 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
             />
           </svg>
         </span>
-        <span
-          className={`absolute flex items-center justify-center rounded-full bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] text-white font-mono-num font-black ring-2 ring-white dark:ring-[#0C101B] shadow-md ${QUESTION_BADGE_CLASSES[size]}`}
-          aria-hidden="true"
-        >
-          ?
-        </span>
+        {!isSquareCard && (
+          <span
+            className={`absolute flex items-center justify-center rounded-full bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] text-white font-mono-num font-black ring-2 ring-white dark:ring-[#0C101B] shadow-md ${QUESTION_BADGE_CLASSES[size]}`}
+            aria-hidden="true"
+          >
+            ?
+          </span>
+        )}
       </span>
     );
   }
@@ -341,23 +360,33 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     return (
       <span
         data-testid="player-avatar-img"
-        className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/10 dark:ring-white/15 shadow-sm ${sizeClass} ${className}`}
-        style={{
-          background: neutralFallback
-            ? 'radial-gradient(circle at 50% 28%, rgba(71,85,105,0.62) 0%, rgba(15,23,42,0.95) 100%)'
-            : isCutout
-              ? `radial-gradient(circle at 50% 24%, ${primaryColor}85 0%, ${primaryColor}33 48%, rgba(11,15,26,0.96) 100%)`
-              : `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
-        }}
+        data-variant={variant}
+        className={
+          isSquareCard
+            ? `relative block w-full h-full overflow-hidden select-none bg-gradient-to-b from-sky-600 to-blue-800 ${className}`
+            : `relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/10 dark:ring-white/15 shadow-sm ${sizeClass} ${className}`
+        }
+        style={
+          isSquareCard
+            ? undefined
+            : {
+                background: neutralFallback
+                  ? 'radial-gradient(circle at 50% 28%, rgba(71,85,105,0.62) 0%, rgba(15,23,42,0.95) 100%)'
+                  : isCutout
+                    ? `radial-gradient(circle at 50% 24%, ${primaryColor}85 0%, ${primaryColor}33 48%, rgba(11,15,26,0.96) 100%)`
+                    : `radial-gradient(circle at 50% 28%, ${primaryColor}40 0%, ${primaryColor}1A 56%, rgba(15,23,42,0.88) 100%)`,
+              }
+        }
         title={player?.name}
       >
         {isCutout && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-full"
+            className={`pointer-events-none absolute inset-0 ${isSquareCard ? '' : 'rounded-full'}`}
             style={{
-              background:
-                'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 62%)',
+              background: isSquareCard
+                ? 'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0) 64%)'
+                : 'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 62%)',
             }}
           />
         )}
@@ -380,7 +409,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
             }
           }}
           className={`relative w-full h-full object-cover object-top ${
-            isCutout ? 'scale-105' : ''
+            isCutout ? (isSquareCard ? 'scale-[1.04]' : 'scale-105') : ''
           }`}
         />
       </span>
@@ -397,7 +426,12 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   return (
     <span
       data-testid="player-avatar-fallback"
-      className={`relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/12 dark:ring-white/18 shadow-sm ${sizeClass} ${className}`}
+      data-variant={variant}
+      className={
+        isSquareCard
+          ? `relative flex items-center justify-center w-full h-full overflow-hidden select-none bg-gradient-to-b from-sky-600 to-blue-800 ${className}`
+          : `relative inline-flex items-center justify-center shrink-0 rounded-full overflow-hidden select-none ring-1 ring-black/12 dark:ring-white/18 shadow-sm ${sizeClass} ${className}`
+      }
       title={player?.name ?? 'Player'}
       aria-label={player?.name ?? 'Player'}
     >
@@ -410,8 +444,8 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
       >
         <defs>
           <radialGradient id={kitBgId} cx="50%" cy="22%" r="78%">
-            <stop offset="0%" stopColor={primaryColor} stopOpacity="0.42" />
-            <stop offset="100%" stopColor="#0D111A" stopOpacity="0.96" />
+            <stop offset="0%" stopColor={isSquareCard ? '#38BDF8' : primaryColor} stopOpacity={isSquareCard ? '0.45' : '0.42'} />
+            <stop offset="100%" stopColor={isSquareCard ? '#1E3A8A' : '#0D111A'} stopOpacity="0.96" />
           </radialGradient>
           <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
@@ -420,7 +454,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           </linearGradient>
         </defs>
 
-        {/* Tinted dark backdrop */}
+        {/* Tinted studio backdrop */}
         <rect width="64" height="64" fill={`url(#${kitBgId})`} />
 
         {/* Football Jersey Torso + Sleeves */}
@@ -468,7 +502,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           textAnchor="middle"
           dominantBaseline="central"
           fill={textColor}
-          fontSize={INITIALS_FONT_SIZE[size]}
+          fontSize={isSquareCard ? 15.5 : INITIALS_FONT_SIZE[size]}
           fontWeight="800"
           letterSpacing="-0.03em"
           style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}

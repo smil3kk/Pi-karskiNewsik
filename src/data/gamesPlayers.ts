@@ -150,6 +150,7 @@ const CLUB_ID_ALIASES: Readonly<Record<string, string>> = {
   manchester_city: 'man_city',
   manchester_united: 'man_utd',
   atletico_madrid: 'atletico',
+  athletic: 'athletic_bilbao',
 };
 
 /**

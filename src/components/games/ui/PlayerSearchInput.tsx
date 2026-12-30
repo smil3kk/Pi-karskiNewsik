@@ -365,6 +365,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           setDropdownOpen(false);
         }
       } else if (e.key === 'Enter') {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (onSubmitRaw) {
           // Let form submit handler coordinate raw text vs highlighted option
           return;
@@ -421,7 +422,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
 
     if (normalizedItems.length === 0) {
       return (
-        <p className="py-5 px-3 text-center text-xs text-[#6E6E73] dark:text-[#8E8E93]">
+        <p className="py-5 px-3 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
           {lang === 'pl'
             ? 'Brak pasujących piłkarzy w bazie.'
             : 'No matching players found.'}
@@ -441,6 +442,50 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
       };
       const clubId = item.primaryClub ?? item.player?.primaryClub;
       const nationInput = item.nationality ?? item.player?.nationality;
+
+      // 100% spoiler-free Futbol11-style row: ONLY full player name (zero leaked club crest, league, flag, or kit photo!)
+      if (hideSpoilers) {
+        return (
+          <button
+            key={optionKey}
+            id={`${listboxId}-opt-${optionKey}`}
+            type="button"
+            role="option"
+            aria-selected={isHighlighted}
+            aria-disabled={item.disabled || undefined}
+            disabled={item.disabled}
+            data-testid={item.testId ?? `${optionTestIdPrefix}${optionKey}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => {
+              setHighlightedIdx(idx);
+              setHasNavigated(true);
+            }}
+            onClick={() => handlePickItem(item)}
+            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors ${
+              item.disabled
+                ? 'opacity-45 cursor-not-allowed border border-transparent'
+                : isHighlighted
+                  ? 'bg-sky-500/14 dark:bg-sky-500/22 border border-sky-400/40 cursor-pointer'
+                  : 'hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] border border-transparent cursor-pointer'
+            }`}
+          >
+            <span className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
+              {item.name}
+            </span>
+
+            {item.badgeLabel && (
+              <span
+                className={`text-[11px] font-bold shrink-0 ${getBadgeToneClass(
+                  item.badgeTone,
+                  accent
+                )}`}
+              >
+                {item.badgeLabel}
+              </span>
+            )}
+          </button>
+        );
+      }
 
       return (
         <button
@@ -467,52 +512,40 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            {/* 1. PlayerAvatar (xs) — neutral fallback in spoiler-free mode so club colors never leak */}
             <PlayerAvatar
               player={avatarPlayer}
               size="xs"
-              neutralFallback={hideSpoilers}
+              neutralFallback={false}
             />
 
-            {/* 2. Name (+ optional subtle position pill in spoiler-free mode; full metadata only when hideSpoilers=false) */}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <p className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
                   {item.name}
                 </p>
-                {hideSpoilers && showPositionHint && posLabel && (
+                {nationInput && (
+                  <NationBadge nationality={nationInput} size="xs" lang={lang} />
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                {clubId && <ClubBadge clubId={clubId} size="xs" />}
+                {posLabel && (
                   <span
                     className={`inline-flex items-center px-1.5 py-[1px] rounded-md border font-mono-num text-[10px] font-extrabold leading-tight shrink-0 ${theme.positionPill}`}
                   >
                     {posLabel}
                   </span>
                 )}
-                {!hideSpoilers && nationInput && (
-                  <NationBadge nationality={nationInput} size="xs" lang={lang} />
+                {item.subtitle && (
+                  <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
+                    {item.subtitle}
+                  </span>
                 )}
               </div>
-
-              {!hideSpoilers && (
-                <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                  {clubId && <ClubBadge clubId={clubId} size="xs" />}
-                  {posLabel && (
-                    <span
-                      className={`inline-flex items-center px-1.5 py-[1px] rounded-md border font-mono-num text-[10px] font-extrabold leading-tight shrink-0 ${theme.positionPill}`}
-                    >
-                      {posLabel}
-                    </span>
-                  )}
-                  {item.subtitle && (
-                    <span className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
-                      {item.subtitle}
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
           </div>
 
-          {/* 3. Right status / action label */}
           {item.badgeLabel && (
             <span
               className={`text-[11px] font-bold shrink-0 ${getBadgeToneClass(
@@ -544,7 +577,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
               className={
                 labelSrOnly
                   ? 'sr-only'
-                  : 'text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]'
+                  : 'text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-slate-300'
               }
             >
               {label}
@@ -569,7 +602,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           <div className="relative flex-1 flex items-center min-w-0">
             <Search
               className={`w-4 h-4 absolute left-4 pointer-events-none ${
-                invalid ? 'text-[#FF375F]' : theme.icon
+                invalid ? 'text-rose-500' : 'text-slate-400'
               }`}
               aria-hidden="true"
             />
@@ -610,16 +643,17 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              className={`w-full min-h-[48px] pl-11 pr-10 rounded-2xl glass-card text-[16px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#86868B] dark:placeholder:text-[#8E8E93] focus:outline-none transition-colors ${
+              className={`w-full min-h-[50px] bg-white text-slate-900 placeholder:text-slate-400 rounded-xl pl-11 pr-11 py-3 text-base font-semibold shadow-lg border transition-colors focus:outline-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden ${
                 invalid
-                  ? 'border-[#FF375F]/65 focus:ring-2 focus:ring-[#FF375F]/45'
-                  : theme.focus
+                  ? 'border-rose-500 ring-2 ring-rose-500/35'
+                  : 'border-slate-200/90 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30'
               }`}
             />
 
             {query && (
               <button
                 type="button"
+                data-testid="player-search-clear-btn"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setQuery('');
@@ -627,7 +661,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
                   activeInputRef.current?.focus();
                 }}
                 aria-label={lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'}
-                className="absolute right-2.5 w-8 h-8 rounded-full flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer"
+                className="absolute right-2.5 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -639,7 +673,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
               type="submit"
               data-testid={submitTestId}
               disabled={disabled || !query.trim()}
-              className={`min-h-[48px] px-4 sm:px-5 rounded-2xl disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold transition-all active:scale-[0.97] cursor-pointer shrink-0 ${theme.submitBtn}`}
+              className={`min-h-[50px] px-4 sm:px-5 rounded-xl disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold transition-all active:scale-[0.97] cursor-pointer shrink-0 ${theme.submitBtn}`}
             >
               {submitLabel}
             </button>
@@ -656,7 +690,7 @@ export const PlayerSearchInput: React.FC<PlayerSearchInputProps> = ({
           className={
             dropdownMode === 'inline'
               ? 'overflow-y-auto space-y-1.5 min-h-[210px] max-h-[46dvh] overscroll-contain pt-1'
-              : 'rounded-2xl p-1.5 bg-white/98 dark:bg-[#131622]/98 backdrop-blur-2xl border border-black/[0.09] dark:border-white/[0.13] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.85)] space-y-1 max-h-72 overflow-y-auto overscroll-contain'
+              : 'rounded-xl p-1.5 bg-white dark:bg-[#10182C] border border-slate-200 dark:border-white/[0.14] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.65)] space-y-1 max-h-72 overflow-y-auto overscroll-contain'
           }
         >
           {renderOptionsList()}

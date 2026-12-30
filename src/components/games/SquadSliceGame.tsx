@@ -37,6 +37,7 @@ import {
   type SquadPlayerSlot,
 } from '../../data/gamesExtendedData';
 import {
+  getPlayerSurnameHint,
   readGameDifficulty,
   recordGameCompletion,
   seededRandom,
@@ -238,21 +239,25 @@ function getDisplaySurname(fullName: string): string {
 }
 
 /**
- * Returns the first 2 letters of the displayed surname for the "Odkryj literę" slice hint.
+ * Returns the canonical surname-first letter hint ("R..." for Cristiano Ronaldo) for the "Odkryj literę" slice hint.
  */
 function getTwoLetterHintPrefix(fullName: string): string {
-  const surname = getDisplaySurname(fullName);
-  const chars = Array.from(surname.replace(/\s+/g, ''));
-  return chars.slice(0, 2).join('');
+  return getPlayerSurnameHint(fullName).replace(/\.+$/, '');
 }
 
 function getMaskedTwoLetterHint(fullName: string): string {
-  const prefix = getTwoLetterHintPrefix(fullName);
-  return `${prefix}•••`;
+  return getPlayerSurnameHint(fullName);
 }
 
-function pickDailySquad(todayKey: string): FamousSquad {
-  const rng = seededRandom(`${todayKey}:squadslice`);
+function pickDailySquad(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): FamousSquad {
+  const seed =
+    difficulty === 'medium'
+      ? `${todayKey}:squadslice`
+      : `${todayKey}:squadslice:${difficulty}`;
+  const rng = seededRandom(seed);
   const index = Math.floor(rng() * FAMOUS_SQUADS.length);
   return FAMOUS_SQUADS[index] ?? FAMOUS_SQUADS[0];
 }
@@ -704,7 +709,10 @@ export const SquadSliceGame = memo(function SquadSliceGame({
   const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const { maxLives, maxHints, showFlagsOnPitch } =
     getSquadSliceDifficultyConfig(difficulty);
-  const dailySquad = useMemo(() => pickDailySquad(todayKey), [todayKey]);
+  const dailySquad = useMemo(
+    () => pickDailySquad(todayKey, difficulty),
+    [todayKey, difficulty]
+  );
 
   const [mode, setMode] = useState<SquadSliceMode>('daily');
   const [playedRandomIds, setPlayedRandomIds] = useState<string[]>(() =>

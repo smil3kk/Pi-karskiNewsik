@@ -69,6 +69,147 @@ export function writeGameDifficulty(
   );
 }
 
+const SURNAME_HINT_OVERRIDES: Readonly<Record<string, string>> = {
+  'cristiano ronaldo': 'Ronaldo',
+  'ronaldo nazario': 'Ronaldo',
+  'ronaldo': 'Ronaldo',
+  'vinicius junior': 'Vinícius',
+  'vinicius jr.': 'Vinícius',
+  'vinicius jr': 'Vinícius',
+  'neymar jr.': 'Neymar',
+  'neymar jr': 'Neymar',
+  'neymar junior': 'Neymar',
+  'alisson becker': 'Alisson',
+  'ederson moraes': 'Ederson',
+  'thiago alcantara': 'Thiago',
+  'nacho fernandez': 'Nacho',
+  'xavi hernandez': 'Xavi',
+  'raul gonzalez': 'Raúl',
+  'emerson palmieri': 'Emerson',
+  'julio cesar': 'Júlio César',
+  'roberto carlos': 'Roberto Carlos',
+  'pedri gonzalez': 'Pedri',
+  'gavi paez': 'Gavi',
+  'rodri hernandez': 'Rodri',
+  'koke resureccion': 'Koke',
+};
+
+const KOREAN_FAMILY_NAMES = new Set([
+  'son',
+  'kim',
+  'lee',
+  'park',
+  'hwang',
+  'cha',
+  'cho',
+  'jung',
+  'jeong',
+  'kwon',
+  'yang',
+  'ahn',
+  'bae',
+]);
+
+const GENERATIONAL_SUFFIX_RE = /^(jr\.?|júnior|junior|sr\.?|filho|neto|ii|iii|iv)$/i;
+
+const CAPITALIZED_SURNAME_PREFIXES = new Set([
+  'De',
+  'Di',
+  'Del',
+  'Da',
+  'Du',
+  'La',
+  'Le',
+  'Lo',
+  'Mac',
+  'Mc',
+  'San',
+  'Santa',
+  'St.',
+]);
+
+function normalizeNameLookup(input: string): string {
+  return input
+    .replace(/[łŁ]/g, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts a footballer's primary surname / broadcast football name.
+ * - "Cristiano Ronaldo" -> "Ronaldo"
+ * - "Kevin De Bruyne" -> "De Bruyne"
+ * - "Virgil van Dijk" -> "Dijk"
+ * - "Son Heung-min" -> "Son"
+ * - "Vinícius Júnior" -> "Vinícius"
+ * - "Neymar" / "Neymar Jr." -> "Neymar"
+ * - "Pedri" / "Gavi" / "Rodri" / "Kaká" / "Cafu" / "Pelé" -> single football name
+ */
+export function getPlayerPrimarySurname(fullName: string): string {
+  const trimmed = String(fullName ?? '').trim();
+  if (!trimmed) return '';
+
+  const norm = normalizeNameLookup(trimmed);
+  if (SURNAME_HINT_OVERRIDES[norm]) {
+    return SURNAME_HINT_OVERRIDES[norm];
+  }
+
+  let parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) {
+    return parts[0] ?? '';
+  }
+
+  // Strip trailing generational suffixes ("Vinícius Júnior" -> "Vinícius", "Neymar Jr." -> "Neymar")
+  while (parts.length > 1 && GENERATIONAL_SUFFIX_RE.test(parts[parts.length - 1])) {
+    parts = parts.slice(0, -1);
+  }
+  if (parts.length === 1) {
+    return parts[0];
+  }
+
+  // East Asian family-name-first convention ("Son Heung-min" -> "Son", "Kim Min-jae" -> "Kim")
+  if (
+    parts.length === 2 &&
+    KOREAN_FAMILY_NAMES.has(normalizeNameLookup(parts[0])) &&
+    parts[1].includes('-')
+  ) {
+    return parts[0];
+  }
+
+  const last = parts[parts.length - 1];
+  const pen = parts[parts.length - 2];
+
+  // Capitalized surname prefixes ("Kevin De Bruyne" -> "De Bruyne", "Ángel Di María" -> "Di María")
+  if (parts.length >= 3 && CAPITALIZED_SURNAME_PREFIXES.has(pen)) {
+    return `${pen} ${last}`;
+  }
+
+  // Lowercase nobiliary particles ("Virgil van Dijk" -> "Dijk", "Robin van Persie" -> "Persie")
+  return last;
+}
+
+/**
+ * Returns the canonical surname-first letter hint formatted as `"X..."` (never first-name `"C..."` for Cristiano Ronaldo).
+ * Examples:
+ * - "Cristiano Ronaldo" -> "R..."
+ * - "Robert Lewandowski" -> "L..."
+ * - "Kevin De Bruyne" -> "D..."
+ * - "Virgil van Dijk" -> "D..."
+ * - "Son Heung-min" -> "S..."
+ * - "Vinícius Júnior" -> "V..."
+ * - "Neymar" -> "N..."
+ */
+export function getPlayerSurnameHint(fullName: string): string {
+  const primary = getPlayerPrimarySurname(fullName);
+  if (!primary) return '?...';
+  const match = primary.match(/[\p{L}\p{N}]/u);
+  const firstChar = match ? match[0] : Array.from(primary)[0] ?? '?';
+  return `${firstChar.toLocaleUpperCase('pl-PL')}...`;
+}
+
 export type GameId =
   | 'grid'
   | 'connections'
