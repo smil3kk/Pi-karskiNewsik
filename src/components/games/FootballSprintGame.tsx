@@ -847,6 +847,16 @@ export const FootballSprintGame = memo(function FootballSprintGame({
     if (phase !== 'playing') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       const key = e.key.toLowerCase();
       const idxMap: Record<string, number> = {
         '1': 0,

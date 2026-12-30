@@ -1031,7 +1031,7 @@ export const SquadSliceGame = memo(function SquadSliceGame({
         </div>
 
         {/* Giant Responsive SVG Donut Ring */}
-        <div className="relative w-[310px] h-[310px] sm:w-[390px] sm:h-[390px] mx-auto select-none">
+        <div className="relative w-full max-w-[310px] sm:max-w-[390px] aspect-square mx-auto select-none">
           <svg
             viewBox="0 0 400 400"
             className="w-full h-full block drop-shadow-[0_18px_40px_rgba(2,8,23,0.6)]"

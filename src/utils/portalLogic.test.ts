@@ -3447,4 +3447,630 @@ test('v5-p08: 100% Tier 1 & Tier 2 verified real portraits, zero orphan clubs/na
   assert.ok(avatarSrc.includes('vg_wiki_photos_v1'), 'PlayerAvatar must retain vg_wiki_photos_v1 safeStorage cache');
 });
 
+test('v5-p09 [1/6] Siatka 3×3: 45 boards (15 Easy / 15 Medium / 15 Hard) meet cell floors (>=6/>=4/>=3), zero duplicates, zero letter gimmicks & distinct club pools', async () => {
+  const [gridMod, diffMod] = await Promise.all([
+    import('../components/games/futbolGridEngine.ts'),
+    import('./gamesDifficulty.ts'),
+  ]);
+
+  const tiers: readonly { difficulty: 'easy' | 'medium' | 'hard'; minCell: number }[] = [
+    { difficulty: 'easy', minCell: 6 },
+    { difficulty: 'medium', minCell: 4 },
+    { difficulty: 'hard', minCell: 3 },
+  ];
+
+  const clubsSeenByTier: Record<'easy' | 'medium' | 'hard', Set<string>> = {
+    easy: new Set(),
+    medium: new Set(),
+    hard: new Set(),
+  };
+
+  let totalBoardsVerified = 0;
+
+  for (const { difficulty, minCell } of tiers) {
+    for (let i = 1; i <= 15; i += 1) {
+      const seed = `v5-p09-qa:${difficulty}:board-${i}`;
+      const board = gridMod.generateFutbolGridBoard(seed, difficulty);
+      totalBoardsVerified += 1;
+
+      assert.equal(board.rows.length, 3);
+      assert.equal(board.cols.length, 3);
+      assert.equal(board.cellCandidates.length, 9);
+
+      const allCriteria = [...board.rows, ...board.cols];
+      const criterionIds = allCriteria.map((c) => c.id);
+      assert.equal(
+        new Set(criterionIds).size,
+        6,
+        `Duplicate criteria on ${seed}: ${criterionIds.join(', ')}`
+      );
+
+      // Zero duplicate clubs/leagues, zero letter gimmicks, strict tier club compliance
+      const seenClubValues = new Set<string>();
+      const seenLeagueValues = new Set<string>();
+      for (const crit of allCriteria) {
+        assert.equal(
+          /letter|initial|starts_with/i.test(crit.type) ||
+            /liter|starts with/i.test(crit.labelPl) ||
+            /starts with/i.test(crit.labelEn),
+          false,
+          `Letter gimmick detected in Siatka 3×3: ${crit.id} (${crit.labelPl})`
+        );
+        if (crit.type === 'club') {
+          assert.equal(seenClubValues.has(crit.value), false, `Duplicate club ${crit.value} on ${seed}`);
+          seenClubValues.add(crit.value);
+          clubsSeenByTier[difficulty].add(crit.value);
+          assert.equal(
+            diffMod.DIFFICULTY_CLUB_SETS[difficulty].has(crit.value),
+            true,
+            `Club "${crit.value}" on ${seed} violates ${difficulty} club pool`
+          );
+        }
+        if (crit.type === 'league') {
+          assert.equal(seenLeagueValues.has(crit.value), false, `Duplicate league ${crit.value} on ${seed}`);
+          seenLeagueValues.add(crit.value);
+        }
+      }
+
+      // Every cell meets strict per-tier valid player floor + live criterion verification
+      for (let r = 0; r < 3; r += 1) {
+        for (let c = 0; c < 3; c += 1) {
+          assert.equal(gridMod.isRedundantPair(board.rows[r], board.cols[c]), false);
+          const idx = r * 3 + c;
+          const cellPool = board.cellCandidates[idx];
+          assert.ok(
+            cellPool.length >= minCell,
+            `Siatka ${seed} cell (${r},${c}) expected >= ${minCell} valid players, got ${cellPool.length}`
+          );
+          const liveMatches = gridMod.getMatchingPlayersForCell(board.rows[r], board.cols[c]);
+          assert.equal(cellPool.length, liveMatches.length);
+        }
+      }
+
+      assert.equal(
+        gridMod.hasDistinctNinePlayerSolution(board.cellCandidates),
+        true,
+        `Siatka ${seed} failed 9-distinct-player bipartite solvability check`
+      );
+    }
+  }
+
+  assert.equal(totalBoardsVerified, 45);
+  // Distinct club pools actually surfaced across tiers
+  const medOutsideEasy = [...clubsSeenByTier.medium].filter(
+    (clubId) => !diffMod.DIFFICULTY_CLUB_SETS.easy.has(clubId)
+  );
+  const hardOutsideMed = [...clubsSeenByTier.hard].filter(
+    (clubId) => !diffMod.DIFFICULTY_CLUB_SETS.medium.has(clubId)
+  );
+  assert.ok(clubsSeenByTier.easy.size >= 8, `Expected >= 8 Easy clubs exercised, got ${clubsSeenByTier.easy.size}`);
+  assert.ok(medOutsideEasy.length >= 3, `Expected Medium boards to surface Tier-2 clubs outside Easy, got ${medOutsideEasy.length}`);
+  assert.ok(hardOutsideMed.length >= 3, `Expected Hard boards to surface Tier-3 clubs outside Medium, got ${hardOutsideMed.length}`);
+});
+
+test('v5-p09 [2/6] Link, Top 10 (with R... surname hint), SquadSlice (>=36 clubs) & VeloMillion (5-round multi-tier €m) across Easy / Medium / Hard', async () => {
+  const [linkMod, extMod, squadMod, vmMod, playersMod, engineMod, assetsMod] = await Promise.all([
+    import('../data/linkPuzzlesData.ts'),
+    import('../data/gamesExtendedData.ts'),
+    import('../data/squadSliceData.ts'),
+    import('../components/games/veloMillionEngine.ts'),
+    import('../data/gamesPlayers.ts'),
+    import('./gamesEngine.ts'),
+    import('../components/games/ui/visualAssets.ts'),
+  ]);
+
+  // 1. Link (5-Teammates Visual Tree): ALL curated puzzles across easy / medium / hard
+  assert.ok(linkMod.CURATED_LINK_PUZZLES.length >= 48, `Expected >= 48 curated Link puzzles, got ${linkMod.CURATED_LINK_PUZZLES.length}`);
+  const linkByDiff: Record<'easy' | 'medium' | 'hard', number> = { easy: 0, medium: 0, hard: 0 };
+  const linkIds = new Set<string>();
+  for (const curated of linkMod.CURATED_LINK_PUZZLES) {
+    assert.equal(linkIds.has(curated.id), false, `Duplicate Link puzzle ID: ${curated.id}`);
+    linkIds.add(curated.id);
+    linkByDiff[curated.difficulty] += 1;
+
+    const resolved = linkMod.resolveCuratedLinkPuzzle(curated);
+    assert.ok(resolved, `Curated Link puzzle "${curated.id}" failed to resolve`);
+    assert.ok(
+      Boolean(playersMod.GAMES_PLAYERS_BY_ID[resolved.targetPlayer.id]),
+      `Link puzzle "${curated.id}" target "${resolved.targetPlayer.id}" missing from GAMES_PLAYERS`
+    );
+    assert.equal(resolved.teammates.length, 5, `Link puzzle "${curated.id}" must have exactly 5 teammates`);
+
+    const tmIds = new Set<string>();
+    for (const slot of resolved.teammates) {
+      assert.ok(
+        Boolean(playersMod.GAMES_PLAYERS_BY_ID[slot.player.id]),
+        `Link "${curated.id}" teammate "${slot.player.id}" missing from GAMES_PLAYERS`
+      );
+      assert.notEqual(
+        slot.player.id,
+        resolved.targetPlayer.id,
+        `Link "${curated.id}" lists target as own teammate`
+      );
+      assert.equal(tmIds.has(slot.player.id), false, `Duplicate teammate "${slot.player.id}" in Link "${curated.id}"`);
+      tmIds.add(slot.player.id);
+      assert.ok(
+        Boolean(playersMod.CLUB_METADATA[slot.sharedClubId]),
+        `Link "${curated.id}" sharedClubId "${slot.sharedClubId}" missing from CLUB_METADATA`
+      );
+      assert.equal(
+        resolved.targetPlayer.clubs.includes(slot.sharedClubId) && slot.player.clubs.includes(slot.sharedClubId),
+        true,
+        `Link "${curated.id}": target "${resolved.targetPlayer.id}" and teammate "${slot.player.id}" must both include "${slot.sharedClubId}"`
+      );
+    }
+  }
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    assert.ok(linkByDiff[diff] >= 15, `Expected >= 15 curated Link puzzles for ${diff}, got ${linkByDiff[diff]}`);
+    const daily = linkMod.selectDailyFiveTeammatesPuzzle('2026-12-30', diff);
+    assert.equal(daily.teammates.length, 5);
+    const fb = linkMod.generateFallbackFiveTeammatesPuzzle(`v5-p09-fb:${diff}`, diff);
+    assert.equal(fb.teammates.length, 5);
+    assert.equal(new Set(fb.teammates.map((t) => t.player.id)).size, 5);
+  }
+
+  // 2. Top 10: All lists across easy / medium / hard have 10 valid ranked entries + R... surname hint
+  assert.equal(engineMod.getPlayerSurnameHint('Cristiano Ronaldo'), 'R...');
+  assert.notEqual(engineMod.getPlayerSurnameHint('Cristiano Ronaldo'), 'C...');
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const lists = extMod.getTop10ListsByDifficulty(diff);
+    assert.ok(lists.length >= 10, `Expected >= 10 Top 10 lists for ${diff}, got ${lists.length}`);
+    for (const list of lists) {
+      assert.equal(list.difficulty, diff);
+      assert.equal(list.entries.length, 10, `Top 10 list "${list.id}" must have exactly 10 entries`);
+      const seenNames = new Set<string>();
+      for (let i = 0; i < 10; i += 1) {
+        const entry = list.entries[i];
+        assert.equal(entry.rank, i + 1, `Top 10 "${list.id}" rank mismatch at index ${i}`);
+        assert.ok(entry.playerName.trim().length > 1);
+        assert.equal(seenNames.has(entry.playerName.toLowerCase()), false, `Duplicate player in Top 10 "${list.id}": ${entry.playerName}`);
+        seenNames.add(entry.playerName.toLowerCase());
+        assert.ok(entry.aliases.length >= 1, `Missing aliases in Top 10 "${list.id}" rank ${entry.rank}`);
+        assert.ok(entry.statLabel.trim().length > 0 && entry.hint.trim().length > 2);
+        assert.ok(assetsMod.resolveNationVisual(entry.nationalityFlag).isoCode, `Invalid flag in Top 10 "${list.id}" rank ${entry.rank}`);
+        assert.match(engineMod.getPlayerSurnameHint(entry.playerName), /^\p{L}\.\.\.$/u);
+      }
+    }
+  }
+
+  // 3. SquadSlice: >= 36 clubs across easy / medium / hard, >= 4 slices each with valid ISO codes
+  assert.ok(squadMod.SQUAD_SLICE_CLUBS.length >= 36);
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const clubs = squadMod.getSquadSliceClubsByDifficulty(diff);
+    assert.ok(clubs.length >= 12, `Expected >= 12 SquadSlice clubs for ${diff}, got ${clubs.length}`);
+    for (const club of clubs) {
+      assert.ok(Boolean(playersMod.CLUB_METADATA[club.id]), `SquadSlice club "${club.id}" missing from CLUB_METADATA`);
+      assert.ok(club.slices.length >= 4, `SquadSlice club "${club.id}" must have >= 4 slices`);
+      for (const slice of club.slices) {
+        assert.ok(slice.countryCode in playersMod.NATION_METADATA, `SquadSlice "${club.id}" unknown nation "${slice.countryCode}"`);
+        const vis = assetsMod.resolveNationVisual(slice.countryCode);
+        assert.ok(vis.isoCode && /^[a-z]{2}(?:-[a-z]{3})?$/.test(vis.isoCode), `Invalid ISO code for ${club.id}/${slice.countryCode}`);
+        assert.ok(slice.flagIso && /^[a-z]{2}(?:-[a-z]{3})?$/.test(slice.flagIso), `Invalid flagIso for ${club.id}/${slice.countryCode}`);
+      }
+    }
+  }
+
+  // 4. VeloMillion: 5-round generator yields >= 12 valid answers spanning multiple €m rarity tiers
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    for (let s = 1; s <= 5; s += 1) {
+      const prompts = vmMod.generateVeloMillionPrompts(`v5-p09-vm:${diff}:${s}`, diff);
+      assert.equal(prompts.length, 5);
+      assert.equal(new Set(prompts.map((p) => p.id)).size, 5);
+      for (const prompt of prompts) {
+        assert.ok(
+          prompt.rankedValidPlayerIds.length >= 12,
+          `VeloMillion prompt "${prompt.id}" (${diff}) has < 12 answers (${prompt.rankedValidPlayerIds.length})`
+        );
+        const tierMillions = new Set<number>();
+        for (const pid of prompt.rankedValidPlayerIds) {
+          const player = playersMod.GAMES_PLAYERS_BY_ID[pid];
+          assert.ok(player, `VeloMillion prompt "${prompt.id}" references missing player "${pid}"`);
+          const ev = vmMod.evaluateVeloMillionPick(prompt, player);
+          assert.equal(ev.valid, true);
+          tierMillions.add(ev.valueMillions);
+        }
+        assert.ok(
+          tierMillions.size >= 4,
+          `VeloMillion prompt "${prompt.id}" (${diff}) must span multiple €m rarity tiers, got [${[...tierMillions].join(',')}]`
+        );
+        assert.ok(tierMillions.has(3) && tierMillions.has(30), `VeloMillion prompt "${prompt.id}" must span €3m to €30m`);
+      }
+    }
+  }
+});
+
+test('v5-p09 [3/6] Połączenia 4×4, Ścieżka Kariery, Bingo 4×4 & Legacy verified across Easy / Medium / Hard', async () => {
+  const [connMod, careerMod, bingoMod, legacyMod, playersMod] = await Promise.all([
+    import('../data/connectionsPuzzles.ts'),
+    import('../components/games/careerPathEngine.ts'),
+    import('../components/games/futbolBingoEngine.ts'),
+    import('../components/games/LegacyGame.tsx'),
+    import('../data/gamesPlayers.ts'),
+  ]);
+
+  // 1. Połączenia 4×4: all curated + unlimited across Easy/Medium/Hard have 4 disjoint groups of 4 unique players
+  assert.ok(connMod.CURATED_CONNECTIONS_PUZZLES.length >= 20);
+  for (const puzzle of connMod.CURATED_CONNECTIONS_PUZZLES) {
+    assert.equal(puzzle.groups.length, 4);
+    assert.deepEqual(
+      puzzle.groups.map((g) => g.difficulty),
+      ['yellow', 'green', 'blue', 'purple']
+    );
+    const names = puzzle.groups.flatMap((g) => g.players);
+    assert.equal(names.length, 16);
+    assert.equal(new Set(names.map((n) => n.toLowerCase())).size, 16, `Duplicate player in Connections "${puzzle.id}"`);
+  }
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    for (let i = 1; i <= 5; i += 1) {
+      const gen = connMod.generateUnlimitedConnectionsPuzzle(`v5-p09-conn:${diff}:${i}`, diff);
+      assert.equal(gen.groups.length, 4);
+      const names = gen.groups.flatMap((g) => g.players);
+      assert.equal(new Set(names.map((n) => n.toLowerCase())).size, 16);
+    }
+  }
+
+  // 2. Ścieżka Kariery: deterministic targets with >= 3 clubs across Easy/Medium/Hard + 5-chip evaluation
+  assert.equal(careerMod.getCareerMaxAttempts('easy'), 7);
+  assert.equal(careerMod.getCareerMaxAttempts('medium'), 6);
+  assert.equal(careerMod.getCareerMaxAttempts('hard'), 5);
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const seenTargets = new Set<string>();
+    for (let i = 1; i <= 10; i += 1) {
+      const target = careerMod.selectCareerTarget(`2026-12-${String(i).padStart(2, '0')}:career`, diff);
+      assert.ok(target.clubs.length >= 3, `Career target "${target.id}" (${diff}) has < 3 clubs`);
+      for (const c of target.clubs) {
+        assert.ok(Boolean(playersMod.CLUB_METADATA[c]), `Career target "${target.id}" has orphan club "${c}"`);
+      }
+      const exactFb = careerMod.evaluateCareerGuess(target, target);
+      assert.equal(exactFb.isCorrect, true);
+      assert.equal(exactFb.emojiRow, '🟩🟩🟩🟩🟩');
+      seenTargets.add(target.id);
+    }
+    assert.ok(seenTargets.size >= 5, `Expected varied Career targets on ${diff}, got ${seenTargets.size}`);
+  }
+
+  // 3. Bingo 4×4: 16 unique squares + exact deck sizes (42/34/26) + full 16-square bipartite reachability across Easy/Medium/Hard
+  const expectedDeckSizes = { easy: 42, medium: 34, hard: 26 } as const;
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    assert.equal(bingoMod.getBingoDeckSize(diff), expectedDeckSizes[diff]);
+    for (let i = 1; i <= 5; i += 1) {
+      const session = bingoMod.generateBingoSession(`v5-p09-bingo:${diff}:${i}`, diff);
+      assert.equal(session.squares.length, 16);
+      assert.equal(new Set(session.squares.map((s) => s.id)).size, 16);
+      assert.equal(session.deck.length, expectedDeckSizes[diff]);
+      assert.equal(new Set(session.deck.map((p) => p.id)).size, expectedDeckSizes[diff]);
+
+      // Verify full simultaneous 16-square bipartite matching against deck
+      const ownerByPlayer = new Map<string, number>();
+      const tryMatch = (sqIdx: number, visited: Set<string>): boolean => {
+        const sq = session.squares[sqIdx];
+        for (const p of session.deck) {
+          if (visited.has(p.id) || !bingoMod.playerMatchesBingoCriterion(p, sq)) continue;
+          visited.add(p.id);
+          const owner = ownerByPlayer.get(p.id);
+          if (owner === undefined || tryMatch(owner, visited)) {
+            ownerByPlayer.set(p.id, sqIdx);
+            return true;
+          }
+        }
+        return false;
+      };
+      for (let sqIdx = 0; sqIdx < 16; sqIdx += 1) {
+        assert.equal(
+          tryMatch(sqIdx, new Set<string>()),
+          true,
+          `Bingo (${diff}) square ${sqIdx} (${session.squares[sqIdx].id}) unreachable from deck`
+        );
+      }
+    }
+  }
+
+  // 4. Legacy: rich players (>=2 trophies & >=2 clubs) across Easy/Medium/Hard + attempt scaling
+  assert.equal(legacyMod.getLegacyMaxAttempts('easy'), 7);
+  assert.equal(legacyMod.getLegacyMaxAttempts('medium'), 6);
+  assert.equal(legacyMod.getLegacyMaxAttempts('hard'), 5);
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const seen = new Set<string>();
+    for (let i = 1; i <= 10; i += 1) {
+      const target = legacyMod.selectDailyLegacyTarget(`2026-12-${String(i).padStart(2, '0')}`, diff);
+      assert.ok(target.trophies.length >= 2, `Legacy target "${target.id}" (${diff}) must have >= 2 trophies`);
+      assert.ok(target.clubs.length >= 2, `Legacy target "${target.id}" (${diff}) must have >= 2 clubs`);
+      seen.add(target.id);
+    }
+    assert.ok(seen.size >= 5, `Expected varied Legacy targets on ${diff}, got ${seen.size}`);
+  }
+});
+
+test('v5-p09 [4/6] Wyżej/Niżej (zero ties) & Sprint 60s (single unique right answer) across Easy / Medium / Hard', async () => {
+  const [hlMod, sprintMod, playersMod, engineMod] = await Promise.all([
+    import('../components/games/higherLowerEngine.ts'),
+    import('../components/games/footballSprintEngine.ts'),
+    import('../data/gamesPlayers.ts'),
+    import('./gamesEngine.ts'),
+  ]);
+
+  // 1. Higher/Lower: ZERO tie-pairs across 30 consecutive rounds × 2 metrics × 3 difficulties = 180 duels
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    for (const metric of ['goals', 'caps'] as const) {
+      const rng = engineMod.seededRandom(`v5-p09-hl:${diff}:${metric}`);
+      let [a, b] = hlMod.pickInitialDuel(metric, rng, playersMod.GAMES_PLAYERS, diff);
+      assert.notEqual(a.id, b.id);
+      assert.notEqual(
+        hlMod.getPlayerMetricValue(a, metric),
+        hlMod.getPlayerMetricValue(b, metric),
+        `Higher/Lower opening tie on ${diff}/${metric}: ${a.id} vs ${b.id}`
+      );
+
+      const recent = [a.id, b.id];
+      for (let round = 0; round < 30; round += 1) {
+        const next = hlMod.pickNextChallenger(
+          b,
+          metric,
+          new Set(recent),
+          rng,
+          playersMod.GAMES_PLAYERS,
+          diff
+        );
+        assert.notEqual(next.id, b.id);
+        assert.notEqual(
+          hlMod.getPlayerMetricValue(b, metric),
+          hlMod.getPlayerMetricValue(next, metric),
+          `Higher/Lower round ${round} tie on ${diff}/${metric}: ${b.id} vs ${next.id}`
+        );
+        a = b;
+        b = next;
+        recent.push(next.id);
+        if (recent.length > 15) recent.shift();
+      }
+    }
+  }
+
+  // 2. Sprint 60s: 180 generated questions (60 × 3 difficulties across all 4 types) each have strictly 1 factually-correct answer
+  assert.equal(sprintMod.getSprintDurationSec('easy'), 75);
+  assert.equal(sprintMod.getSprintDurationSec('medium'), 60);
+  assert.equal(sprintMod.getSprintDurationSec('hard'), 45);
+
+  const clubNameToId = new Map<string, string>(
+    Object.entries(playersMod.CLUB_METADATA).map(([id, meta]) => [meta.name, id])
+  );
+  const sprintTypes = ['club_played', 'trophy_winner', 'nationality', 'both_clubs'] as const;
+
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const rng = engineMod.seededRandom(`v5-p09-sprint:${diff}`);
+    for (let i = 0; i < 60; i += 1) {
+      const forcedType = sprintTypes[i % sprintTypes.length];
+      const q = sprintMod.generateSprintQuestion(i, rng, forcedType, diff);
+      assert.equal(q.options.length, 4);
+      const optIds = q.options.map((o) => o.id);
+      assert.equal(new Set(optIds).size, 4, `Duplicate Sprint options in ${q.id}`);
+      assert.ok(optIds.includes(q.correctOptionId), `Missing correctOptionId in ${q.id}`);
+
+      // Verify strictly ONE single right answer against canonical GAMES_PLAYERS truth
+      let factualMatches: string[] = [];
+      if (q.type === 'club_played') {
+        const match = q.promptEn.match(/did (.+) play for\?$/);
+        const player = playersMod.GAMES_PLAYERS.find((p) => p.name === match?.[1]);
+        assert.ok(player, `Sprint club_played subject not found: ${q.promptEn}`);
+        factualMatches = q.options
+          .filter((o) => playersMod.playerMatchesCriterion(player, { type: 'club', value: o.id }))
+          .map((o) => o.id);
+      } else if (q.type === 'trophy_winner') {
+        const trophyId = q.id.split('-')[3];
+        factualMatches = q.options
+          .filter((o) => {
+            const p = playersMod.GAMES_PLAYERS_BY_ID[o.id];
+            return Boolean(p && playersMod.playerMatchesCriterion(p, { type: 'trophy', value: trophyId }));
+          })
+          .map((o) => o.id);
+      } else if (q.type === 'nationality') {
+        const match = q.promptEn.match(/What is (.+)'s nationality\?$/);
+        const player = playersMod.GAMES_PLAYERS.find((p) => p.name === match?.[1]);
+        assert.ok(player, `Sprint nationality subject not found: ${q.promptEn}`);
+        factualMatches = q.options
+          .filter((o) => o.id === player.nationality.code)
+          .map((o) => o.id);
+      } else if (q.type === 'both_clubs') {
+        const match = q.promptEn.match(/played for both (.+) and (.+)\?$/);
+        const clubA = match?.[1] ? clubNameToId.get(match[1]) : undefined;
+        const clubB = match?.[2] ? clubNameToId.get(match[2]) : undefined;
+        assert.ok(clubA && clubB, `Sprint both_clubs clubs not resolved: ${q.promptEn}`);
+        factualMatches = q.options
+          .filter((o) => {
+            const p = playersMod.GAMES_PLAYERS_BY_ID[o.id];
+            return Boolean(
+              p &&
+                playersMod.playerMatchesCriterion(p, { type: 'club', value: clubA }) &&
+                playersMod.playerMatchesCriterion(p, { type: 'club', value: clubB })
+            );
+          })
+          .map((o) => o.id);
+      }
+
+      assert.deepEqual(
+        factualMatches,
+        [q.correctOptionId],
+        `Sprint question ${q.id} (${diff}) expected single unique right answer [${q.correctOptionId}], got [${factualMatches.join(', ')}]`
+      );
+    }
+  }
+});
+
+test('v5-p09 [5/6] Tactical IQ (valid options & 3-tier pools), Memory XI (11 players per squad) & Stadium Detective (valid capacities & 3-tier pools)', async () => {
+  const [extMod, stadiumMod, assetsMod] = await Promise.all([
+    import('../data/gamesExtendedData.ts'),
+    import('../components/games/StadiumDetectiveGame.tsx'),
+    import('../components/games/ui/visualAssets.ts'),
+  ]);
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+  // 1. Tactical IQ: valid 4 distinct options, valid correctIndex, valid pitch tokens, valid Easy/Medium/Hard ID pools
+  assert.ok(extMod.TACTICAL_SCENARIOS.length >= 20);
+  const tacticalIds = new Set<string>();
+  for (const s of extMod.TACTICAL_SCENARIOS) {
+    assert.equal(tacticalIds.has(s.id), false, `Duplicate Tactical IQ scenario ID: ${s.id}`);
+    tacticalIds.add(s.id);
+    assert.equal(s.options.length, 4, `Tactical scenario "${s.id}" must have 4 options`);
+    assert.equal(
+      new Set(s.options.map((o) => o.trim().toLowerCase())).size,
+      4,
+      `Tactical scenario "${s.id}" has duplicate options`
+    );
+    assert.ok(s.options.every((o) => o.trim().length > 2));
+    assert.ok(Number.isInteger(s.correctIndex) && s.correctIndex >= 0 && s.correctIndex <= 3);
+    assert.ok(s.promptPl.trim().length > 10 && s.promptEn.trim().length > 10);
+    assert.ok(s.explanationPl.trim().length > 10 && s.explanationEn.trim().length > 10);
+    assert.ok(s.tokens.length >= 3, `Tactical scenario "${s.id}" needs >= 3 pitch tokens`);
+    for (const tok of s.tokens) {
+      assert.ok(tok.x >= 0 && tok.x <= 100 && tok.y >= 0 && tok.y <= 100, `Out-of-bounds token in "${s.id}"`);
+    }
+  }
+  const tacSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/TacticalIQGame.tsx'), 'utf8');
+  for (const setName of ['EASY_TACTICAL_IDS', 'MEDIUM_TACTICAL_IDS', 'HARD_TACTICAL_IDS']) {
+    const m = tacSrc.match(new RegExp(`const ${setName} = new Set<string>\\(\\[([\\s\\S]*?)\\]\\);`));
+    assert.ok(m, `Missing ${setName} in TacticalIQGame.tsx`);
+    const ids = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+    assert.ok(ids.length >= 5, `${setName} must contain >= 5 scenarios`);
+    for (const id of ids) {
+      assert.ok(tacticalIds.has(id), `${setName} references unknown tactical scenario "${id}"`);
+    }
+  }
+
+  // 2. Memory XI: strictly 11 distinct players in EVERY famous squad with valid mobile-safe pitch coords
+  assert.ok(extMod.FAMOUS_SQUADS.length >= 20);
+  const squadIds = new Set<string>();
+  for (const squad of extMod.FAMOUS_SQUADS) {
+    assert.equal(squadIds.has(squad.id), false, `Duplicate Memory XI squad ID: ${squad.id}`);
+    squadIds.add(squad.id);
+    assert.equal(
+      squad.players.length,
+      11,
+      `Memory XI squad "${squad.id}" must have strictly 11 players, got ${squad.players.length}`
+    );
+    const names = new Set<string>();
+    for (const slot of squad.players) {
+      assert.ok(slot.name.trim().length > 1);
+      assert.equal(names.has(slot.name.toLowerCase()), false, `Duplicate player "${slot.name}" in squad "${squad.id}"`);
+      names.add(slot.name.toLowerCase());
+      assert.ok(
+        slot.x >= 10 && slot.x <= 90 && slot.y >= 10 && slot.y <= 95,
+        `Memory XI squad "${squad.id}" player "${slot.name}" out of safe 375px pitch bounds (${slot.x}, ${slot.y})`
+      );
+      assert.ok(assetsMod.resolveNationVisual(slot.flag).isoCode, `Invalid flag in Memory XI "${squad.id}"`);
+    }
+  }
+
+  // 3. Stadium Detective: valid realistic capacities, openedYears, clues & Easy/Medium/Hard pools
+  assert.ok(extMod.STADIUMS_DATA.length >= 35);
+  const stadiumIds = new Set<string>();
+  for (const st of extMod.STADIUMS_DATA) {
+    assert.equal(stadiumIds.has(st.id), false, `Duplicate Stadium ID: ${st.id}`);
+    stadiumIds.add(st.id);
+    assert.ok(
+      Number.isInteger(st.capacity) && st.capacity >= 10000 && st.capacity <= 120000,
+      `Stadium "${st.id}" capacity out of valid range: ${st.capacity}`
+    );
+    assert.ok(
+      Number.isInteger(st.openedYear) && st.openedYear >= 1870 && st.openedYear <= 2026,
+      `Stadium "${st.id}" openedYear out of valid range: ${st.openedYear}`
+    );
+    assert.ok(st.name.trim().length > 2 && st.city.trim().length > 1);
+    assert.ok(
+      Array.isArray(st.clubs) && st.clubs.length >= 1 && st.iconicMoment.trim().length > 5,
+      `Stadium "${st.id}" missing clubs or iconicMoment`
+    );
+    assert.ok(assetsMod.resolveNationVisual(st.flag).isoCode, `Stadium "${st.id}" invalid flag`);
+  }
+  assert.ok(stadiumMod.getStadiumPoolForDifficulty('easy').length >= 10);
+  assert.ok(stadiumMod.getStadiumPoolForDifficulty('medium').length >= 20);
+  assert.equal(stadiumMod.getStadiumPoolForDifficulty('hard').length, extMod.STADIUMS_DATA.length);
+  assert.equal(stadiumMod.getStadiumMaxAttempts('easy'), 6);
+  assert.equal(stadiumMod.getStadiumMaxAttempts('medium'), 5);
+  assert.equal(stadiumMod.getStadiumMaxAttempts('hard'), 4);
+});
+
+test('v5-p09 [6/6] Final Production Health Guard: 14-game lazy-chunk isolation, keyboard/mobile safety, 100% photo coverage & api/ <= 9', async () => {
+  const [engineMod, playersMod] = await Promise.all([
+    import('./gamesEngine.ts'),
+    import('../data/gamesPlayers.ts'),
+  ]);
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
+  const hubSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/GamesHubView.tsx'), 'utf8');
+
+  // 1. All 14 games registered and lazy-loaded inside GamesHubView (ZERO bytes leaked into App.tsx)
+  assert.equal(engineMod.ALL_GAME_IDS.length, 14);
+  const all14GameFiles = [
+    'FutbolGridGame',
+    'FutbolConnectionsGame',
+    'CareerPathGame',
+    'FutbolBingoGame',
+    'HigherLowerGame',
+    'FootballSprintGame',
+    'Top10Game',
+    'LegacyGame',
+    'LinkGame',
+    'SquadSliceGame',
+    'TacticalIQGame',
+    'MemoryXIGame',
+    'StadiumDetectiveGame',
+    'VeloMillionGame',
+  ] as const;
+  assert.equal(all14GameFiles.length, 14);
+
+  for (const gameFile of all14GameFiles) {
+    assert.equal(appSrc.includes(gameFile), false, `src/App.tsx must NEVER import ${gameFile}`);
+    assert.ok(
+      hubSrc.includes(`import('./${gameFile}')`),
+      `GamesHubView.tsx must lazy-load ${gameFile} via dynamic import()`
+    );
+  }
+  for (const heavyModule of [
+    'gamesPlayers',
+    'playerPhotosMap',
+    'gamesExtendedData',
+    'squadSliceData',
+    'linkPuzzlesData',
+    'connectionsPuzzles',
+    'veloMillionEngine',
+  ]) {
+    const staticImportRe = new RegExp(`from\\s+['"][^'"]*${heavyModule}['"]`);
+    assert.equal(staticImportRe.test(appSrc), false, `src/App.tsx must NEVER statically import ${heavyModule}`);
+    assert.equal(staticImportRe.test(hubSrc), false, `GamesHubView.tsx must NEVER statically import ${heavyModule}`);
+  }
+
+  // 2. Keyboard input guard present in FootballSprintGame & fluid 375px donut in SquadSliceGame
+  const sprintSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/FootballSprintGame.tsx'), 'utf8');
+  assert.ok(sprintSrc.includes("target.tagName === 'INPUT'"), 'FootballSprintGame must guard global keydown against active inputs');
+  const squadSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/SquadSliceGame.tsx'), 'utf8');
+  assert.ok(squadSrc.includes('max-w-[310px]'), 'SquadSliceGame donut must use fluid max-w-[310px] for 375px phones');
+
+  // 3. Verified real photo coverage & zero orphan clubs
+  const totalPlayers = playersMod.GAMES_PLAYERS.length;
+  const coveredPhotos = playersMod.GAMES_PLAYERS.filter((p) => Boolean(playersMod.PLAYER_PHOTOS_MAP[p.id])).length;
+  assert.equal(coveredPhotos, totalPlayers, `Expected 100% real photo coverage, got ${coveredPhotos}/${totalPlayers}`);
+
+  // 4. Non-_lib serverless function files in api/ strictly <= 9
+  const collectApiFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('_')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectApiFiles(full));
+      else if (
+        entry.isFile() &&
+        /\.(?:ts|tsx|js|mjs|cjs)$/i.test(entry.name) &&
+        !/\.d\.ts$/i.test(entry.name) &&
+        !/\.test\.(?:ts|tsx|js|mjs|cjs)$/i.test(entry.name)
+      ) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  const apiCount = collectApiFiles(path.join(repoRoot, 'api')).length;
+  assert.ok(apiCount <= 9, `Vercel Hobby budget exceeded: found ${apiCount} non-_lib api/ functions (max 9)`);
+});
+
 

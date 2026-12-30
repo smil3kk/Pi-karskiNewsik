@@ -416,9 +416,28 @@ export function resolveNationVisual(
         flag = byName.flag;
         primaryColor = byName.primaryColor;
       } else {
-        code = upper.slice(0, 6);
-        namePl = trimmed;
-        nameEn = trimmed;
+        const chars = Array.from(trimmed);
+        const cp0 = chars[0]?.codePointAt(0) ?? 0;
+        const cp1 = chars[1]?.codePointAt(0) ?? 0;
+        if (
+          chars.length === 2 &&
+          cp0 >= 0x1f1e6 &&
+          cp0 <= 0x1f1ff &&
+          cp1 >= 0x1f1e6 &&
+          cp1 <= 0x1f1ff
+        ) {
+          const decodedIso =
+            String.fromCharCode(65 + (cp0 - 0x1f1e6)) +
+            String.fromCharCode(65 + (cp1 - 0x1f1e6));
+          code = decodedIso;
+          flag = trimmed;
+          namePl = decodedIso;
+          nameEn = decodedIso;
+        } else {
+          code = upper.slice(0, 6);
+          namePl = trimmed;
+          nameEn = trimmed;
+        }
       }
     }
   } else {
