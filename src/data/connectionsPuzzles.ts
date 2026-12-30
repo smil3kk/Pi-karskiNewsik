@@ -150,7 +150,7 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'blue',
         titlePl: 'Zdobywcy Złotej Piłki',
         titleEn: "Ballon d'Or Winners",
-        players: ['Luka Modrić', 'Karim Benzema', 'Rodri', 'Pavel Nedvěd'],
+        players: ['Luka Modrić', 'Karim Benzema', 'Fabio Cannavaro', 'Pavel Nedvěd'],
       },
       {
         id: 'c02-p',
@@ -218,7 +218,7 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'blue',
         titlePl: 'Napastnicy Borussii Dortmund',
         titleEn: 'Borussia Dortmund Strikers',
-        players: ['Pierre-Emerick Aubameyang', 'Alexander Isak', 'Serhou Guirassy', 'Paco Alcácer'],
+        players: ['Pierre-Emerick Aubameyang', 'Alexander Isak', 'Serhou Guirassy', 'Niclas Füllkrug'],
       },
       {
         id: 'c04-p',
@@ -347,7 +347,7 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'green',
         titlePl: 'Gwiazdy Atlético Madryt',
         titleEn: 'Atlético Madrid Stars',
-        players: ['Antoine Griezmann', 'Jan Oblak', 'Fernando Torres', 'Radamel Falcao'],
+        players: ['Antoine Griezmann', 'Jan Oblak', 'Diego Costa', 'Radamel Falcao'],
       },
       {
         id: 'c08-b',
@@ -524,7 +524,7 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'blue',
         titlePl: 'Reprezentanci Kolumbii',
         titleEn: 'Colombia Internationals',
-        players: ['Radamel Falcao', 'Luis Díaz', 'Juan Cuadrado', 'Davinson Sánchez'],
+        players: ['Radamel Falcao', 'Juan Cuadrado', 'Carlos Bacca', 'Carlos Valderrama'],
       },
       {
         id: 'c13-p',
@@ -551,21 +551,21 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'green',
         titlePl: 'Wygrali Ligę Mistrzów z AC Milanem',
         titleEn: 'Won the Champions League with AC Milan',
-        players: ['Paolo Maldini', 'Alessandro Nesta', 'Andrij Szewczenko', 'Cafu'],
+        players: ['Paolo Maldini', 'Filippo Inzaghi', 'Andrij Szewczenko', 'Cafu'],
       },
       {
         id: 'c14-b',
         difficulty: 'blue',
         titlePl: 'Grali w Manchesterze United',
         titleEn: 'Played for Manchester United',
-        players: ['Bruno Fernandes', 'Marcus Rashford', 'Nemanja Vidić', 'Casemiro'],
+        players: ['Bruno Fernandes', 'Marcus Rashford', 'Nemanja Vidić', 'Paul Scholes'],
       },
       {
         id: 'c14-p',
         difficulty: 'purple',
         titlePl: 'Gwiazdy występujące w MLS',
         titleEn: 'European Stars Who Played in MLS',
-        players: ['Marco Reus', 'Olivier Giroud', 'Hugo Lloris', 'Lorenzo Insigne'],
+        players: ['Marco Reus', 'Sergio Busquets', 'Hugo Lloris', 'Lorenzo Insigne'],
       },
     ],
   },
@@ -585,7 +585,7 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
         difficulty: 'green',
         titlePl: 'Reprezentanci Turcji',
         titleEn: 'Turkey Internationals',
-        players: ['Hakan Çalhanoğlu', 'Arda Güler', 'Kenan Yıldız', 'Burak Yılmaz'],
+        players: ['Hakan Çalhanoğlu', 'Arda Güler', 'Kenan Yıldız', 'Arda Turan'],
       },
       {
         id: 'c15-b',
@@ -778,16 +778,22 @@ export const CURATED_CONNECTIONS_PUZZLES: readonly ConnectionsPuzzle[] = [
 interface DynamicTraitRule {
   id: string;
   difficulty: ConnectionsDifficulty;
+  /** Semantic tags used to prevent logically overlapping category titles in the same puzzle */
+  tags: readonly string[];
+  /** Which game difficulty tiers may select this rule */
+  gameTiers: readonly GameDifficulty[];
   titlePl: string;
   titleEn: string;
   matches: (player: GamePlayer) => boolean;
 }
 
 const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
-  // Yellow (Easy)
+  // Yellow (Obvious / Easy)
   {
     id: 'y_gk',
     difficulty: 'yellow',
+    tags: ['pos:GK', 'stat:goals'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Bramkarze',
     titleEn: 'Goalkeepers',
     matches: (p) => p.position === 'GK',
@@ -795,6 +801,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_real',
     difficulty: 'yellow',
+    tags: ['club:real_madrid'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Grali w Realu Madryt',
     titleEn: 'Played for Real Madrid',
     matches: (p) => p.clubs.includes('real_madrid'),
@@ -802,6 +810,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_barca',
     difficulty: 'yellow',
+    tags: ['club:barcelona'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Grali w Barcelonie',
     titleEn: 'Played for Barcelona',
     matches: (p) => p.clubs.includes('barcelona'),
@@ -809,6 +819,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_bayern',
     difficulty: 'yellow',
+    tags: ['club:bayern'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Grali w Bayernie Monachium',
     titleEn: 'Played for Bayern Munich',
     matches: (p) => p.clubs.includes('bayern'),
@@ -816,6 +828,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_pl_nat',
     difficulty: 'yellow',
+    tags: ['nat:PL'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Reprezentanci Polski',
     titleEn: 'Poland Internationals',
     matches: (p) => p.nationality.code === 'PL',
@@ -823,6 +837,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_br_nat',
     difficulty: 'yellow',
+    tags: ['nat:BR'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Brazylijczycy',
     titleEn: 'Brazilian Players',
     matches: (p) => p.nationality.code === 'BR',
@@ -830,6 +846,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_fr_nat',
     difficulty: 'yellow',
+    tags: ['nat:FR'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Francuzi',
     titleEn: 'French Players',
     matches: (p) => p.nationality.code === 'FR',
@@ -837,15 +855,55 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'y_en_nat',
     difficulty: 'yellow',
+    tags: ['nat:EN'],
+    gameTiers: ['easy', 'medium'],
     titlePl: 'Anglicy',
     titleEn: 'English Players',
     matches: (p) => p.nationality.code === 'EN',
   },
+  {
+    id: 'y_es_nat',
+    difficulty: 'yellow',
+    tags: ['nat:ES'],
+    gameTiers: ['easy', 'medium'],
+    titlePl: 'Hiszpanie',
+    titleEn: 'Spanish Players',
+    matches: (p) => p.nationality.code === 'ES',
+  },
+  {
+    id: 'y_ar_nat',
+    difficulty: 'yellow',
+    tags: ['nat:AR'],
+    gameTiers: ['easy', 'medium'],
+    titlePl: 'Argentyńczycy',
+    titleEn: 'Argentine Players',
+    matches: (p) => p.nationality.code === 'AR',
+  },
+  {
+    id: 'y_de_nat',
+    difficulty: 'yellow',
+    tags: ['nat:DE'],
+    gameTiers: ['easy', 'medium'],
+    titlePl: 'Niemcy',
+    titleEn: 'German Players',
+    matches: (p) => p.nationality.code === 'DE',
+  },
+  {
+    id: 'y_it_nat',
+    difficulty: 'yellow',
+    tags: ['nat:IT'],
+    gameTiers: ['easy', 'medium'],
+    titlePl: 'Włosi',
+    titleEn: 'Italian Players',
+    matches: (p) => p.nationality.code === 'IT',
+  },
 
-  // Green (Medium)
+  // Green (Medium / Clubs)
   {
     id: 'g_arsenal',
     difficulty: 'green',
+    tags: ['club:arsenal'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Arsenalu',
     titleEn: 'Played for Arsenal',
     matches: (p) => p.clubs.includes('arsenal'),
@@ -853,6 +911,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_chelsea',
     difficulty: 'green',
+    tags: ['club:chelsea'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Chelsea',
     titleEn: 'Played for Chelsea',
     matches: (p) => p.clubs.includes('chelsea'),
@@ -860,6 +920,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_liverpool',
     difficulty: 'green',
+    tags: ['club:liverpool'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Liverpoolu',
     titleEn: 'Played for Liverpool',
     matches: (p) => p.clubs.includes('liverpool'),
@@ -867,6 +929,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_man_city',
     difficulty: 'green',
+    tags: ['club:man_city'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Manchesterze City',
     titleEn: 'Played for Manchester City',
     matches: (p) => p.clubs.includes('man_city'),
@@ -874,6 +938,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_man_utd',
     difficulty: 'green',
+    tags: ['club:man_utd'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Manchesterze United',
     titleEn: 'Played for Manchester United',
     matches: (p) => p.clubs.includes('man_utd'),
@@ -881,6 +947,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_dortmund',
     difficulty: 'green',
+    tags: ['club:dortmund'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Borussii Dortmund',
     titleEn: 'Played for Borussia Dortmund',
     matches: (p) => p.clubs.includes('dortmund'),
@@ -888,6 +956,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_juve',
     difficulty: 'green',
+    tags: ['club:juventus'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Juventusie',
     titleEn: 'Played for Juventus',
     matches: (p) => p.clubs.includes('juventus'),
@@ -895,6 +965,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_inter',
     difficulty: 'green',
+    tags: ['club:inter'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w Interze Mediolan',
     titleEn: 'Played for Inter Milan',
     matches: (p) => p.clubs.includes('inter'),
@@ -902,6 +974,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_ac_milan',
     difficulty: 'green',
+    tags: ['club:ac_milan'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w AC Milanie',
     titleEn: 'Played for AC Milan',
     matches: (p) => p.clubs.includes('ac_milan'),
@@ -909,6 +983,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_psg',
     difficulty: 'green',
+    tags: ['club:psg'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Grali w PSG',
     titleEn: 'Played for PSG',
     matches: (p) => p.clubs.includes('psg'),
@@ -916,17 +992,39 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'g_pl_serie_a',
     difficulty: 'green',
+    tags: ['nat:PL', 'league:Serie A'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Polacy w klubach Serie A',
     titleEn: 'Polish Players in Serie A Clubs',
     matches: (p) =>
       playerMatchesCriterion(p, { type: 'nation', value: 'PL' }) &&
       playerMatchesCriterion(p, { type: 'league', value: 'Serie A' }),
   },
+  {
+    id: 'g_atletico',
+    difficulty: 'green',
+    tags: ['club:atletico'],
+    gameTiers: ['medium', 'hard'],
+    titlePl: 'Grali w Atlético Madryt',
+    titleEn: 'Played for Atlético Madrid',
+    matches: (p) => p.clubs.includes('atletico'),
+  },
+  {
+    id: 'g_roma',
+    difficulty: 'green',
+    tags: ['club:roma'],
+    gameTiers: ['medium', 'hard'],
+    titlePl: 'Grali w AS Romie',
+    titleEn: 'Played for AS Roma',
+    matches: (p) => p.clubs.includes('roma'),
+  },
 
-  // Blue (Hard)
+  // Blue (Hard / Trophies & Deeper Clubs)
   {
     id: 'b_ballon',
     difficulty: 'blue',
+    tags: ['trophy:ballon_dor'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Zdobywcy Złotej Piłki',
     titleEn: "Ballon d'Or Winners",
     matches: (p) => playerMatchesCriterion(p, { type: 'trophy', value: 'ballon_dor' }),
@@ -934,6 +1032,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_saudi',
     difficulty: 'blue',
+    tags: ['league:Saudi Pro League'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Występowali w Saudi Pro League',
     titleEn: 'Played in the Saudi Pro League',
     matches: (p) => playerMatchesCriterion(p, { type: 'league', value: 'Saudi Pro League' }),
@@ -941,6 +1041,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_mls',
     difficulty: 'blue',
+    tags: ['league:MLS'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Występowali w MLS',
     titleEn: 'Played in MLS',
     matches: (p) => playerMatchesCriterion(p, { type: 'league', value: 'MLS' }),
@@ -948,6 +1050,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_world_cup',
     difficulty: 'blue',
+    tags: ['trophy:world_cup'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Mistrzowie Świata',
     titleEn: 'FIFA World Cup Winners',
     matches: (p) => p.trophies.includes('world_cup'),
@@ -955,6 +1059,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_euro',
     difficulty: 'blue',
+    tags: ['trophy:euro'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Mistrzowie Europy (UEFA Euro)',
     titleEn: 'UEFA Euro Champions',
     matches: (p) => p.trophies.includes('euro'),
@@ -962,6 +1068,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_copa',
     difficulty: 'blue',
+    tags: ['trophy:copa_america'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Zwycięzcy Copa América',
     titleEn: 'Copa América Winners',
     matches: (p) => p.trophies.includes('copa_america'),
@@ -969,6 +1077,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_ajax',
     difficulty: 'blue',
+    tags: ['club:ajax'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w Ajaksie Amsterdam',
     titleEn: 'Played for AFC Ajax',
     matches: (p) => p.clubs.includes('ajax'),
@@ -976,15 +1086,55 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'b_benfica',
     difficulty: 'blue',
+    tags: ['club:benfica'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w Benfice Lizbona',
     titleEn: 'Played for SL Benfica',
     matches: (p) => p.clubs.includes('benfica'),
   },
+  {
+    id: 'b_porto',
+    difficulty: 'blue',
+    tags: ['club:porto'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w FC Porto',
+    titleEn: 'Played for FC Porto',
+    matches: (p) => p.clubs.includes('porto'),
+  },
+  {
+    id: 'b_sporting',
+    difficulty: 'blue',
+    tags: ['club:sporting'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w Sportingu CP',
+    titleEn: 'Played for Sporting CP',
+    matches: (p) => p.clubs.includes('sporting'),
+  },
+  {
+    id: 'b_monaco',
+    difficulty: 'blue',
+    tags: ['club:monaco'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w AS Monaco',
+    titleEn: 'Played for AS Monaco',
+    matches: (p) => p.clubs.includes('monaco'),
+  },
+  {
+    id: 'b_sevilla',
+    difficulty: 'blue',
+    tags: ['club:sevilla'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w Sevilli FC',
+    titleEn: 'Played for Sevilla FC',
+    matches: (p) => p.clubs.includes('sevilla'),
+  },
 
-  // Purple (Expert)
+  // Purple (Expert / Cross-Club & Milestones)
   {
     id: 'p_both_milan',
     difficulty: 'purple',
+    tags: ['club:ac_milan', 'club:inter'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w obu klubach z Mediolanu',
     titleEn: 'Played for Both Milan Clubs',
     matches: (p) => p.clubs.includes('ac_milan') && p.clubs.includes('inter'),
@@ -992,6 +1142,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_psg_barca',
     difficulty: 'purple',
+    tags: ['club:psg', 'club:barcelona'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w PSG i w Barcelonie',
     titleEn: 'Played for Both PSG & Barcelona',
     matches: (p) => p.clubs.includes('psg') && p.clubs.includes('barcelona'),
@@ -999,6 +1151,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_real_juve',
     difficulty: 'purple',
+    tags: ['club:real_madrid', 'club:juventus'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w Realu Madryt i Juventusie',
     titleEn: 'Played for Both Real Madrid & Juventus',
     matches: (p) => p.clubs.includes('real_madrid') && p.clubs.includes('juventus'),
@@ -1006,13 +1160,35 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_chelsea_arsenal',
     difficulty: 'purple',
+    tags: ['club:arsenal', 'club:chelsea'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Grali w Arsenalu i w Chelsea',
     titleEn: 'Played for Both Arsenal & Chelsea',
     matches: (p) => p.clubs.includes('arsenal') && p.clubs.includes('chelsea'),
   },
   {
+    id: 'p_bayern_barca',
+    difficulty: 'purple',
+    tags: ['club:bayern', 'club:barcelona'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w Bayernie i w Barcelonie',
+    titleEn: 'Played for Both Bayern & Barcelona',
+    matches: (p) => p.clubs.includes('bayern') && p.clubs.includes('barcelona'),
+  },
+  {
+    id: 'p_chelsea_milan',
+    difficulty: 'purple',
+    tags: ['club:chelsea', 'club:ac_milan'],
+    gameTiers: ['hard'],
+    titlePl: 'Grali w Chelsea i w AC Milanie',
+    titleEn: 'Played for Both Chelsea & AC Milan',
+    matches: (p) => p.clubs.includes('chelsea') && p.clubs.includes('ac_milan'),
+  },
+  {
     id: 'p_goals_350',
     difficulty: 'purple',
+    tags: ['stat:goals'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Ponad 350 goli w karierze',
     titleEn: 'Over 350 Career Goals',
     matches: (p) => p.careerGoalsApprox >= 350,
@@ -1020,6 +1196,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_caps_140',
     difficulty: 'purple',
+    tags: ['stat:caps'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Ponad 140 meczów w reprezentacji',
     titleEn: 'Over 140 International Caps',
     matches: (p) => p.intlCapsApprox >= 140,
@@ -1027,6 +1205,8 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_gen_2002',
     difficulty: 'purple',
+    tags: ['stat:age'],
+    gameTiers: ['medium', 'hard'],
     titlePl: 'Rocznik 2002 lub młodsi',
     titleEn: 'Born in 2002 or Later',
     matches: (p) => p.birthYear >= 2002,
@@ -1034,11 +1214,28 @@ const DYNAMIC_TRAIT_RULES: readonly DynamicTraitRule[] = [
   {
     id: 'p_ucl_and_wc',
     difficulty: 'purple',
+    tags: ['trophy:ucl', 'trophy:world_cup'],
+    gameTiers: ['easy', 'medium', 'hard'],
     titlePl: 'Wygrali Ligę Mistrzów i Mundial',
     titleEn: 'Won Both Champions League & World Cup',
     matches: (p) => p.trophies.includes('ucl') && p.trophies.includes('world_cup'),
   },
 ];
+
+// Easy uses the clearest, superstar-heavy curated puzzles; Hard uses the trickiest multi-club puzzles
+const EASY_CURATED_INDICES = [0, 1, 4, 5, 6, 7, 10, 14, 15, 19] as const;
+const HARD_CURATED_INDICES = [2, 3, 8, 9, 11, 12, 13, 16, 17, 18] as const;
+
+function rulesHaveSemanticConflict(rules: readonly DynamicTraitRule[]): boolean {
+  const seenTags = new Set<string>();
+  for (const r of rules) {
+    for (const tag of r.tags) {
+      if (seenTags.has(tag)) return true;
+      seenTags.add(tag);
+    }
+  }
+  return false;
+}
 
 function getDayIndexFromDateKey(dateKey: string): number {
   const [y, m, d] = dateKey.split('-').map((v) => Number.parseInt(v, 10));
@@ -1049,22 +1246,41 @@ function getDayIndexFromDateKey(dateKey: string): number {
 }
 
 /**
- * Returns today's deterministic hand-crafted Daily Connections puzzle (distinct offset per difficulty).
+ * Returns today's deterministic hand-crafted Daily Connections puzzle shaped by difficulty:
+ * - `easy`: Obvious superstar curated puzzles
+ * - `medium`: Full 20-puzzle curated cycle
+ * - `hard`: Expert multi-club & deep-knowledge curated puzzles
  */
 export function getDailyConnectionsPuzzle(
   todayKey: string,
   difficulty: GameDifficulty = 'medium'
 ): ConnectionsPuzzle {
-  const offset = difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 0;
-  const idx =
-    (getDayIndexFromDateKey(todayKey) + offset) %
-    CURATED_CONNECTIONS_PUZZLES.length;
+  const dayIdx = getDayIndexFromDateKey(todayKey);
+  if (difficulty === 'easy') {
+    const idx = EASY_CURATED_INDICES[dayIdx % EASY_CURATED_INDICES.length];
+    return CURATED_CONNECTIONS_PUZZLES[idx];
+  }
+  if (difficulty === 'hard') {
+    const idx = HARD_CURATED_INDICES[dayIdx % HARD_CURATED_INDICES.length];
+    return CURATED_CONNECTIONS_PUZZLES[idx];
+  }
+  const idx = dayIdx % CURATED_CONNECTIONS_PUZZLES.length;
   return CURATED_CONNECTIONS_PUZZLES[idx];
 }
 
+const SLOT_ORDER: readonly ConnectionsDifficulty[] = [
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+];
+
 /**
- * Generates a mathematically disjoint (zero cross-group overlap) Unlimited
- * Connections 4×4 puzzle from the verified database, shaped by difficulty.
+ * Generates a mathematically disjoint (zero cross-group overlap, zero semantic rule conflicts)
+ * Unlimited Connections 4×4 puzzle from the verified database, shaped by 3-tier difficulty:
+ * - `easy`: Obvious clubs, nations, goalkeepers & top trophies from Tier 1 superstars
+ * - `medium`: Classic 4-tier (yellow/green/blue/purple) from Tier 1–2 players
+ * - `hard`: Expert clubs, multi-club crossovers, deeper leagues & career milestones from Tier 1–3
  */
 export function generateUnlimitedConnectionsPuzzle(
   seed: string,
@@ -1073,6 +1289,7 @@ export function generateUnlimitedConnectionsPuzzle(
   const rng = seededRandom(`${seed}:${difficulty}`);
   const diffPlayers = filterPlayersByDifficulty(GAMES_PLAYERS, difficulty);
   const candidatePlayers = diffPlayers.length >= 60 ? diffPlayers : GAMES_PLAYERS;
+
   const byTier: Record<ConnectionsDifficulty, DynamicTraitRule[]> = {
     yellow: DYNAMIC_TRAIT_RULES.filter((r) => r.difficulty === 'yellow'),
     green: DYNAMIC_TRAIT_RULES.filter((r) => r.difficulty === 'green'),
@@ -1080,21 +1297,68 @@ export function generateUnlimitedConnectionsPuzzle(
     purple: DYNAMIC_TRAIT_RULES.filter((r) => r.difficulty === 'purple'),
   };
 
-  for (let attempt = 0; attempt < 240; attempt += 1) {
-    const pickedRules: [
+  const easyObviousRules = DYNAMIC_TRAIT_RULES.filter((r) =>
+    r.gameTiers.includes('easy')
+  );
+  const hardBlueRules = byTier.blue.filter((r) => r.gameTiers.includes('hard'));
+  const hardPurpleRules = byTier.purple.filter((r) => r.gameTiers.includes('hard'));
+  const hardGreenRules = byTier.green.filter((r) => r.gameTiers.includes('hard'));
+
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    let pickedRules: [
       DynamicTraitRule,
       DynamicTraitRule,
       DynamicTraitRule,
       DynamicTraitRule,
-    ] = [
-      byTier.yellow[Math.floor(rng() * byTier.yellow.length)],
-      byTier.green[Math.floor(rng() * byTier.green.length)],
-      byTier.blue[Math.floor(rng() * byTier.blue.length)],
-      byTier.purple[Math.floor(rng() * byTier.purple.length)],
     ];
 
-    // Strictly exclusive pools: every player matches ONLY their own group's rule
-    const sourcePlayers = attempt < 150 ? candidatePlayers : GAMES_PLAYERS;
+    if (difficulty === 'easy') {
+      const shuffledObvious = seededShuffle(easyObviousRules, rng);
+      const selected: DynamicTraitRule[] = [];
+      for (const rule of shuffledObvious) {
+        if (!rulesHaveSemanticConflict([...selected, rule])) {
+          selected.push(rule);
+          if (selected.length === 4) break;
+        }
+      }
+      if (selected.length !== 4) continue;
+      pickedRules = selected as [
+        DynamicTraitRule,
+        DynamicTraitRule,
+        DynamicTraitRule,
+        DynamicTraitRule,
+      ];
+    } else if (difficulty === 'hard') {
+      // Hard mode pairs 1 green club + 2 blue expert rules + 1 purple crossover/milestone (or 1 green + 1 blue + 2 purple)
+      const gPool = hardGreenRules.length > 0 ? hardGreenRules : byTier.green;
+      const bPool = hardBlueRules.length >= 2 ? hardBlueRules : byTier.blue;
+      const pPool = hardPurpleRules.length >= 2 ? hardPurpleRules : byTier.purple;
+      const bShuffled = seededShuffle(bPool, rng);
+      const pShuffled = seededShuffle(pPool, rng);
+      const gPick = gPool[Math.floor(rng() * gPool.length)];
+      pickedRules =
+        attempt % 2 === 0
+          ? [gPick, bShuffled[0], bShuffled[1], pShuffled[0]]
+          : [gPick, bShuffled[0], pShuffled[0], pShuffled[1]];
+    } else {
+      pickedRules = [
+        byTier.yellow[Math.floor(rng() * byTier.yellow.length)],
+        byTier.green[Math.floor(rng() * byTier.green.length)],
+        byTier.blue[Math.floor(rng() * byTier.blue.length)],
+        byTier.purple[Math.floor(rng() * byTier.purple.length)],
+      ];
+    }
+
+    // Reject duplicate rule IDs or semantically overlapping category titles
+    if (
+      new Set(pickedRules.map((r) => r.id)).size !== 4 ||
+      rulesHaveSemanticConflict(pickedRules)
+    ) {
+      continue;
+    }
+
+    // Strictly exclusive pools: every player matches ONLY their own group's rule (0% cross-group overlap)
+    const sourcePlayers = attempt < 180 ? candidatePlayers : GAMES_PLAYERS;
     const exclusivePools: GamePlayer[][] = pickedRules.map((rule, idx) =>
       sourcePlayers.filter(
         (player) =>
@@ -1104,11 +1368,17 @@ export function generateUnlimitedConnectionsPuzzle(
     );
 
     if (exclusivePools.every((pool) => pool.length >= 4)) {
+      const chosenSets = pickedRules.map((_, idx) =>
+        seededShuffle(exclusivePools[idx], rng).slice(0, 4)
+      );
+      const allChosenNames = chosenSets.flat().map((p) => p.name.toLowerCase());
+      if (new Set(allChosenNames).size !== 16) continue;
+
       const groups = pickedRules.map((rule, idx) => {
-        const chosen = seededShuffle(exclusivePools[idx], rng).slice(0, 4);
+        const chosen = chosenSets[idx];
         return {
-          id: `${seed}:${rule.id}`,
-          difficulty: rule.difficulty,
+          id: `${seed}:${difficulty}:${rule.id}:${idx}`,
+          difficulty: SLOT_ORDER[idx],
           titlePl: rule.titlePl,
           titleEn: rule.titleEn,
           players: [
@@ -1128,9 +1398,15 @@ export function generateUnlimitedConnectionsPuzzle(
     }
   }
 
-  // Deterministic curated fallback if random combination hits retry cap
-  const fallbackIdx = Math.floor(rng() * CURATED_CONNECTIONS_PUZZLES.length);
-  return CURATED_CONNECTIONS_PUZZLES[fallbackIdx];
+  // Deterministic curated fallback matching active difficulty
+  const fallbackPool =
+    difficulty === 'easy'
+      ? EASY_CURATED_INDICES.map((i) => CURATED_CONNECTIONS_PUZZLES[i])
+      : difficulty === 'hard'
+        ? HARD_CURATED_INDICES.map((i) => CURATED_CONNECTIONS_PUZZLES[i])
+        : CURATED_CONNECTIONS_PUZZLES;
+  const fallbackIdx = Math.floor(rng() * fallbackPool.length);
+  return fallbackPool[fallbackIdx] ?? CURATED_CONNECTIONS_PUZZLES[0];
 }
 
 /**

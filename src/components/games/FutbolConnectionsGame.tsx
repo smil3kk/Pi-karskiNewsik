@@ -3,12 +3,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Heart,
-  Infinity as InfinityIcon,
   RotateCcw,
-  Share2,
   Shuffle,
   Sparkles,
-  Trophy,
 } from 'lucide-react';
 import type { Language } from '../../types/portal';
 import {
@@ -31,13 +28,18 @@ import {
 } from '../../data/gamesPlayers';
 import {
   ConfettiBurst,
+  DifficultySelector,
+  GameArena,
   PlayerAvatar,
+  ShareResultBar,
   type PlayerAvatarPlayer,
 } from './ui';
 import {
+  getPlayerPrimarySurname,
   readGameDifficulty,
   recordGameCompletion,
   shareGameResult,
+  writeGameDifficulty,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
@@ -61,10 +63,11 @@ interface PersistedDailyConnectionsState {
   livesLeft: number;
   guessEmojiRows: string[];
   submittedCombos: string[];
+  easyHintUsed: boolean;
   recordedCompletion: boolean;
 }
 
-const DAILY_CONNECTIONS_STORAGE_KEY = 'vg_games_connections_daily_v2';
+const DAILY_CONNECTIONS_STORAGE_KEY = 'vg_games_connections_daily_v3';
 
 function getConnectionsMaxLives(difficulty: GameDifficulty): number {
   if (difficulty === 'easy') return 6;
@@ -76,7 +79,7 @@ function getDailyConnectionsKey(difficulty: GameDifficulty): string {
   return `${DAILY_CONNECTIONS_STORAGE_KEY}_${difficulty}`;
 }
 
-// Precomputed normalized-name lookup for crisp ESPN portraits & club-tinted kits on every Connections tile
+// Precomputed normalized-name lookup for crisp real cutout portraits on every Connections tile
 const CONNECTIONS_PLAYER_LOOKUP: Map<string, GamePlayer> = (() => {
   const map = new Map<string, GamePlayer>();
   for (const player of GAMES_PLAYERS) {
@@ -102,30 +105,30 @@ const METALLIC_BANNER_CLASSES: Record<
   { card: string; chip: string; glow: string }
 > = {
   yellow: {
-    card: 'bg-gradient-to-br from-[#FDE047]/30 via-[#F59E0B]/22 to-[#B45309]/18 dark:from-[#F59E0B]/32 dark:via-[#D97706]/24 dark:to-[#451A03]/75 border-[#FBBF24]/55 text-[#78350F] dark:text-[#FEF08A] shadow-[0_12px_30px_-14px_rgba(245,158,11,0.65),inset_0_1px_0_rgba(255,255,255,0.35)]',
-    chip: 'bg-white/45 dark:bg-black/35 border-[#F59E0B]/35 text-[#78350F] dark:text-[#FEF3C7]',
+    card: 'bg-gradient-to-br from-[#FDE047]/30 via-[#F59E0B]/22 to-[#B45309]/18 dark:from-[#F59E0B]/32 dark:via-[#D97706]/24 dark:to-[#451A03]/80 border-[#FBBF24]/55 text-[#78350F] dark:text-[#FEF08A] shadow-[0_12px_30px_-14px_rgba(245,158,11,0.65),inset_0_1px_0_rgba(255,255,255,0.35)]',
+    chip: 'bg-white/55 dark:bg-slate-950/45 border-[#F59E0B]/35 text-[#78350F] dark:text-[#FEF3C7]',
     glow: 'from-amber-300/35 via-yellow-200/10 to-transparent',
   },
   green: {
-    card: 'bg-gradient-to-br from-[#4ADE80]/28 via-[#10B981]/22 to-[#047857]/18 dark:from-[#10B981]/32 dark:via-[#059669]/24 dark:to-[#022C22]/75 border-[#34D399]/55 text-[#065F46] dark:text-[#A7F3D0] shadow-[0_12px_30px_-14px_rgba(16,185,129,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
-    chip: 'bg-white/45 dark:bg-black/35 border-[#10B981]/35 text-[#065F46] dark:text-[#D1FAE5]',
+    card: 'bg-gradient-to-br from-[#4ADE80]/28 via-[#10B981]/22 to-[#047857]/18 dark:from-[#10B981]/32 dark:via-[#059669]/24 dark:to-[#022C22]/80 border-[#34D399]/55 text-[#065F46] dark:text-[#A7F3D0] shadow-[0_12px_30px_-14px_rgba(16,185,129,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/55 dark:bg-slate-950/45 border-[#10B981]/35 text-[#065F46] dark:text-[#D1FAE5]',
     glow: 'from-emerald-300/35 via-teal-200/10 to-transparent',
   },
   blue: {
-    card: 'bg-gradient-to-br from-[#60A5FA]/28 via-[#0A84FF]/22 to-[#1D4ED8]/18 dark:from-[#0A84FF]/34 dark:via-[#2563EB]/24 dark:to-[#0C1D42]/80 border-[#60A5FA]/55 text-[#1E3A8A] dark:text-[#BAE6FD] shadow-[0_12px_30px_-14px_rgba(10,132,255,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
-    chip: 'bg-white/45 dark:bg-black/35 border-[#38BDF8]/35 text-[#1E3A8A] dark:text-[#E0F2FE]',
+    card: 'bg-gradient-to-br from-[#60A5FA]/28 via-[#0A84FF]/22 to-[#1D4ED8]/18 dark:from-[#0A84FF]/34 dark:via-[#2563EB]/24 dark:to-[#0C1D42]/85 border-[#60A5FA]/55 text-[#1E3A8A] dark:text-[#BAE6FD] shadow-[0_12px_30px_-14px_rgba(10,132,255,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/55 dark:bg-slate-950/45 border-[#38BDF8]/35 text-[#1E3A8A] dark:text-[#E0F2FE]',
     glow: 'from-sky-300/35 via-blue-200/10 to-transparent',
   },
   purple: {
-    card: 'bg-gradient-to-br from-[#D8B4FE]/30 via-[#A855F7]/22 to-[#6B21A8]/18 dark:from-[#A855F7]/34 dark:via-[#9333EA]/24 dark:to-[#2E1065]/80 border-[#C084FC]/55 text-[#581C87] dark:text-[#F3E8FF] shadow-[0_12px_30px_-14px_rgba(168,85,247,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
-    chip: 'bg-white/45 dark:bg-black/35 border-[#C084FC]/35 text-[#581C87] dark:text-[#F3E8FF]',
+    card: 'bg-gradient-to-br from-[#D8B4FE]/30 via-[#A855F7]/22 to-[#6B21A8]/18 dark:from-[#A855F7]/34 dark:via-[#9333EA]/24 dark:to-[#2E1065]/85 border-[#C084FC]/55 text-[#581C87] dark:text-[#F3E8FF] shadow-[0_12px_30px_-14px_rgba(168,85,247,0.65),inset_0_1px_0_rgba(255,255,255,0.32)]',
+    chip: 'bg-white/55 dark:bg-slate-950/45 border-[#C084FC]/35 text-[#581C87] dark:text-[#F3E8FF]',
     glow: 'from-fuchsia-300/35 via-purple-200/10 to-transparent',
   },
 };
 
-function createUnlimitedSeed(): string {
+function createUnlimitedSeed(difficulty: GameDifficulty): string {
   const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
-  return `unlimited:${Date.now().toString(36)}:${rand}:connections`;
+  return `unlimited:${Date.now().toString(36)}:${rand}:connections:${difficulty}`;
 }
 
 function getComboKey(names: readonly string[]): string {
@@ -133,32 +136,34 @@ function getComboKey(names: readonly string[]): string {
 }
 
 /**
- * Splits a footballer's full name into an optional small first-name line and
- * a crisp primary surname line so all 4 tiles fit legibly on 375px iPhones.
+ * Formats a crisp, zero-clipping surname for 375px 4×4 tiles, automatically
+ * adding a compact first-name initial when two players in the same puzzle share a surname.
  */
-function splitTileDisplayName(fullName: string): { top: string | null; main: string } {
+function formatTileLabel(
+  fullName: string,
+  duplicateSurnames: ReadonlySet<string>
+): { firstName: string | null; displaySurname: string } {
   const trimmed = fullName.trim();
-  const parts = trimmed.split(/\s+/);
-  if (parts.length <= 1) {
-    return { top: null, main: trimmed };
+  const primary = getPlayerPrimarySurname(trimmed) || trimmed;
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  const normSurname = primary.toLowerCase();
+
+  if (parts.length <= 1 || primary.toLowerCase() === trimmed.toLowerCase()) {
+    return { firstName: null, displaySurname: primary };
   }
-  if (parts.length === 2) {
-    if (parts[1] === 'Jr.' || parts[1] === 'Júnior') {
-      return { top: null, main: trimmed };
-    }
-    return { top: parts[0], main: parts[1] };
-  }
-  const secondLast = parts[parts.length - 2].toLowerCase();
-  const particles = new Set(['van', 'de', 'di', 'del', 'da', 'dos', 'la', 'le', 'mac', 'ter', 'el', 'al']);
-  if (particles.has(secondLast)) {
+
+  const first = parts[0];
+  if (duplicateSurnames.has(normSurname)) {
+    const firstInitial = Array.from(first)[0] ?? '';
     return {
-      top: parts.slice(0, parts.length - 2).join(' '),
-      main: `${parts[parts.length - 2]} ${parts[parts.length - 1]}`,
+      firstName: first,
+      displaySurname: firstInitial ? `${firstInitial}. ${primary}` : trimmed,
     };
   }
+
   return {
-    top: parts.slice(0, parts.length - 1).join(' '),
-    main: parts[parts.length - 1],
+    firstName: first,
+    displaySurname: primary,
   };
 }
 
@@ -191,6 +196,7 @@ function readPersistedDailyConnections(
     submittedCombos: Array.isArray(raw.submittedCombos)
       ? raw.submittedCombos.filter((k): k is string => typeof k === 'string')
       : [],
+    easyHintUsed: Boolean(raw.easyHintUsed),
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
 }
@@ -199,14 +205,19 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   lang,
   todayKey,
   difficulty: difficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
 }: FutbolConnectionsGameProps) {
-  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
+  const [localDifficulty, setLocalDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
+  const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
   const maxLives = getConnectionsMaxLives(difficulty);
+
   const [mode, setMode] = useState<ConnectionsMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>
-    createUnlimitedSeed()
+    createUnlimitedSeed(difficulty)
   );
 
   const dailyPuzzle = useMemo(
@@ -242,10 +253,12 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   const [submittedCombos, setSubmittedCombos] = useState<string[]>(
     () => initialDaily?.submittedCombos ?? []
   );
+  const [easyHintUsed, setEasyHintUsed] = useState<boolean>(
+    () => initialDaily?.easyHintUsed ?? false
+  );
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
-  const [easyHintUsed, setEasyHintUsed] = useState<boolean>(false);
 
   const [tileOrder, setTileOrder] = useState<string[]>(() =>
     getInitialShuffledTiles(activePuzzle, activeSeed)
@@ -260,7 +273,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     tone: 'amber' | 'rose';
   } | null>(null);
 
-  // Reset if Warsaw date OR difficulty changes while mounted
+  // Cleanly reset board & progress whenever Europe/Warsaw date or difficulty changes while mounted
   const activeStateKey = `${todayKey}:${difficulty}`;
   const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
   useEffect(() => {
@@ -269,30 +282,58 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       setSelectedPlayers([]);
       setInlineHint(null);
       setShakeState(null);
-      setEasyHintUsed(false);
       if (mode === 'daily') {
-        const nextDaily = getDailyConnectionsPuzzle(todayKey);
+        const nextDaily = getDailyConnectionsPuzzle(todayKey, difficulty);
         const saved = readPersistedDailyConnections(todayKey, nextDaily.id, difficulty);
         setSolvedGroupIds(saved?.solvedGroupIds ?? []);
         setLivesLeft(saved?.livesLeft ?? nextMaxLives);
         setGuessEmojiRows(saved?.guessEmojiRows ?? []);
         setSubmittedCombos(saved?.submittedCombos ?? []);
+        setEasyHintUsed(saved?.easyHintUsed ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setTileOrder(getInitialShuffledTiles(nextDaily, `${todayKey}:connections`));
+        setTileOrder(
+          getInitialShuffledTiles(nextDaily, `${todayKey}:connections:${difficulty}`)
+        );
       } else {
-        const nextSeed = createUnlimitedSeed();
-        const nextUnlimited = generateUnlimitedConnectionsPuzzle(nextSeed);
+        const nextSeed = createUnlimitedSeed(difficulty);
+        const nextUnlimited = generateUnlimitedConnectionsPuzzle(nextSeed, difficulty);
         setUnlimitedSeed(nextSeed);
         setSolvedGroupIds([]);
         setLivesLeft(nextMaxLives);
         setGuessEmojiRows([]);
         setSubmittedCombos([]);
+        setEasyHintUsed(false);
         setRecordedCompletion(false);
         setTileOrder(getInitialShuffledTiles(nextUnlimited, nextSeed));
       }
       setLoadedStateKey(activeStateKey);
     }
   }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
+
+  const handleDifficultySelect = useCallback(
+    (next: GameDifficulty) => {
+      setLocalDifficulty(next);
+      writeGameDifficulty(next);
+      onDifficultyChange?.(next);
+    },
+    [onDifficultyChange]
+  );
+
+  // Detect any shared primary surnames within the active 16-player puzzle for unambiguous labels
+  const duplicateSurnames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const group of activePuzzle.groups) {
+      for (const name of group.players) {
+        const s = (getPlayerPrimarySurname(name) || name).toLowerCase();
+        counts.set(s, (counts.get(s) ?? 0) + 1);
+      }
+    }
+    const dups = new Set<string>();
+    for (const [k, v] of counts.entries()) {
+      if (v > 1) dups.add(k);
+    }
+    return dups;
+  }, [activePuzzle]);
 
   const solvedGroupIdSet = useMemo(
     () => new Set(solvedGroupIds),
@@ -334,7 +375,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     [tileOrder, solvedPlayerSet]
   );
 
-  // Persist Daily progress & record completion in gamesEngine on finish (guarded by loadedStateKey)
+  // Persist Daily progress & record completion in gamesEngine on finish
   useEffect(() => {
     if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
@@ -358,6 +399,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       livesLeft,
       guessEmojiRows,
       submittedCombos,
+      easyHintUsed,
       recordedCompletion: nextRecorded,
     } satisfies PersistedDailyConnectionsState);
   }, [
@@ -371,6 +413,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     livesLeft,
     guessEmojiRows,
     submittedCombos,
+    easyHintUsed,
     isGameOver,
     isWon,
     recordedCompletion,
@@ -385,7 +428,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
 
   useEffect(() => {
     if (!inlineHint) return;
-    const t = window.setTimeout(() => setInlineHint(null), 2600);
+    const t = window.setTimeout(() => setInlineHint(null), 2800);
     return () => window.clearTimeout(t);
   }, [inlineHint]);
 
@@ -466,7 +509,6 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
       return;
     }
 
-    // Wrong guess: deduct 1 life and gently shake selected tiles
     triggerHaptic(24);
     const nextLives = Math.max(0, livesLeft - 1);
     setLivesLeft((prev) => Math.max(0, prev - 1));
@@ -519,44 +561,10 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     onNotify?.(hintMsg, 'gold');
   }, [difficulty, easyHintUsed, isGameOver, unsolvedGroups, lang, onNotify]);
 
-  const handleSwitchMode = useCallback(
-    (nextMode: ConnectionsMode) => {
-      if (nextMode === mode) return;
-      triggerHaptic(10);
-      setSelectedPlayers([]);
-      setInlineHint(null);
-      setShakeState(null);
-      setEasyHintUsed(false);
-
-      if (nextMode === 'daily') {
-        const saved = readPersistedDailyConnections(todayKey, dailyPuzzle.id, difficulty);
-        setMode('daily');
-        setSolvedGroupIds(saved?.solvedGroupIds ?? []);
-        setLivesLeft(saved?.livesLeft ?? maxLives);
-        setGuessEmojiRows(saved?.guessEmojiRows ?? []);
-        setSubmittedCombos(saved?.submittedCombos ?? []);
-        setRecordedCompletion(saved?.recordedCompletion ?? false);
-        setTileOrder(getInitialShuffledTiles(dailyPuzzle, `${todayKey}:connections`));
-      } else {
-        const nextSeed = createUnlimitedSeed();
-        const nextPuzzle = generateUnlimitedConnectionsPuzzle(nextSeed);
-        setMode('unlimited');
-        setUnlimitedSeed(nextSeed);
-        setSolvedGroupIds([]);
-        setLivesLeft(maxLives);
-        setGuessEmojiRows([]);
-        setSubmittedCombos([]);
-        setRecordedCompletion(false);
-        setTileOrder(getInitialShuffledTiles(nextPuzzle, nextSeed));
-      }
-    },
-    [mode, todayKey, dailyPuzzle, difficulty, maxLives]
-  );
-
   const handleStartNewUnlimited = useCallback(() => {
     triggerHaptic(12);
-    const nextSeed = createUnlimitedSeed();
-    const nextPuzzle = generateUnlimitedConnectionsPuzzle(nextSeed);
+    const nextSeed = createUnlimitedSeed(difficulty);
+    const nextPuzzle = generateUnlimitedConnectionsPuzzle(nextSeed, difficulty);
     setMode('unlimited');
     setUnlimitedSeed(nextSeed);
     setSolvedGroupIds([]);
@@ -569,10 +577,36 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
     setShakeState(null);
     setEasyHintUsed(false);
     setTileOrder(getInitialShuffledTiles(nextPuzzle, nextSeed));
-  }, [maxLives]);
+  }, [difficulty, maxLives]);
+
+  const handleSwitchMode = useCallback(
+    (nextMode: ConnectionsMode) => {
+      triggerHaptic(10);
+      setSelectedPlayers([]);
+      setInlineHint(null);
+      setShakeState(null);
+
+      if (nextMode === 'daily') {
+        if (mode === 'daily') return;
+        const saved = readPersistedDailyConnections(todayKey, dailyPuzzle.id, difficulty);
+        setMode('daily');
+        setSolvedGroupIds(saved?.solvedGroupIds ?? []);
+        setLivesLeft(saved?.livesLeft ?? maxLives);
+        setGuessEmojiRows(saved?.guessEmojiRows ?? []);
+        setSubmittedCombos(saved?.submittedCombos ?? []);
+        setEasyHintUsed(saved?.easyHintUsed ?? false);
+        setRecordedCompletion(saved?.recordedCompletion ?? false);
+        setTileOrder(
+          getInitialShuffledTiles(dailyPuzzle, `${todayKey}:connections:${difficulty}`)
+        );
+      } else {
+        handleStartNewUnlimited();
+      }
+    },
+    [mode, todayKey, dailyPuzzle, difficulty, maxLives, handleStartNewUnlimited]
+  );
 
   const handleShare = useCallback(async () => {
-    triggerHaptic(10);
     const shareText = buildConnectionsShareText({
       mode,
       dateKey: todayKey,
@@ -592,43 +626,47 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
   }, [solvedGroupsInOrder, unsolvedGroups, isGameOver]);
 
   return (
-    <div className="space-y-5" data-testid="futbol-connections-game">
-      {/* Top Header & Daily / Unlimited Switcher */}
-      <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-              {lang === 'pl' ? 'Połączenia Piłkarskie (4×4)' : 'Football Connections (4×4)'}
-            </h1>
-            <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-              {mode === 'daily'
-                ? lang === 'pl'
-                  ? `Wyzwanie dnia · ${formatConnectionsDatePl(todayKey)} · Podziel 16 piłkarzy na 4 grupy`
-                  : `Daily challenge · ${formatConnectionsDatePl(todayKey)} · Group 16 footballers into 4 sets`
-                : lang === 'pl'
-                ? 'Tryb Nieskończony · generowana plansza bez nakładania grup'
-                : 'Unlimited Mode · disjoint generated board'}
-            </p>
-          </div>
+    <GameArena testId="futbol-connections-game">
+      {/* Victory Confetti Burst on 4/4 win */}
+      <ConfettiBurst active={isWon} />
 
+      {/* 1. UNIFIED CENTERED FUTBOL11 HEADER */}
+      <header className="max-w-[600px] mx-auto text-center space-y-3">
+        <div className="space-y-1">
+          <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight uppercase text-slate-900 dark:text-white leading-none">
+            {lang === 'pl' ? 'VELOGOAL POŁĄCZENIA' : 'VELOGOAL CONNECTIONS'}
+          </h1>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {mode === 'daily'
+              ? lang === 'pl'
+                ? `Wyzwanie dnia · ${formatConnectionsDatePl(todayKey)} · Podziel 16 piłkarzy na 4 grupy`
+                : `Daily challenge · ${formatConnectionsDatePl(todayKey)} · Group 16 footballers into 4 sets`
+              : lang === 'pl'
+                ? 'Tryb losowy · 4 rozłączne grupy bez nakładania'
+                : 'Random mode · 4 mutually exclusive groups'}
+          </p>
+        </div>
+
+        {/* Mode Pills + 3-Tier Difficulty Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
             role="group"
             aria-label={lang === 'pl' ? 'Tryb gry' : 'Game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto"
+            className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-[#0B1224]/90 border border-black/[0.08] dark:border-white/[0.12] shadow-inner"
           >
             <button
               type="button"
               data-testid="connections-mode-daily"
               onClick={() => handleSwitchMode('daily')}
               aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'daily'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.7)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Dzienny' : 'Daily'}</span>
+              <span aria-hidden="true">📅</span>
+              <span>{lang === 'pl' ? 'Dzień' : 'Daily'}</span>
             </button>
 
             <button
@@ -636,76 +674,66 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               data-testid="connections-mode-unlimited"
               onClick={() => handleSwitchMode('unlimited')}
               aria-pressed={mode === 'unlimited'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'unlimited'
-                  ? 'bg-[#0A84FF] text-white shadow-[0_4px_12px_-4px_rgba(10,132,255,0.7)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
+              <span aria-hidden="true">♾️</span>
+              <span>{lang === 'pl' ? 'Losuj' : 'Random'}</span>
             </button>
           </div>
+
+          <DifficultySelector
+            value={difficulty}
+            onChange={handleDifficultySelect}
+            lang={lang}
+            compact
+          />
         </div>
 
-        {/* Lives Bar & Difficulty Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex items-center gap-3">
-            <div
-              data-testid="connections-lives"
-              aria-label={
-                lang === 'pl'
-                  ? `Pozostałe szanse: ${livesLeft} z ${maxLives}`
-                  : `Lives remaining: ${livesLeft} of ${maxLives}`
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full apple-meta-tag"
-            >
-              <span className="text-[11px] font-bold text-[#515154] dark:text-[#A1A1AA] mr-0.5">
-                {lang === 'pl' ? 'Szanse:' : 'Lives:'}
-              </span>
-              {Array.from({ length: maxLives }, (_, idx) => {
-                const active = idx < livesLeft;
-                return (
-                  <Heart
-                    key={idx}
-                    className={`w-3.5 h-3.5 transition-all duration-300 ${
-                      active
-                        ? 'text-[#FF375F] fill-[#FF375F] scale-100'
-                        : 'text-[#86868B]/40 dark:text-white/20 scale-90'
-                    }`}
-                    aria-hidden="true"
-                  />
-                );
-              })}
-            </div>
-
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#30D158]/14 border border-[#30D158]/32 text-[#1D9A43] dark:text-[#30D158] text-xs font-bold font-mono-num">
-              {solvedGroupIds.length}/4
-            </span>
+        {/* Crisp Lives & Progress HUD */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <div
+            data-testid="connections-lives"
+            aria-label={
+              lang === 'pl'
+                ? `Pozostałe szanse: ${livesLeft} z ${maxLives}`
+                : `Lives remaining: ${livesLeft} of ${maxLives}`
+            }
+            className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border ${
+              livesLeft <= 1 && !isGameOver
+                ? 'bg-rose-500/15 border-rose-400/50 text-rose-700 dark:text-rose-300'
+                : 'bg-slate-900/[0.05] dark:bg-white/[0.07] border-slate-300/70 dark:border-white/[0.12] text-slate-800 dark:text-slate-100'
+            }`}
+          >
+            <span className="mr-0.5">{lang === 'pl' ? 'Szanse:' : 'Lives:'}</span>
+            {Array.from({ length: maxLives }, (_, idx) => {
+              const active = idx < livesLeft;
+              return (
+                <Heart
+                  key={idx}
+                  className={`w-3.5 h-3.5 transition-all duration-300 ${
+                    active
+                      ? 'text-rose-500 fill-rose-500 scale-100'
+                      : 'text-slate-400/40 dark:text-white/20 scale-90'
+                  }`}
+                  aria-hidden="true"
+                />
+              );
+            })}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {mode === 'unlimited' && (
-              <button
-                type="button"
-                data-testid="connections-new-unlimited-btn"
-                onClick={handleStartNewUnlimited}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
-              >
-                <Shuffle className="w-3.5 h-3.5 text-[#0A84FF]" aria-hidden="true" />
-                <span>{lang === 'pl' ? 'Nowa plansza' : 'New board'}</span>
-              </button>
-            )}
-          </div>
+          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold font-mono-num">
+            {lang === 'pl' ? 'Grupy:' : 'Groups:'} {solvedGroupIds.length}/4
+          </span>
         </div>
-      </section>
+      </header>
 
-      {/* Victory Confetti Burst on 4/4 win */}
-      <ConfettiBurst active={isWon} />
-
-      {/* Main 4×4 Board Stage */}
-      <section className="max-w-2xl mx-auto space-y-2.5">
-        {/* Solved (and End-of-Game Revealed) Metallic Group Banners with 4 Mini Portraits */}
+      {/* 2. MAIN 4×4 FUTBOL11 PORTRAIT BOARD (max-w-[600px] mx-auto) */}
+      <section className="max-w-[600px] mx-auto space-y-2.5">
+        {/* Solved (and End-of-Game Revealed) Metallic Group Banners with 4 Crisp Portraits */}
         <AnimatePresence initial={false}>
           {displayBanners.map(({ group, missed }) => {
             const meta = DIFFICULTY_META[group.difficulty];
@@ -718,11 +746,10 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                 data-testid={`connections-solved-banner-${group.difficulty}`}
-                className={`relative overflow-hidden rounded-[20px] border px-3.5 py-3.5 sm:px-4 sm:py-4 text-center space-y-2 ${
+                className={`relative overflow-hidden rounded-2xl border px-3.5 py-3.5 sm:px-4 sm:py-4 text-center space-y-2.5 ${
                   metallic.card
                 } ${missed ? 'opacity-85 border-dashed' : ''}`}
               >
-                {/* Metallic specular sheen */}
                 <span
                   aria-hidden="true"
                   className={`pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b ${metallic.glow}`}
@@ -734,7 +761,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
 
                 <div className="relative z-10 flex items-center justify-center gap-2 flex-wrap">
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${meta.pillClass}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase tracking-wider ${meta.pillClass}`}
                   >
                     <span aria-hidden="true">{meta.emoji}</span>
                     <span>{lang === 'pl' ? meta.labelPl : meta.labelEn}</span>
@@ -746,14 +773,16 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                   )}
                 </div>
 
-                <h2 className="relative z-10 font-display font-extrabold text-sm sm:text-base tracking-tight leading-snug">
+                <h2 className="relative z-10 font-display font-black text-sm sm:text-base tracking-tight leading-snug">
                   {lang === 'pl' ? group.titlePl : group.titleEn}
                 </h2>
 
-                {/* All 4 Mini Portraits inside the Metallic Solved Banner */}
                 <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
                   {group.players.map((playerName) => {
-                    const { main } = splitTileDisplayName(playerName);
+                    const { displaySurname } = formatTileLabel(
+                      playerName,
+                      duplicateSurnames
+                    );
                     return (
                       <div
                         key={playerName}
@@ -765,8 +794,8 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                           size="xs"
                           className="w-6 h-6 sm:w-7 sm:h-7 ring-1 ring-white/45 shrink-0"
                         />
-                        <span className="font-display font-bold text-[11px] sm:text-xs leading-tight truncate">
-                          {main}
+                        <span className="font-display font-extrabold text-[11px] sm:text-xs leading-tight truncate">
+                          {displaySurname}
                         </span>
                       </div>
                     );
@@ -777,7 +806,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
           })}
         </AnimatePresence>
 
-        {/* Remaining Unsolved 4-Column Portrait Tile Grid (crisp 375px mobile fit) */}
+        {/* Remaining Unsolved 4×4 Square Portrait Tiles (zero clipping at 375px!) */}
         {!isGameOver && remainingTiles.length > 0 && (
           <div
             data-testid="connections-tile-grid"
@@ -786,7 +815,10 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
             {remainingTiles.map((playerName) => {
               const isSelected = selectedPlayers.includes(playerName);
               const isShaking = Boolean(shakeState?.players.has(playerName));
-              const { top, main } = splitTileDisplayName(playerName);
+              const { firstName, displaySurname } = formatTileLabel(
+                playerName,
+                duplicateSurnames
+              );
               const avatarPlayer = resolveConnectionsPlayerAvatar(playerName);
 
               return (
@@ -794,46 +826,71 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                   key={playerName}
                   layout="position"
                   type="button"
+                  title={playerName}
                   data-testid={`connections-tile-${playerName}`}
                   onClick={() => handleToggleTile(playerName)}
                   aria-pressed={isSelected}
+                  aria-label={playerName}
                   animate={
                     isShaking
                       ? { x: [0, -6, 6, -4, 4, -2, 2, 0] }
                       : { x: 0 }
                   }
                   transition={{ duration: 0.42, ease: 'easeInOut' }}
-                  className={`min-h-[82px] sm:min-h-[96px] px-1 py-2 sm:px-2 sm:py-2.5 rounded-[14px] sm:rounded-[16px] flex flex-col items-center justify-center gap-1 sm:gap-1.5 text-center select-none transition-colors cursor-pointer active:scale-[0.96] focus-visible:outline-[#0A84FF] ${
+                  className={`group relative aspect-square rounded-2xl overflow-hidden border-2 select-none transition-all cursor-pointer active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                     isShaking
-                      ? 'bg-[#FF375F]/20 border border-[#FF375F]/60 text-[#D70039] dark:text-[#FF8DA1]'
+                      ? 'border-rose-400 ring-2 ring-rose-500/60 shadow-[0_0_24px_-6px_rgba(244,63,94,0.85)]'
                       : isSelected
-                      ? 'bg-[#0A84FF] border border-[#5AC8FA]/70 text-white shadow-[0_10px_24px_-10px_rgba(10,132,255,0.85),inset_0_1px_0_rgba(255,255,255,0.3)]'
-                      : 'glass-card hover:border-black/20 dark:hover:border-white/22 text-[#1D1D1F] dark:text-[#F5F5F7]'
+                        ? 'border-cyan-300 ring-2 ring-cyan-400/75 shadow-[0_12px_28px_-8px_rgba(34,211,238,0.9)] -translate-y-0.5'
+                        : 'border-slate-300/60 dark:border-white/15 hover:border-cyan-400/60 shadow-[0_8px_22px_-12px_rgba(2,8,23,0.7)]'
                   }`}
                 >
+                  {/* Full edge-to-edge studio cutout portrait */}
                   <PlayerAvatar
                     player={avatarPlayer}
-                    size="xs"
-                    className={
-                      isSelected
-                        ? 'ring-2 ring-white/85 shadow-md'
-                        : 'ring-1 ring-black/10 dark:ring-white/18'
-                    }
+                    variant="square-card"
+                    className="absolute inset-0"
                   />
-                  <div className="w-full min-w-0 flex flex-col items-center">
-                    {top && (
-                      <span
-                        className={`hidden sm:block text-[10px] font-medium leading-tight max-w-full truncate ${
-                          isSelected
-                            ? 'text-white/80'
-                            : 'text-[#6E6E73] dark:text-[#A1A1AA]'
-                        }`}
-                      >
-                        {top}
+
+                  {/* Selected / Shake overlay tint */}
+                  {isSelected && !isShaking && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-cyan-400/18"
+                    />
+                  )}
+                  {isShaking && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-rose-500/28"
+                    />
+                  )}
+
+                  {/* Selected Check Pill */}
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 z-20 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-cyan-400 text-slate-950 flex items-center justify-center shadow-md"
+                    >
+                      <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={3} />
+                    </span>
+                  )}
+
+                  {/* Crisp High-Contrast Bottom Nameplate (zero text clipping on 375px phones) */}
+                  <div
+                    className={`absolute inset-x-0 bottom-0 z-10 px-1 pt-5 pb-1.5 sm:px-1.5 sm:pt-6 sm:pb-2 text-center transition-colors ${
+                      isSelected
+                        ? 'bg-gradient-to-t from-cyan-950/95 via-slate-950/85 to-transparent'
+                        : 'bg-gradient-to-t from-slate-950/95 via-slate-950/78 to-transparent'
+                    }`}
+                  >
+                    {firstName && !duplicateSurnames.has((getPlayerPrimarySurname(playerName) || playerName).toLowerCase()) && (
+                      <span className="hidden sm:block text-[9.5px] font-semibold text-slate-300/90 leading-none truncate">
+                        {firstName}
                       </span>
                     )}
-                    <span className="font-display font-extrabold text-[10.5px] sm:text-[13px] leading-[1.12] break-words w-full line-clamp-2 px-0.5">
-                      {main}
+                    <span className="block font-display font-black text-[10px] sm:text-xs leading-[1.12] tracking-tight text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] break-words line-clamp-2">
+                      {displaySurname}
                     </span>
                   </div>
                 </motion.button>
@@ -853,8 +910,8 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               data-testid="connections-inline-hint"
               className={`rounded-2xl px-4 py-2.5 text-center text-xs sm:text-sm font-bold border ${
                 inlineHint.tone === 'amber'
-                  ? 'bg-[#FFB340]/16 border-[#FFB340]/40 text-[#92400E] dark:text-[#FFD685]'
-                  : 'bg-[#FF375F]/14 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF8DA1]'
+                  ? 'bg-amber-400/18 border-amber-400/50 text-amber-900 dark:text-amber-200'
+                  : 'bg-rose-500/16 border-rose-400/45 text-rose-700 dark:text-rose-200'
               }`}
             >
               {inlineHint.tone === 'amber' && (
@@ -868,16 +925,16 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
           )}
         </AnimatePresence>
 
-        {/* Action Controls Bar: Pomieszaj · Odznacz · Sprawdź (X/4) */}
+        {/* Action Controls Bar: Pomieszaj · Odznacz · (Easy Hint) · Sprawdź (X/4) */}
         {!isGameOver && (
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             <button
               type="button"
               data-testid="connections-shuffle-btn"
               onClick={handleShuffle}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.12] text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-slate-900/[0.06] hover:bg-slate-900/[0.11] dark:bg-white/10 dark:hover:bg-white/15 border border-slate-300/70 dark:border-white/15 text-xs sm:text-sm font-bold text-slate-800 dark:text-white transition-all active:scale-[0.97] cursor-pointer"
             >
-              <Shuffle className="w-4 h-4" aria-hidden="true" />
+              <Shuffle className="w-4 h-4 text-cyan-500 dark:text-cyan-400" aria-hidden="true" />
               <span>{lang === 'pl' ? 'Pomieszaj' : 'Shuffle'}</span>
             </button>
 
@@ -886,7 +943,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               data-testid="connections-deselect-btn"
               disabled={selectedPlayers.length === 0}
               onClick={handleDeselectAll}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.12] disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-slate-900/[0.06] hover:bg-slate-900/[0.11] dark:bg-white/10 dark:hover:bg-white/15 border border-slate-300/70 dark:border-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-slate-800 dark:text-white transition-all active:scale-[0.97] cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               <span>{lang === 'pl' ? 'Odznacz' : 'Deselect'}</span>
@@ -898,7 +955,7 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                 data-testid="connections-easy-hint-btn"
                 disabled={easyHintUsed || unsolvedGroups.length === 0}
                 onClick={handleUseEasyHint}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#FFB340]/16 hover:bg-[#FFB340]/26 border border-[#FFB340]/40 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[#92400E] dark:text-[#FFD685] transition-all active:scale-[0.97] cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-amber-400/35 disabled:text-amber-900/60 dark:disabled:text-amber-200/60 disabled:cursor-not-allowed text-slate-950 text-xs sm:text-sm font-black shadow-[0_8px_22px_-8px_rgba(251,191,36,0.85)] transition-all active:scale-[0.97] cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
                 <span>
@@ -907,8 +964,8 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
                       ? 'Podpowiedź użyta'
                       : 'Hint used'
                     : lang === 'pl'
-                    ? 'Podpowiedź grupy (1)'
-                    : 'Group hint (1)'}
+                      ? 'Podpowiedź grupy (1)'
+                      : 'Group hint (1)'}
                 </span>
               </button>
             )}
@@ -918,9 +975,9 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
               data-testid="connections-submit-btn"
               disabled={selectedPlayers.length !== 4}
               onClick={handleSubmit}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)] transition-all active:scale-[0.97] cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 text-xs sm:text-sm font-black shadow-[0_8px_22px_-8px_rgba(34,211,238,0.85)] transition-all active:scale-[0.97] cursor-pointer"
             >
-              <Check className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
+              <Check className="w-4 h-4" strokeWidth={2.8} aria-hidden="true" />
               <span className="font-mono-num">
                 {lang === 'pl'
                   ? `Sprawdź (${selectedPlayers.length}/4)`
@@ -931,100 +988,60 @@ export const FutbolConnectionsGame = memo(function FutbolConnectionsGame({
         )}
       </section>
 
-      {/* End-of-Game Summary & Viral Emoji Share Card */}
+      {/* 3. END-OF-GAME SUMMARY & SHARE RESULT BAR */}
       {isGameOver && (
-        <section
-          data-testid="connections-summary-card"
-          className="max-w-2xl mx-auto glass-card rounded-[24px] p-5 sm:p-6 space-y-4 relative overflow-hidden"
-        >
-          <div
-            className={`pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full blur-3xl ${
-              isWon ? 'bg-[#30D158]/18' : 'bg-[#BF5AF2]/18'
-            }`}
-            aria-hidden="true"
-          />
-
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
-                  isWon
-                    ? 'bg-[#30D158]/16 border-[#30D158]/35 text-[#1D9A43] dark:text-[#30D158]'
-                    : 'bg-[#FF375F]/14 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
-                }`}
-              >
-                {isWon ? (
-                  <>
-                    <Check className="w-3 h-3" strokeWidth={2.8} aria-hidden="true" />
-                    <span>
-                      {livesLeft === maxLives
-                        ? lang === 'pl'
-                          ? 'Bezbłędnie!'
-                          : 'Flawless!'
-                        : lang === 'pl'
-                        ? 'Ukończono!'
-                        : 'Solved!'}
-                    </span>
-                  </>
-                ) : (
-                  <span>{lang === 'pl' ? 'Koniec szans' : 'Out of lives'}</span>
-                )}
-              </span>
-
-              <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {lang === 'pl'
-                  ? `Grupy: ${solvedGroupIds.length}/4`
-                  : `Groups: ${solvedGroupIds.length}/4`}
-              </h2>
-
-              <p className="text-xs sm:text-sm text-[#515154] dark:text-[#A1A1AA]">
-                {lang === 'pl'
-                  ? `Liczba prób: ${guessEmojiRows.length} · Zachowane szanse: ${livesLeft}/${maxLives}`
-                  : `Attempts: ${guessEmojiRows.length} · Lives left: ${livesLeft}/${maxLives}`}
-              </p>
+        <div className="max-w-[600px] mx-auto space-y-3">
+          {guessEmojiRows.length > 0 && (
+            <div
+              aria-label={lang === 'pl' ? 'Historia prób' : 'Attempt history'}
+              className="flex flex-col items-center justify-center px-4 py-3 rounded-2xl bg-slate-900/[0.04] dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 font-mono text-sm sm:text-base leading-snug tracking-widest"
+            >
+              {guessEmojiRows.map((row, idx) => (
+                <div key={idx}>{row}</div>
+              ))}
             </div>
+          )}
 
-            {/* Attempt History Emoji Preview */}
-            {guessEmojiRows.length > 0 && (
-              <div
-                aria-label={lang === 'pl' ? 'Historia prób' : 'Attempt history'}
-                className="px-3.5 py-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] font-mono text-sm leading-snug tracking-widest self-start sm:self-center shrink-0"
-              >
-                {guessEmojiRows.map((row, idx) => (
-                  <div key={idx}>{row}</div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="connections-share-btn"
-              onClick={() => void handleShare()}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[#0A84FF] hover:bg-[#0071E3] dark:hover:bg-[#2997FF] text-white text-xs sm:text-sm font-semibold shadow-[0_8px_22px_-8px_rgba(10,132,255,0.75)] transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Share2 className="w-4 h-4" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="connections-play-unlimited-btn"
-              onClick={handleStartNewUnlimited}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Shuffle className="w-4 h-4 text-[#0A84FF]" aria-hidden="true" />
-              <span>
-                {lang === 'pl'
-                  ? 'Zagraj losową planszę (Nieskończony)'
-                  : 'Play random board (Unlimited)'}
-              </span>
-            </button>
-          </div>
-        </section>
+          <ShareResultBar
+            lang={lang}
+            testId="connections-summary-card"
+            shareTestId="connections-share-btn"
+            playAgainTestId="connections-play-unlimited-btn"
+            isVictory={isWon}
+            badgeLabel={
+              isWon
+                ? livesLeft === maxLives
+                  ? lang === 'pl'
+                    ? 'Bezbłędnie!'
+                    : 'Flawless!'
+                  : lang === 'pl'
+                    ? 'Ukończono!'
+                    : 'Solved!'
+                : lang === 'pl'
+                  ? 'Koniec szans'
+                  : 'Out of lives'
+            }
+            headline={
+              lang === 'pl'
+                ? `Grupy: ${solvedGroupIds.length}/4`
+                : `Groups: ${solvedGroupIds.length}/4`
+            }
+            subtitle={
+              lang === 'pl'
+                ? `Liczba prób: ${guessEmojiRows.length} · Zachowane szanse: ${livesLeft}/${maxLives}`
+                : `Attempts: ${guessEmojiRows.length} · Lives left: ${livesLeft}/${maxLives}`
+            }
+            onShare={handleShare}
+            onPlayAgain={handleStartNewUnlimited}
+            playAgainLabel={
+              lang === 'pl'
+                ? 'Nowa losowa plansza'
+                : 'Play random board'
+            }
+          />
+        </div>
       )}
-    </div>
+    </GameArena>
   );
 });
 
