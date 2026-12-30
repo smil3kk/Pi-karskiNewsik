@@ -20,6 +20,12 @@ import { resolveClubAccentHex } from '../../../utils/clubColors';
  */
 export const FAILED_ASSET_URLS = new Set<string>();
 
+/**
+ * In-memory registry of image URLs that already finished loading in this session.
+ * Prevents opacity-0 flicker on re-renders or component remounts.
+ */
+export const LOADED_ASSET_URLS = new Set<string>();
+
 export function hasAssetUrlFailed(url?: string | null): boolean {
   return Boolean(url && FAILED_ASSET_URLS.has(url));
 }
@@ -27,6 +33,17 @@ export function hasAssetUrlFailed(url?: string | null): boolean {
 export function markAssetUrlFailed(url?: string | null): void {
   if (url) {
     FAILED_ASSET_URLS.add(url);
+    LOADED_ASSET_URLS.delete(url);
+  }
+}
+
+export function hasAssetUrlLoaded(url?: string | null): boolean {
+  return Boolean(url && LOADED_ASSET_URLS.has(url));
+}
+
+export function markAssetUrlLoaded(url?: string | null): void {
+  if (url) {
+    LOADED_ASSET_URLS.add(url);
   }
 }
 
@@ -145,12 +162,23 @@ const DARK_GAME_CLUB_IDS = new Set([
 
 function normalizeClubLookupKey(clubId: string): string {
   return clubId
+    .replace(/[łŁ]/g, 'l')
+    .replace(/[øØ]/g, 'o')
+    .replace(/[đĐ]/g, 'd')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+const CLUB_BY_NORM_NAME = new Map<string, (typeof CLUB_METADATA)[string]>();
+for (const entry of Object.values(CLUB_METADATA)) {
+  const normName = normalizeClubLookupKey(entry.name);
+  if (normName && !CLUB_BY_NORM_NAME.has(normName)) {
+    CLUB_BY_NORM_NAME.set(normName, entry);
+  }
 }
 
 /**
@@ -169,7 +197,8 @@ export function resolveGameClubVisual(
   const meta =
     CLUB_METADATA[rawId] ??
     CLUB_METADATA[underscoreKey] ??
-    CLUB_METADATA[hyphenKey];
+    CLUB_METADATA[hyphenKey] ??
+    CLUB_BY_NORM_NAME.get(underscoreKey);
 
   const basicMeta =
     GAME_CLUBS[rawId] ??

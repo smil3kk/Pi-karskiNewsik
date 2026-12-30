@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { GamePlayerNationality, GamePlayerPosition } from '../../../data/gamesPlayers';
 import {
   isTransparentCutoutPhotoUrl,
@@ -11,8 +11,10 @@ import {
   getPlayerHeadshotUrl,
   getPlayerInitials,
   hasAssetUrlFailed,
+  hasAssetUrlLoaded,
   isHexColorLight,
   markAssetUrlFailed,
+  markAssetUrlLoaded,
   resolveGameClubVisual,
 } from './visualAssets';
 
@@ -120,6 +122,29 @@ function writeWikiPhotoCacheEntry(cacheKey: string, url: string | null): void {
   } satisfies WikiPhotoCachePayload);
 }
 
+async function queryWikiSummaryThumb(lang: 'en' | 'pl', playerName: string): Promise<string | null> {
+  const slug = encodeURIComponent(playerName.trim().replace(/\s+/g, '_'));
+  const res = await fetch(
+    `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${slug}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    type?: string;
+    thumbnail?: { source?: string };
+  };
+  const rawUrl = data?.thumbnail?.source?.split('?')[0] ?? null;
+  if (
+    !rawUrl ||
+    data?.type === 'disambiguation' ||
+    !rawUrl.startsWith('https://') ||
+    BAD_WIKI_THUMB_RE.test(rawUrl)
+  ) {
+    return null;
+  }
+  return rawUrl;
+}
+
 function fetchWikiSummaryPhotoCached(cacheKey: string, playerName: string): Promise<string | null> {
   const cache = getWikiPhotoCache();
   if (cacheKey in cache) {
@@ -131,31 +156,14 @@ function fetchWikiSummaryPhotoCached(cacheKey: string, playerName: string): Prom
   const task = (async () => {
     try {
       if (typeof fetch !== 'function') return null;
-      const slug = encodeURIComponent(playerName.trim().replace(/\s+/g, '_'));
-      const res = await fetch(
-        `https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (!res.ok) {
-        writeWikiPhotoCacheEntry(cacheKey, null);
-        return null;
+      const enUrl = await queryWikiSummaryThumb('en', playerName);
+      if (enUrl) {
+        writeWikiPhotoCacheEntry(cacheKey, enUrl);
+        return enUrl;
       }
-      const data = (await res.json()) as {
-        type?: string;
-        thumbnail?: { source?: string };
-      };
-      const rawUrl = data?.thumbnail?.source?.split('?')[0] ?? null;
-      if (
-        !rawUrl ||
-        data?.type === 'disambiguation' ||
-        !rawUrl.startsWith('https://') ||
-        BAD_WIKI_THUMB_RE.test(rawUrl)
-      ) {
-        writeWikiPhotoCacheEntry(cacheKey, null);
-        return null;
-      }
-      writeWikiPhotoCacheEntry(cacheKey, rawUrl);
-      return rawUrl;
+      const plUrl = await queryWikiSummaryThumb('pl', playerName);
+      writeWikiPhotoCacheEntry(cacheKey, plUrl);
+      return plUrl;
     } catch {
       return null;
     } finally {
@@ -172,9 +180,10 @@ function fetchWikiSummaryPhotoCached(cacheKey: string, playerName: string): Prom
  * Priority order:
  *  1. Verified baked-in photo map `PLAYER_PHOTOS_MAP[player.id]` (or `player.photoUrl`)
  *  2. Verified ESPN headshot (`player.espnId`)
- *  3. Lazy on-demand CORS fetch from Wikipedia REST Summary API cached in `safeStorage.ts` (`vg_wiki_photos_v1`)
- *  4. Premium club-colored football kit SVG fallback ONLY if zero photo exists anywhere.
- * Transparent cutouts (`strCutout` / ESPN) receive `object-cover object-top scale-105` + radial collector spotlight.
+ *  3. Lazy on-demand CORS fetch from EN/PL Wikipedia REST Summary API cached in `safeStorage.ts` (`vg_wiki_photos_v1`)
+ *  4. Premium club-colored football kit SVG fallback while loading or if zero photo exists anywhere.
+ * Transparent cutouts (`strCutout` / ESPN) receive `object-cover object-top scale-105` + radial collector spotlight,
+ * and every image smoothly fades (`opacity-0` -> `opacity-100`) on load with zero broken-image icons.
  */
 export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   player,
@@ -262,6 +271,21 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
         : wikiFallbackUrl && !wikiFailed
           ? wikiFallbackUrl
           : null;
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [imgLoaded, setImgLoaded] = useState<boolean>(() =>
+    hasAssetUrlLoaded(activeUrl)
+  );
+
+  useEffect(() => {
+    const alreadyLoaded =
+      hasAssetUrlLoaded(activeUrl) ||
+      Boolean(imgRef.current?.complete && imgRef.current.naturalWidth > 0);
+    if (alreadyLoaded && activeUrl) {
+      markAssetUrlLoaded(activeUrl);
+    }
+    setImgLoaded(alreadyLoaded);
+  }, [activeUrl]);
 
   const sizeClass = isSquareCard ? 'w-full h-full' : SIZE_CLASSES[size];
   const dim = isSquareCard ? 240 : PIXEL_DIMS[size];
@@ -355,6 +379,90 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     ? '#94A3B8'
     : clubVisual?.secondaryColor ?? (isHexColorLight(primaryColor) ? '#0F172A' : '#FFFFFF');
 
+  const initials = getPlayerInitials(player?.name);
+  const lightKit = isHexColorLight(primaryColor);
+  const textColor = lightKit ? '#0F172A' : '#FFFFFF';
+  const kitBgId = `kit-bg-${uid}`;
+  const sheenId = `kit-sheen-${uid}`;
+
+  const renderKitSvg = (suffix = '') => (
+    <svg
+      viewBox="0 0 64 64"
+      width={dim}
+      height={dim}
+      className="w-full h-full block"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={`${kitBgId}${suffix}`} cx="50%" cy="22%" r="78%">
+          <stop offset="0%" stopColor={isSquareCard ? '#38BDF8' : primaryColor} stopOpacity={isSquareCard ? '0.45' : '0.42'} />
+          <stop offset="100%" stopColor={isSquareCard ? '#1E3A8A' : '#0D111A'} stopOpacity="0.96" />
+        </radialGradient>
+        <linearGradient id={`${sheenId}${suffix}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+          <stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+        </linearGradient>
+      </defs>
+
+      {/* Tinted studio backdrop */}
+      <rect width="64" height="64" fill={`url(#${kitBgId}${suffix})`} />
+
+      {/* Football Jersey Torso + Sleeves */}
+      <path
+        d="M21 15 L10 23 L15 34 L20 31 L19 60 L45 60 L44 31 L49 34 L54 23 L43 15 L38 18 C35 20.5 29 20.5 26 18 Z"
+        fill={primaryColor}
+        stroke={lightKit ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.22)'}
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+
+      {/* Subtle Vertical Kit Stripe Accent */}
+      <rect
+        x="29.5"
+        y="20"
+        width="5"
+        height="40"
+        fill={secondaryColor}
+        fillOpacity="0.2"
+      />
+
+      {/* Collar & Shoulder Trim */}
+      <path
+        d="M23.5 16.5 C27 22.5 37 22.5 40.5 16.5"
+        fill="none"
+        stroke={secondaryColor}
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11.5 24 L20.5 17.5 M52.5 24 L43.5 17.5"
+        stroke={secondaryColor}
+        strokeOpacity="0.72"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+
+      {/* Soft Glass Sheen */}
+      <rect width="64" height="64" fill={`url(#${sheenId}${suffix})`} />
+
+      {/* Monogram Initials */}
+      <text
+        x="32"
+        y="41.5"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill={textColor}
+        fontSize={isSquareCard ? 15.5 : INITIALS_FONT_SIZE[size]}
+        fontWeight="800"
+        letterSpacing="-0.03em"
+        style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}
+      >
+        {initials}
+      </text>
+    </svg>
+  );
+
   if (activeUrl) {
     const isCutout = isTransparentCutoutPhotoUrl(activeUrl);
     return (
@@ -379,6 +487,11 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
         }
         title={player?.name}
       >
+        {!imgLoaded && (
+          <span aria-hidden="true" className="pointer-events-none absolute inset-0">
+            {renderKitSvg('-ph')}
+          </span>
+        )}
         {isCutout && (
           <span
             aria-hidden="true"
@@ -391,6 +504,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           />
         )}
         <img
+          ref={imgRef}
           src={activeUrl}
           alt={player?.name ?? 'Player'}
           width={dim}
@@ -398,6 +512,10 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
+          onLoad={() => {
+            markAssetUrlLoaded(activeUrl);
+            setImgLoaded(true);
+          }}
           onError={() => {
             markAssetUrlFailed(activeUrl);
             if (activeUrl === primaryPhotoUrl) {
@@ -408,21 +526,15 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
               setWikiFailed(true);
             }
           }}
-          className={`relative w-full h-full object-cover object-top ${
-            isCutout ? (isSquareCard ? 'scale-[1.04]' : 'scale-105') : ''
-          }`}
+          className={`relative w-full h-full object-cover object-top transition-opacity duration-200 ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          } ${isCutout ? (isSquareCard ? 'scale-[1.04]' : 'scale-105') : ''}`}
         />
       </span>
     );
   }
 
   // Premium Custom SVG Football Kit / Monogram Crest Fallback
-  const initials = getPlayerInitials(player?.name);
-  const lightKit = isHexColorLight(primaryColor);
-  const textColor = lightKit ? '#0F172A' : '#FFFFFF';
-  const kitBgId = `kit-bg-${uid}`;
-  const sheenId = `kit-sheen-${uid}`;
-
   return (
     <span
       data-testid="player-avatar-fallback"
@@ -435,81 +547,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
       title={player?.name ?? 'Player'}
       aria-label={player?.name ?? 'Player'}
     >
-      <svg
-        viewBox="0 0 64 64"
-        width={dim}
-        height={dim}
-        className="w-full h-full block"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id={kitBgId} cx="50%" cy="22%" r="78%">
-            <stop offset="0%" stopColor={isSquareCard ? '#38BDF8' : primaryColor} stopOpacity={isSquareCard ? '0.45' : '0.42'} />
-            <stop offset="100%" stopColor={isSquareCard ? '#1E3A8A' : '#0D111A'} stopOpacity="0.96" />
-          </radialGradient>
-          <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
-            <stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
-          </linearGradient>
-        </defs>
-
-        {/* Tinted studio backdrop */}
-        <rect width="64" height="64" fill={`url(#${kitBgId})`} />
-
-        {/* Football Jersey Torso + Sleeves */}
-        <path
-          d="M21 15 L10 23 L15 34 L20 31 L19 60 L45 60 L44 31 L49 34 L54 23 L43 15 L38 18 C35 20.5 29 20.5 26 18 Z"
-          fill={primaryColor}
-          stroke={lightKit ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.22)'}
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
-
-        {/* Subtle Vertical Kit Stripe Accent */}
-        <rect
-          x="29.5"
-          y="20"
-          width="5"
-          height="40"
-          fill={secondaryColor}
-          fillOpacity="0.2"
-        />
-
-        {/* Collar & Shoulder Trim */}
-        <path
-          d="M23.5 16.5 C27 22.5 37 22.5 40.5 16.5"
-          fill="none"
-          stroke={secondaryColor}
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
-        <path
-          d="M11.5 24 L20.5 17.5 M52.5 24 L43.5 17.5"
-          stroke={secondaryColor}
-          strokeOpacity="0.72"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-
-        {/* Soft Glass Sheen */}
-        <rect width="64" height="64" fill={`url(#${sheenId})`} />
-
-        {/* Monogram Initials */}
-        <text
-          x="32"
-          y="41.5"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill={textColor}
-          fontSize={isSquareCard ? 15.5 : INITIALS_FONT_SIZE[size]}
-          fontWeight="800"
-          letterSpacing="-0.03em"
-          style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}
-        >
-          {initials}
-        </text>
-      </svg>
+      {renderKitSvg()}
     </span>
   );
 };

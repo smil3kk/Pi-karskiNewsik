@@ -1,5 +1,10 @@
-import React, { useEffect, useId, useState } from 'react';
-import { hasAssetUrlFailed, markAssetUrlFailed } from './visualAssets';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import {
+  hasAssetUrlFailed,
+  hasAssetUrlLoaded,
+  markAssetUrlFailed,
+  markAssetUrlLoaded,
+} from './visualAssets';
 
 export type LeagueBadgeSize = 'xs' | 'sm' | 'md' | 'lg';
 
@@ -217,18 +222,74 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
     ambientHex: '#0A84FF',
   };
   const logoUrl = getLeagueLogoUrl(league);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgFailed, setImgFailed] = useState<boolean>(() =>
     hasAssetUrlFailed(logoUrl)
+  );
+  const [imgLoaded, setImgLoaded] = useState<boolean>(() =>
+    hasAssetUrlLoaded(logoUrl)
   );
 
   useEffect(() => {
     setImgFailed(hasAssetUrlFailed(logoUrl));
+    const alreadyLoaded =
+      hasAssetUrlLoaded(logoUrl) ||
+      Boolean(imgRef.current?.complete && imgRef.current.naturalWidth > 0);
+    if (alreadyLoaded && logoUrl) {
+      markAssetUrlLoaded(logoUrl);
+    }
+    setImgLoaded(alreadyLoaded);
   }, [logoUrl]);
 
   const dim = PIXEL_DIMS[size];
   const bgId = `lg-bg-${uid}`;
   const sheenId = `lg-sh-${uid}`;
   const canShowImg = Boolean(logoUrl && !imgFailed);
+
+  const renderCrestSvg = (suffix = '') => (
+    <svg
+      viewBox="0 0 36 36"
+      width={dim}
+      height={dim}
+      className="w-full h-full block drop-shadow-[0_2px_4px_rgba(0,0,0,0.28)]"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`${bgId}${suffix}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={style.bg1} />
+          <stop offset="100%" stopColor={style.bg2} />
+        </linearGradient>
+        <linearGradient id={`${sheenId}${suffix}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+          <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.03" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+        </linearGradient>
+      </defs>
+      <circle
+        cx="18"
+        cy="18"
+        r="15.5"
+        fill={`url(#${bgId}${suffix})`}
+        stroke={style.accent}
+        strokeOpacity="0.88"
+        strokeWidth="1.6"
+      />
+      <circle cx="18" cy="18" r="15.5" fill={`url(#${sheenId}${suffix})`} />
+      <text
+        x="18"
+        y="19"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill={style.text}
+        fontSize={style.code.length >= 3 ? '9.2' : '11.5'}
+        fontWeight="900"
+        letterSpacing="-0.03em"
+        style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}
+      >
+        {style.code}
+      </text>
+    </svg>
+  );
 
   const iconNode = canShowImg && logoUrl ? (
     <span
@@ -237,7 +298,16 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
       className={`relative inline-flex items-center justify-center shrink-0 select-none rounded-full bg-white/95 ring-1 ring-black/10 dark:ring-white/25 shadow-[0_2px_8px_rgba(0,0,0,0.22)] ${SIZE_CLASSES[size]} ${PILL_PADDING[size]}`}
       title={league}
     >
+      {!imgLoaded && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          {renderCrestSvg('-ph')}
+        </span>
+      )}
       <img
+        ref={imgRef}
         src={logoUrl}
         alt={showLabel ? '' : league}
         width={dim}
@@ -245,11 +315,17 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
+        onLoad={() => {
+          markAssetUrlLoaded(logoUrl);
+          setImgLoaded(true);
+        }}
         onError={() => {
           markAssetUrlFailed(logoUrl);
           setImgFailed(true);
         }}
-        className="w-full h-full object-contain"
+        className={`relative w-full h-full object-contain transition-opacity duration-200 ${
+          imgLoaded ? 'opacity-100' : 'opacity-0'
+        }`}
       />
     </span>
   ) : (
@@ -260,48 +336,7 @@ export const LeagueBadge: React.FC<LeagueBadgeProps> = ({
       title={league}
       aria-label={showLabel ? undefined : league}
     >
-      <svg
-        viewBox="0 0 36 36"
-        width={dim}
-        height={dim}
-        className="w-full h-full block drop-shadow-[0_2px_4px_rgba(0,0,0,0.28)]"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={bgId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={style.bg1} />
-            <stop offset="100%" stopColor={style.bg2} />
-          </linearGradient>
-          <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
-            <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.03" />
-            <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="18"
-          cy="18"
-          r="15.5"
-          fill={`url(#${bgId})`}
-          stroke={style.accent}
-          strokeOpacity="0.88"
-          strokeWidth="1.6"
-        />
-        <circle cx="18" cy="18" r="15.5" fill={`url(#${sheenId})`} />
-        <text
-          x="18"
-          y="19"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill={style.text}
-          fontSize={style.code.length >= 3 ? '9.2' : '11.5'}
-          fontWeight="900"
-          letterSpacing="-0.03em"
-          style={{ fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif' }}
-        >
-          {style.code}
-        </text>
-      </svg>
+      {renderCrestSvg()}
     </span>
   );
 

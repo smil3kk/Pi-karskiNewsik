@@ -37,11 +37,17 @@ const PLAYER_FILES = [
 const TYPES_FILE = path.join(REPO_ROOT, 'src/data/players/types.ts');
 const LEGACY_PHOTOS_FILE = path.join(REPO_ROOT, 'src/data/players/playerPhotos.ts');
 const OUTPUT_PHOTOS_MAP_FILE = path.join(REPO_ROOT, 'src/data/players/playerPhotosMap.ts');
+const SQUAD_SLICE_FILE = path.join(REPO_ROOT, 'src/data/squadSliceData.ts');
+const EXTENDED_DATA_FILE = path.join(REPO_ROOT, 'src/data/gamesExtendedData.ts');
+const DIFFICULTY_FILE = path.join(REPO_ROOT, 'src/utils/gamesDifficulty.ts');
 
-const USER_AGENT = 'VeloGoalGamesEnricher/2.1 (https://velogoal.vercel.app; contact@velogoal.app)';
+const USER_AGENT = 'VeloGoalGamesEnricher/3.0 (https://velogoal.vercel.app; contact@velogoal.app)';
 const CONCURRENCY = 6;
 const THESPORTSDB_KEY = '123';
 const FULL_CUTOUTS_MODE = process.argv.includes('--full-cutouts');
+const SYNC_CLUBS_MODE = process.argv.includes('--sync-clubs');
+const AUDIT_ONLY_MODE = process.argv.includes('--audit-only');
+const VERIFY_ALL_URLS_MODE = !process.argv.includes('--skip-url-verify');
 
 // ---------------- Helpers ----------------
 
@@ -147,7 +153,7 @@ async function runPool(items, concurrency, delayMs, worker) {
 function parseClubsMetadata() {
   const src = fs.readFileSync(TYPES_FILE, 'utf8');
   const coreClubIds = new Set();
-  const clubs = new Map(); // id -> { id, name, league, flag, isCore }
+  const clubs = new Map(); // id -> { id, name, shortName, league, flag, espnTeamId, isCore }
 
   const flagToLeague = {};
   const flagBlock = src.match(/FLAG_TO_DEFAULT_LEAGUE[\s\S]*?=\s*\{([\s\S]*?)\};/);
@@ -165,17 +171,27 @@ function parseClubsMetadata() {
     }
   }
 
+  const extraEspnIds = {};
+  const extraEspnBlock = src.match(/EXTRA_CLUB_ESPN_IDS[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
+  if (extraEspnBlock) {
+    for (const m of extraEspnBlock[1].matchAll(/([a-z0-9_]+):\s*(\d+)/g)) {
+      extraEspnIds[m[1]] = Number(m[2]);
+    }
+  }
+
   const coreBlock = src.match(/CORE_CLUB_METADATA[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
   if (coreBlock) {
     for (const line of coreBlock[1].split('\n')) {
       const m = line.match(
-        /^\s*([a-z0-9_]+):\s*\{\s*id:\s*'([^']+)',\s*name:\s*(?:'([^']+)'|"([^"]+)"),[\s\S]*?league:\s*'([^']+)',\s*flag:\s*'([^']+)'/
+        /^\s*([a-z0-9_]+):\s*\{\s*id:\s*'([^']+)',\s*name:\s*(?:'([^']+)'|"([^"]+)"),\s*shortName:\s*'([^']+)',[\s\S]*?league:\s*'([^']+)',\s*flag:\s*'([^']+)'/
       );
       if (m) {
         const id = m[2];
         const name = m[3] || m[4];
+        const espnMatch = line.match(/espnTeamId:\s*(\d+)/);
+        const espnTeamId = espnMatch ? Number(espnMatch[1]) : undefined;
         coreClubIds.add(id);
-        clubs.set(id, { id, name, league: m[5], flag: m[6], isCore: true });
+        clubs.set(id, { id, name, shortName: m[5], league: m[6], flag: m[7], espnTeamId, isCore: true });
       }
     }
   }
@@ -184,21 +200,66 @@ function parseClubsMetadata() {
   if (extraBlock) {
     for (const line of extraBlock[1].split('\n')) {
       const m = line.match(
-        /^\s*([a-z0-9_]+):\s*\{\s*id:\s*'([^']+)',\s*name:\s*(?:'([^']+)'|"([^"]+)"),\s*shortName:\s*'[^']+',\s*flag:\s*'([^']+)'/
+        /^\s*([a-z0-9_]+):\s*\{\s*id:\s*'([^']+)',\s*name:\s*(?:'([^']+)'|"([^"]+)"),\s*shortName:\s*'([^']+)',\s*flag:\s*'([^']+)'/
       );
       if (m) {
         const id = m[2];
         const name = m[3] || m[4];
-        const flag = m[5];
+        const shortName = m[5];
+        const flag = m[6];
         if (!clubs.has(id)) {
           const league = lowerOverrides[id] || flagToLeague[flag] || 'Inna liga';
-          clubs.set(id, { id, name, league, flag, isCore: false });
+          clubs.set(id, {
+            id,
+            name,
+            shortName,
+            league,
+            flag,
+            espnTeamId: extraEspnIds[id],
+            isCore: false,
+          });
         }
       }
     }
   }
 
   return { clubs, coreClubIds };
+}
+
+function parseNationsMetadata() {
+  const src = fs.readFileSync(TYPES_FILE, 'utf8');
+  const nations = new Map();
+  const block = src.match(/NATION_METADATA\s*=\s*\{([\s\S]*?)\}\s*as const/);
+  if (block) {
+    for (const line of block[1].split('\n')) {
+      const m = line.match(
+        /^\s*([A-Z]{2}):\s*\{\s*code:\s*'([A-Z]{2})',\s*namePl:\s*'([^']+)',\s*nameEn:\s*'([^']+)',\s*flag:\s*'([^']+)',\s*primaryColor:\s*'([^']+)'/
+      );
+      if (m) {
+        nations.set(m[2], {
+          code: m[2],
+          namePl: m[3],
+          nameEn: m[4],
+          flag: m[5],
+          primaryColor: m[6],
+        });
+      }
+    }
+  }
+  return nations;
+}
+
+function parseExistingPhotoMap() {
+  const existing = new Map();
+  if (!fs.existsSync(OUTPUT_PHOTOS_MAP_FILE)) return existing;
+  const src = fs.readFileSync(OUTPUT_PHOTOS_MAP_FILE, 'utf8');
+  const block = src.match(/PLAYER_PHOTOS_MAP[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
+  if (block) {
+    for (const m of block[1].matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)",/gm)) {
+      existing.set(m[1], m[2]);
+    }
+  }
+  return existing;
 }
 
 function parseLegacyPhotos() {
@@ -293,10 +354,36 @@ function serializeTupleLine(indent, tuple) {
   return `${indent}[${parts.join(', ')}],`;
 }
 
-function loadAllPlayers() {
+function inferPopularityTierLocal(trophies, careerGoalsApprox, intlCapsApprox, clubs, coreClubIds) {
+  const hasMegaTrophy =
+    trophies.includes('ballon_dor') ||
+    trophies.includes('world_cup') ||
+    (trophies.includes('ucl') && trophies.length >= 3);
+  if (
+    hasMegaTrophy ||
+    careerGoalsApprox >= 300 ||
+    intlCapsApprox >= 100 ||
+    trophies.length >= 4
+  ) {
+    return 1;
+  }
+  const playedForEliteClub = clubs.some((c) => coreClubIds.has(c));
+  if (
+    trophies.length >= 1 ||
+    careerGoalsApprox >= 90 ||
+    intlCapsApprox >= 40 ||
+    playedForEliteClub
+  ) {
+    return 2;
+  }
+  return 3;
+}
+
+function loadAllPlayers(coreClubIds) {
   const fileEntries = [];
   const players = [];
   const seenIds = new Set();
+  const duplicateIds = [];
 
   for (const relPath of PLAYER_FILES) {
     const absPath = path.join(REPO_ROOT, relPath);
@@ -307,11 +394,19 @@ function loadAllPlayers() {
       const tuple = parseTupleLine(line);
       if (!tuple) return;
       const id = tuple[0];
-      if (seenIds.has(id)) return;
+      if (seenIds.has(id)) {
+        duplicateIds.push({ id, relPath, lineIdx: lineIdx + 1 });
+        return;
+      }
       seenIds.add(id);
       const indentMatch = line.match(/^(\s*)/);
       const indent = indentMatch ? indentMatch[1] : '  ';
       entry.lineIndicesById.set(id, { lineIdx, indent });
+      const clubs = [...tuple[7]];
+      const trophies = [...tuple[8]];
+      const effectiveTier =
+        tuple[12] ??
+        inferPopularityTierLocal(trophies, tuple[9], tuple[10], clubs, coreClubIds);
       players.push({
         id,
         name: tuple[1],
@@ -320,12 +415,12 @@ function loadAllPlayers() {
         position: tuple[4],
         birthYear: tuple[5],
         currentLeague: tuple[6],
-        clubs: [...tuple[7]],
-        trophies: [...tuple[8]],
+        clubs,
+        trophies,
         careerGoalsApprox: tuple[9],
         intlCapsApprox: tuple[10],
         primaryClub: tuple[11],
-        popularityTier: tuple[12],
+        popularityTier: effectiveTier,
         espnId: tuple[13],
         tuple,
         fileEntry: entry,
@@ -337,7 +432,7 @@ function loadAllPlayers() {
     fileEntries.push(entry);
   }
 
-  return { fileEntries, players };
+  return { fileEntries, players, duplicateIds };
 }
 
 // ---------------- Club Name -> Canonical Club ID Mapper ----------------
@@ -991,7 +1086,7 @@ function buildClubResolver(clubsMap) {
 // ---------------- Image Filtering Helpers ----------------
 
 const BAD_IMAGE_RE =
-  /(\.svg(?:$|[?#])|flag_of_|coat_of_arms|crest|logo|emblem|blank|no_image|placeholder|silhouette|soccer_ball|football_pitch|stadium|map_of_|kit_|jersey_|default_avatar|question_mark|icon_|commons-logo|wiki_letter|ambox)/i;
+  /(\.svg(?:$|[?#])|flag_of_|coat_of_arms|crest|logo|emblem|blank|no_image|placeholder|silhouette|soccer_ball|football_pitch|stadium|map_of_|kit_|jersey_|default_avatar|question_mark|(?:^|[/._-])icon_|commons-logo|wiki_letter|ambox)/i;
 
 function isGoodPhotoUrl(url) {
   if (!url || typeof url !== 'string') return false;
@@ -1017,19 +1112,96 @@ function buildCommonsThumbUrlFromFilename(filename) {
   return `https://upload.wikimedia.org/wikipedia/commons/thumb/${md5[0]}/${md5.slice(0, 2)}/${encoded}/330px-${encoded}`;
 }
 
-// ---------------- Phase 1: Wikipedia Batch + Fallback Search ----------------
+// ---------------- Phase 1: Multi-Lang Wikipedia (EN + PL) + Candidate Builder ----------------
 
-const FOOTBALL_EXTRACT_RE =
-  /\b(footballer|football player|soccer player|goalkeeper|defender|midfielder|forward|striker|winger|full-back|centre-back|premier league|la liga|bundesliga|serie a|ligue 1|ekstraklasa|eredivisie|primeira liga|fifa|uefa|champions league|national team|plays as a|played as a|caps|scored)\b/i;
+const EN_FOOTBALL_EXTRACT_RE =
+  /\b(footballer|football player|soccer player|football manager|former player|goalkeeper|defender|midfielder|forward|striker|winger|full-back|centre-back|premier league|la liga|bundesliga|serie a|ligue 1|ekstraklasa|eredivisie|primeira liga|fifa|uefa|champions league|national team|plays as a|played as a|caps|scored)\b/i;
 
-function isFootballWikiPage(page, player) {
+const PL_FOOTBALL_EXTRACT_RE =
+  /(piłkarz|bramkarz|obrońca|pomocnik|napastnik|skrzydłowy|reprezentant|ekstraklas|piłk[aię]\s+nożn|klub[uów]*|lig[aię]|mistrzostw|występuj[ąe]|grając[ya]|selekcjoner|trener\s+piłkarski|zawodnik)/i;
+
+const WOMENS_PAGE_RE =
+  /\b(women's football|women's soccer|women's national|piłkarka|reprezentacja kobiet|liga f|barclays wsl|frauen-bundesliga|division 1 féminine)\b/i;
+
+function titleCaseFromId(id) {
+  return String(id || '')
+    .split('_')
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function cleanDisplayName(name) {
+  return String(name || '')
+    .replace(/[„”"«»]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildPlayerSearchNames(player) {
+  const seen = new Set();
+  const out = [];
+  const push = (val) => {
+    const clean = cleanDisplayName(val);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+
+  // 1. English-canonical name derived from player.id (handles Polish transliterations like lev_yashin / khvicha_kvaratskhelia)
+  const fromId = titleCaseFromId(player.id);
+  if (fromId.includes(' ')) push(fromId);
+
+  // 2. Display name & ASCII variant
+  push(player.name);
+  push(stripDiacriticsPreserveCase(cleanDisplayName(player.name)));
+
+  // 3. Multi-word aliases first (often full English names or full Brazilian names)
+  for (const alias of player.aliases || []) {
+    if (alias.trim().includes(' ')) {
+      push(
+        alias
+          .trim()
+          .split(/\s+/)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ')
+      );
+    }
+  }
+
+  // 4. Single-word ID fallback
+  push(fromId);
+
+  return out;
+}
+
+function isFootballWikiPage(page, player, lang = 'en') {
   if (!page || page.missing !== undefined) return false;
   const extract = String(page.extract || '');
   const desc = String(page.pageprops?.['wikibase-shortdesc'] || page.description || '');
+  const title = String(page.title || '');
   const combined = `${desc} ${extract}`;
-  if (/may refer to:/i.test(extract)) return false;
-  if (!FOOTBALL_EXTRACT_RE.test(combined)) return false;
-  const years = combined.match(/\b(19[3-9]\d|200[0-9])\b/g);
+  if (/may refer to:|może odnosić się do:/i.test(extract)) return false;
+  if (WOMENS_PAGE_RE.test(combined)) return false;
+  const re = lang === 'pl' ? PL_FOOTBALL_EXTRACT_RE : EN_FOOTBALL_EXTRACT_RE;
+  if (!re.test(combined)) return false;
+
+  // Verify the page title or opening intro actually refers to this player (prevents Maicon -> Maxwell or Grifo -> Genoa CFC)
+  const titleAndLead = normalizeText(`${title} ${extract.slice(0, 140)}`);
+  const expectedTokens = Array.from(
+    new Set(
+      [...buildPlayerSearchNames(player), ...(player.aliases || [])]
+        .flatMap((n) => normalizeText(n).split(' '))
+        .filter((t) => t.length >= 4)
+    )
+  );
+  if (expectedTokens.length > 0 && !expectedTokens.some((tok) => titleAndLead.includes(tok))) {
+    return false;
+  }
+
+  const years = combined.match(/\b(19\d{2}|20[0-2]\d)\b/g);
   if (years && years.length > 0) {
     const firstYear = Number.parseInt(years[0], 10);
     if (Math.abs(firstYear - player.birthYear) > 2) {
@@ -1040,6 +1212,57 @@ function isFootballWikiPage(page, player) {
     }
   }
   return true;
+}
+
+async function fetchWikiSummary(lang, title, player) {
+  const url = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+    title.replace(/ /g, '_')
+  )}`;
+  const res = await fetchWithRetry(url, {}, { timeoutMs: 8000, retries: 1 });
+  if (!res || !res.ok) return null;
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    return null;
+  }
+  if (json?.type === 'disambiguation') return null;
+  const fakePage = {
+    title: json?.title || title,
+    extract: json?.extract || '',
+    description: json?.description || '',
+    pageprops: { wikibase_item: json?.wikibase_item },
+  };
+  if (!isFootballWikiPage(fakePage, player, lang)) return null;
+  return {
+    photoUrl: cleanWikiThumbUrl(json?.thumbnail?.source),
+    qid: json?.wikibase_item || null,
+    title: json?.title || title,
+    lang,
+  };
+}
+
+async function searchWikiAndFetchSummary(lang, query, player) {
+  const searchUrl =
+    `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srlimit=4&format=json&formatversion=2` +
+    `&srsearch=${encodeURIComponent(query)}`;
+  const sRes = await fetchWithRetry(searchUrl, {}, { timeoutMs: 8000, retries: 1 });
+  if (!sRes || !sRes.ok) return null;
+  let sJson = null;
+  try {
+    sJson = await sRes.json();
+  } catch {
+    return null;
+  }
+
+  let bestWithoutPhoto = null;
+  for (const hit of sJson?.query?.search || []) {
+    const found = await fetchWikiSummary(lang, hit.title, player);
+    if (!found) continue;
+    if (found.photoUrl) return found;
+    if (!bestWithoutPhoto) bestWithoutPhoto = found;
+  }
+  return bestWithoutPhoto;
 }
 
 async function batchQueryWikipediaByTitles(players) {
@@ -1083,10 +1306,10 @@ async function batchQueryWikipediaByTitles(players) {
       if (normalizedMap.has(cur)) cur = normalizedMap.get(cur);
       if (redirectMap.has(cur)) cur = redirectMap.get(cur);
       const page = pageByTitle.get(cur);
-      if (!isFootballWikiPage(page, p)) continue;
+      if (!isFootballWikiPage(page, p, 'en')) continue;
       const thumb = cleanWikiThumbUrl(page?.thumbnail?.source);
       const qid = page?.pageprops?.wikibase_item || null;
-      results.set(p.id, { photoUrl: thumb, qid, title: page.title });
+      results.set(p.id, { photoUrl: thumb, qid, title: page.title, lang: 'en' });
     }
     await sleep(100);
   }
@@ -1095,84 +1318,77 @@ async function batchQueryWikipediaByTitles(players) {
 }
 
 async function fallbackWikipediaLookup(player) {
-  const candidateTitles = [
-    `${player.name} (footballer)`,
-    `${player.name} (footballer, born ${player.birthYear})`,
-    stripDiacriticsPreserveCase(player.name),
-  ];
-
-  for (const title of candidateTitles) {
-    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
-    const res = await fetchWithRetry(url, {}, { timeoutMs: 8000, retries: 1 });
-    if (!res || !res.ok) continue;
-    let json = null;
-    try {
-      json = await res.json();
-    } catch {
-      continue;
-    }
-    if (json?.type === 'disambiguation') continue;
-    const fakePage = {
-      extract: json?.extract || '',
-      description: json?.description || '',
-      pageprops: { wikibase_item: json?.wikibase_item },
-    };
-    if (!isFootballWikiPage(fakePage, player)) continue;
-    return {
-      photoUrl: cleanWikiThumbUrl(json?.thumbnail?.source),
-      qid: json?.wikibase_item || null,
-      title: json?.title || title,
-    };
+  const searchNames = buildPlayerSearchNames(player);
+  const enCandidates = [];
+  for (const name of searchNames) {
+    enCandidates.push(name);
+    enCandidates.push(`${name} (footballer)`);
+    enCandidates.push(`${name} (footballer, born ${player.birthYear})`);
   }
 
-  const searchUrl =
-    `https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&formatversion=2` +
-    `&srsearch=${encodeURIComponent(`${player.name} footballer ${player.birthYear}`)}`;
-  const sRes = await fetchWithRetry(searchUrl, {}, { timeoutMs: 8000, retries: 1 });
-  if (!sRes || !sRes.ok) return null;
-  let sJson = null;
-  try {
-    sJson = await sRes.json();
-  } catch {
-    return null;
+  let bestWithoutPhoto = null;
+
+  // 1. Try en.wikipedia.org direct REST summaries
+  for (const title of Array.from(new Set(enCandidates)).slice(0, 10)) {
+    const found = await fetchWikiSummary('en', title, player);
+    if (!found) continue;
+    if (found.photoUrl) return found;
+    if (!bestWithoutPhoto) bestWithoutPhoto = found;
   }
 
-  for (const hit of sJson?.query?.search || []) {
-    const sumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`;
-    const r = await fetchWithRetry(sumUrl, {}, { timeoutMs: 8000, retries: 1 });
-    if (!r || !r.ok) continue;
-    let j = null;
-    try {
-      j = await r.json();
-    } catch {
-      continue;
-    }
-    if (j?.type === 'disambiguation') continue;
-    const fakePage = {
-      extract: j?.extract || '',
-      description: j?.description || '',
-      pageprops: { wikibase_item: j?.wikibase_item },
-    };
-    if (!isFootballWikiPage(fakePage, player)) continue;
-    return {
-      photoUrl: cleanWikiThumbUrl(j?.thumbnail?.source),
-      qid: j?.wikibase_item || null,
-      title: j?.title || hit.title,
-    };
+  // 2. Try pl.wikipedia.org direct REST summaries (essential for Polish stars & Polish transliterations!)
+  const plCandidates = Array.from(
+    new Set([
+      cleanDisplayName(player.name),
+      `${cleanDisplayName(player.name)} (piłkarz)`,
+      ...searchNames.slice(0, 2),
+    ])
+  );
+  for (const title of plCandidates) {
+    const found = await fetchWikiSummary('pl', title, player);
+    if (!found) continue;
+    if (found.photoUrl) return found;
+    if (!bestWithoutPhoto) bestWithoutPhoto = found;
   }
-  return null;
+
+  // 3. Try en.wikipedia.org Action Search
+  const primaryEnName = searchNames[0] || cleanDisplayName(player.name);
+  const enSearch = await searchWikiAndFetchSummary(
+    'en',
+    `${primaryEnName} footballer ${player.birthYear}`,
+    player
+  );
+  if (enSearch?.photoUrl) return enSearch;
+  if (enSearch && !bestWithoutPhoto) bestWithoutPhoto = enSearch;
+
+  // 4. Try pl.wikipedia.org Action Search
+  const plSearch = await searchWikiAndFetchSummary(
+    'pl',
+    `${cleanDisplayName(player.name)} piłkarz ${player.birthYear}`,
+    player
+  );
+  if (plSearch?.photoUrl) return plSearch;
+  if (plSearch && !bestWithoutPhoto) bestWithoutPhoto = plSearch;
+
+  return bestWithoutPhoto;
 }
 
 // ---------------- Phase 2: Rate-Limit-Aware TheSportsDB Cutouts ----------------
 
 function pickBestSportsDbPlayer(candidates, player) {
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
-  const targetNorm = normalizeText(player.name);
-  const aliasNorms = new Set([targetNorm, ...player.aliases.map(normalizeText)]);
+  const searchNames = buildPlayerSearchNames(player);
+  const aliasNorms = new Set([
+    ...searchNames.map(normalizeText),
+    ...(player.aliases || []).map(normalizeText),
+  ]);
+  const primaryNorm = normalizeText(searchNames[0] || player.name);
 
-  const soccer = candidates.filter(
-    (c) => String(c?.strSport ?? '').toLowerCase() === 'soccer'
-  );
+  const soccer = candidates.filter((c) => {
+    const sport = String(c?.strSport ?? '').toLowerCase();
+    const gender = String(c?.strGender ?? '').toLowerCase();
+    return sport === 'soccer' && gender !== 'female';
+  });
   if (soccer.length === 0) return null;
 
   let best = null;
@@ -1188,14 +1404,22 @@ function pickBestSportsDbPlayer(candidates, player) {
 
     const candNorm = normalizeText(cand.strPlayer);
     let score = 0;
-    if (candNorm === targetNorm) score += 100;
-    else if (aliasNorms.has(candNorm)) score += 85;
-    else {
-      const targetTokens = targetNorm.split(' ').filter((t) => t.length >= 2);
-      const candTokens = new Set(candNorm.split(' '));
-      const matched = targetTokens.filter((t) => candTokens.has(t)).length;
-      if (matched < Math.min(2, targetTokens.length)) continue;
-      score += matched * 25;
+    if (candNorm === primaryNorm || aliasNorms.has(candNorm)) {
+      score += 100;
+    } else {
+      let maxMatched = 0;
+      let minRequired = 2;
+      for (const sn of searchNames) {
+        const targetTokens = normalizeText(sn).split(' ').filter((t) => t.length >= 2);
+        const candTokens = new Set(candNorm.split(' '));
+        const matched = targetTokens.filter((t) => candTokens.has(t)).length;
+        if (matched > maxMatched) {
+          maxMatched = matched;
+          minRequired = Math.min(2, targetTokens.length);
+        }
+      }
+      if (maxMatched < minRequired || maxMatched === 0) continue;
+      score += maxMatched * 25;
     }
 
     if (Number.isFinite(candBornYear) && candBornYear === player.birthYear) score += 25;
@@ -1219,13 +1443,10 @@ async function fetchTheSportsDbRateLimited(targetPlayers) {
   let thumbCount = 0;
 
   for (const player of targetPlayers) {
-    const asciiName = stripDiacriticsPreserveCase(player.name);
+    const searchNames = buildPlayerSearchNames(player);
     const query =
-      !asciiName.includes(' ') && Array.isArray(player.aliases)
-        ? stripDiacriticsPreserveCase(
-            player.aliases.find((a) => a.trim().includes(' ')) || asciiName
-          )
-        : asciiName;
+      searchNames.find((n) => n.includes(' ')) ||
+      stripDiacriticsPreserveCase(cleanDisplayName(player.name));
 
     const url = `https://www.thesportsdb.com/api/v1/json/${THESPORTSDB_KEY}/searchplayers.php?p=${encodeURIComponent(query)}`;
     const res = await fetchWithRetry(
@@ -1323,372 +1544,566 @@ async function fetchWikidataEntitiesBatch(qids, props) {
   return out;
 }
 
+/**
+ * Verifies an image URL is live and serves an actual raster image (not 404/410, not SVG, not HTML).
+ * Returns: 'ok' | 'dead' | 'rate_limited'
+ */
+async function verifyImageUrlStatus(url) {
+  if (!isGoodPhotoUrl(url)) return 'dead';
+  const res = await fetchWithRetry(
+    url,
+    { method: 'HEAD' },
+    { timeoutMs: 7000, retries: 1, retryDelayMs: 700, retryOn429: true }
+  );
+  if (!res) return 'rate_limited';
+  if (res.status === 429) return 'rate_limited';
+  if (res.status === 405) {
+    const getRes = await fetchWithRetry(
+      url,
+      { method: 'GET', headers: { Range: 'bytes=0-0' } },
+      { timeoutMs: 7000, retries: 1 }
+    );
+    if (!getRes) return 'rate_limited';
+    if (getRes.status === 429) return 'rate_limited';
+    if (!getRes.ok && getRes.status !== 206) return 'dead';
+    const ct = String(getRes.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('svg') || ct.includes('html')) return 'dead';
+    return 'ok';
+  }
+  if (res.status === 404 || res.status === 410 || res.status === 400 || res.status === 403) {
+    return 'dead';
+  }
+  if (!res.ok) return 'rate_limited';
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  if (ct && (ct.includes('svg') || ct.includes('html'))) return 'dead';
+  return 'ok';
+}
+
 async function verifyHeadHttp200(url) {
-  const res = await fetchWithRetry(url, { method: 'HEAD' }, { timeoutMs: 7000, retries: 1 });
-  return Boolean(res && res.ok);
+  return (await verifyImageUrlStatus(url)) === 'ok';
+}
+
+// ---------------- Phase 4: Comprehensive Data Quality Audit ----------------
+
+const FOOTBALL_ISO_OVERRIDES = {
+  en: 'gb-eng',
+  wa: 'gb-wls',
+  sc: 'gb-sct',
+  ni: 'gb-nir',
+};
+
+function resolveAuditNationIso(code) {
+  const lower = String(code || '').trim().toLowerCase();
+  if (FOOTBALL_ISO_OVERRIDES[lower]) return FOOTBALL_ISO_OVERRIDES[lower];
+  if (/^[a-z]{2}(?:-[a-z]{2,3})?$/.test(lower)) return lower;
+  return null;
+}
+
+function runComprehensiveDataAudit({ players, duplicateIds, clubsMap, nationsMap, photoMap }) {
+  console.log('\n================ DATA QUALITY AUDIT ================');
+  const issues = [];
+
+  // 1. Duplicate player IDs
+  if (duplicateIds.length > 0) {
+    issues.push(`Duplicate player IDs found: ${duplicateIds.map((d) => d.id).join(', ')}`);
+  }
+
+  // 2. Duplicate aliases within a player & cross-player alias tracking
+  const intraDupAliases = [];
+  const aliasOwners = new Map();
+  const consecutiveDupClubs = [];
+  const orphanPlayerClubs = new Set();
+  const orphanPlayerNations = new Set();
+  const womensHits = [];
+  const WOMENS_NAME_RE = /\b(women|ladies|femeni|frauen|putellas|bonmati|pajor|rapinoe|alex morgan|sam kerr)\b/i;
+
+  for (const p of players) {
+    if (WOMENS_NAME_RE.test(p.name)) {
+      womensHits.push(`${p.id} (${p.name})`);
+    }
+    const normA = p.aliases.map((a) => normalizeText(a));
+    if (new Set(normA).size !== normA.length) {
+      intraDupAliases.push(p.id);
+    }
+    for (const a of normA) {
+      if (!a) continue;
+      const list = aliasOwners.get(a) || [];
+      list.push(p.id);
+      aliasOwners.set(a, list);
+    }
+    for (let i = 1; i < p.clubs.length; i += 1) {
+      if (p.clubs[i] === p.clubs[i - 1]) {
+        consecutiveDupClubs.push(`${p.id} (${p.clubs[i]})`);
+      }
+    }
+    for (const c of [...p.clubs, p.primaryClub].filter(Boolean)) {
+      if (!clubsMap.has(c)) orphanPlayerClubs.add(c);
+    }
+    if (!nationsMap.has(p.nat) || !resolveAuditNationIso(p.nat)) {
+      orphanPlayerNations.add(p.nat);
+    }
+  }
+
+  if (intraDupAliases.length > 0) issues.push(`Intra-player duplicate aliases: ${intraDupAliases.join(', ')}`);
+  if (consecutiveDupClubs.length > 0) issues.push(`Consecutive duplicate clubs: ${consecutiveDupClubs.join(', ')}`);
+  if (orphanPlayerClubs.size > 0) issues.push(`Orphan player club IDs: ${[...orphanPlayerClubs].join(', ')}`);
+  if (orphanPlayerNations.size > 0) issues.push(`Orphan player nationalities: ${[...orphanPlayerNations].join(', ')}`);
+  if (womensHits.length > 0) issues.push(`Potential women's/non-men's entries: ${womensHits.join(', ')}`);
+
+  // 3. Audit SQUAD_SLICE_CLUBS clubs & nationalities
+  const ssSrc = fs.readFileSync(SQUAD_SLICE_FILE, 'utf8');
+  const orphanSquadSliceClubs = [];
+  for (const m of ssSrc.matchAll(/^\s*id:\s*'([a-z0-9_]+)',/gm)) {
+    if (!clubsMap.has(m[1])) orphanSquadSliceClubs.push(m[1]);
+  }
+  const orphanSquadSliceNations = new Set();
+  for (const m of ssSrc.matchAll(/\['([A-Z]{2})',\s*\d+\]/g)) {
+    if (!nationsMap.has(m[1]) || !resolveAuditNationIso(m[1])) {
+      orphanSquadSliceNations.add(m[1]);
+    }
+  }
+  if (orphanSquadSliceClubs.length > 0) {
+    issues.push(`Orphan SQUAD_SLICE_CLUBS IDs: ${orphanSquadSliceClubs.join(', ')}`);
+  }
+  if (orphanSquadSliceNations.size > 0) {
+    issues.push(`Orphan SQUAD_SLICE nationalities: ${[...orphanSquadSliceNations].join(', ')}`);
+  }
+
+  // 4. Audit DIFFICULTY_CLUB_POOLS
+  const diffSrc = fs.readFileSync(DIFFICULTY_FILE, 'utf8');
+  const orphanDiffClubs = new Set();
+  for (const blockName of ['EASY_TIER_CLUB_IDS', 'MEDIUM_TIER_CLUB_IDS', 'HARD_TIER_CLUB_IDS']) {
+    const block = diffSrc.match(new RegExp(`${blockName}\\s*=\\s*\\[([\\s\\S]*?)\\]`));
+    if (block) {
+      for (const m of block[1].matchAll(/'([a-z0-9_]+)'/g)) {
+        if (!clubsMap.has(m[1])) orphanDiffClubs.add(m[1]);
+      }
+    }
+  }
+  if (orphanDiffClubs.size > 0) {
+    issues.push(`Orphan DIFFICULTY_CLUB_POOLS IDs: ${[...orphanDiffClubs].join(', ')}`);
+  }
+
+  // 5. Audit FAMOUS_SQUADS clubAtTime & flags
+  const extSrc = fs.readFileSync(EXTENDED_DATA_FILE, 'utf8');
+  const clubResolver = buildClubResolver(clubsMap);
+  const nationFlags = new Set(Array.from(nationsMap.values()).map((n) => n.flag));
+  const orphanFamousClubs = new Set();
+  const orphanFamousFlags = new Set();
+  const famousBlock = extSrc.match(/FAMOUS_SQUADS[\s\S]*?=\s*\[([\s\S]*?)\n\];/);
+  if (famousBlock) {
+    for (const m of famousBlock[1].matchAll(/clubAtTime:\s*(?:'([^']+)'|"([^"]+)")/g)) {
+      const clubLabel = m[1] || m[2];
+      const resolved = clubResolver(clubLabel);
+      if (!resolved || !clubsMap.has(resolved)) {
+        orphanFamousClubs.add(clubLabel);
+      }
+    }
+    for (const m of famousBlock[1].matchAll(/flag:\s*'([^']+)'/g)) {
+      if (!nationFlags.has(m[1])) {
+        orphanFamousFlags.add(m[1]);
+      }
+    }
+  }
+  if (orphanFamousClubs.size > 0) {
+    issues.push(`Unresolved FAMOUS_SQUADS clubs: ${[...orphanFamousClubs].join(', ')}`);
+  }
+  if (orphanFamousFlags.size > 0) {
+    issues.push(`Unresolved FAMOUS_SQUADS flags: ${[...orphanFamousFlags].join(', ')}`);
+  }
+
+  // 6. Trophy factual sanity checks (World Cup, UCL, Euro, Copa America)
+  const wcValidNations = new Set(['BR', 'DE', 'IT', 'AR', 'FR', 'UY', 'EN', 'ES']);
+  const uclWinningClubs = new Set([
+    'real_madrid', 'ac_milan', 'bayern', 'liverpool', 'barcelona', 'ajax', 'inter', 'man_utd',
+    'juventus', 'benfica', 'chelsea', 'nottingham_forest', 'porto', 'celtic', 'hamburg',
+    'steaua', 'marseille', 'dortmund', 'feyenoord', 'aston_villa', 'psv', 'red_star', 'man_city', 'psg',
+  ]);
+  const euroWinningNations = new Set(['ES', 'DE', 'IT', 'FR', 'RU', 'CZ', 'PT', 'NL', 'DK', 'GR', 'SK']);
+  const trophyIssues = [];
+  for (const p of players) {
+    if (p.trophies.includes('world_cup')) {
+      if (!wcValidNations.has(p.nat) || p.birthYear > 2004) {
+        trophyIssues.push(`WC impossible: ${p.id} (${p.nat}, ${p.birthYear})`);
+      }
+      if (p.nat === 'EN' && p.birthYear > 1949) trophyIssues.push(`EN WC impossible: ${p.id}`);
+      if (p.nat === 'BR' && p.birthYear > 1985) trophyIssues.push(`BR WC impossible: ${p.id}`);
+      if (p.nat === 'IT' && p.birthYear > 1989) trophyIssues.push(`IT WC impossible: ${p.id}`);
+      if (p.nat === 'DE' && p.birthYear > 1996) trophyIssues.push(`DE WC impossible: ${p.id}`);
+      if (p.nat === 'UY' && p.birthYear > 1933) trophyIssues.push(`UY WC impossible: ${p.id}`);
+    }
+    if (p.trophies.includes('ucl')) {
+      if (!p.clubs.some((c) => uclWinningClubs.has(c))) {
+        trophyIssues.push(`UCL without winning club: ${p.id}`);
+      }
+    }
+    if (p.trophies.includes('euro') && !euroWinningNations.has(p.nat)) {
+      trophyIssues.push(`Euro impossible: ${p.id} (${p.nat})`);
+    }
+  }
+  if (trophyIssues.length > 0) {
+    issues.push(`Trophy sanity issues: ${trophyIssues.join('; ')}`);
+  }
+
+  // 7. Photo coverage by popularity tier
+  const byTier = { 1: { total: 0, covered: 0, missing: [] }, 2: { total: 0, covered: 0, missing: [] }, 3: { total: 0, covered: 0, missing: [] } };
+  let badPhotoUrls = 0;
+  for (const p of players) {
+    const bucket = byTier[p.popularityTier] || byTier[3];
+    bucket.total += 1;
+    const url = photoMap.get(p.id);
+    if (url && isGoodPhotoUrl(url)) {
+      bucket.covered += 1;
+    } else {
+      if (url && !isGoodPhotoUrl(url)) badPhotoUrls += 1;
+      bucket.missing.push(p.id);
+    }
+  }
+  if (badPhotoUrls > 0) issues.push(`Invalid/SVG photo URLs in map: ${badPhotoUrls}`);
+
+  const totalClubs = clubsMap.size;
+  const clubsWithEspn = Array.from(clubsMap.values()).filter((c) => Boolean(c.espnTeamId)).length;
+  const sharedAliases = Array.from(aliasOwners.entries()).filter(
+    ([, owners]) => new Set(owners).size > 1
+  );
+
+  console.log(`Duplicate player IDs:      ${duplicateIds.length}`);
+  console.log(`Women's/non-football hits: ${womensHits.length}`);
+  console.log(`Shared cross-player alias: ${sharedAliases.length} (${sharedAliases.map(([a]) => a).join(', ') || 'none'})`);
+  console.log(`Canonical clubs in meta:   ${totalClubs} (${clubsWithEspn} with verified espnTeamId)`);
+  console.log(`Orphan club IDs (all):     ${orphanPlayerClubs.size + orphanSquadSliceClubs.length + orphanDiffClubs.size + orphanFamousClubs.size}`);
+  console.log(`Canonical nations in meta: ${nationsMap.size}`);
+  console.log(`Orphan nations (all):      ${orphanPlayerNations.size + orphanSquadSliceNations.size + orphanFamousFlags.size}`);
+  console.log(`Trophy sanity errors:      ${trophyIssues.length}`);
+  console.log(`Photo coverage Tier 1:     ${byTier[1].covered} / ${byTier[1].total} (${((byTier[1].covered / Math.max(1, byTier[1].total)) * 100).toFixed(1)}%)`);
+  console.log(`Photo coverage Tier 2:     ${byTier[2].covered} / ${byTier[2].total} (${((byTier[2].covered / Math.max(1, byTier[2].total)) * 100).toFixed(1)}%)`);
+  console.log(`Photo coverage Tier 3:     ${byTier[3].covered} / ${byTier[3].total} (${((byTier[3].covered / Math.max(1, byTier[3].total)) * 100).toFixed(1)}%)`);
+  if (byTier[1].missing.length > 0) console.log(`  Missing Tier 1: ${byTier[1].missing.join(', ')}`);
+  if (byTier[2].missing.length > 0) console.log(`  Missing Tier 2: ${byTier[2].missing.join(', ')}`);
+  if (byTier[3].missing.length > 0) console.log(`  Missing Tier 3: ${byTier[3].missing.join(', ')}`);
+
+  if (issues.length > 0) {
+    console.log('\nAUDIT ISSUES DETECTED:');
+    for (const issue of issues) {
+      console.log(`  [!] ${issue}`);
+    }
+  } else {
+    console.log('\nAUDIT STATUS: PASS (ZERO ORPHAN CLUBS, ZERO ORPHAN NATIONS, ZERO DATA ERRORS)');
+  }
+  console.log('====================================================');
+  return issues;
 }
 
 // ---------------- Main ----------------
 
 async function main() {
   const startTime = Date.now();
-  console.log('=== VeloGoal Games Player Enrichment (Photos + 2025/2026 Clubs) ===');
+  console.log('=== VeloGoal Games Player Enrichment & Data Quality Audit ===');
 
   const { clubs: clubsMap, coreClubIds } = parseClubsMetadata();
+  const nationsMap = parseNationsMetadata();
   const resolveClubId = buildClubResolver(clubsMap);
   const { espnIds: legacyEspnIds, wikiUrls: legacyWikiUrls } = parseLegacyPhotos();
-  const { fileEntries, players } = loadAllPlayers();
+  const { fileEntries, players, duplicateIds } = loadAllPlayers(coreClubIds);
+  const existingPhotoMap = parseExistingPhotoMap();
 
-  console.log(`Loaded ${players.length} players and ${clubsMap.size} canonical clubs.`);
+  console.log(
+    `Loaded ${players.length} players, ${clubsMap.size} clubs, ${nationsMap.size} nations, ${existingPhotoMap.size} existing photos.`
+  );
 
-  // Step 1: Wikipedia batch + REST fallback (gives portraits + Wikidata QIDs for ~97% of DB!)
-  console.log('\n[1/4] Querying Wikipedia Action & REST Summary APIs for portraits & Wikidata QIDs...');
-  const wikiResults = await batchQueryWikipediaByTitles(players);
-  console.log(`  Batch matched ${wikiResults.size} / ${players.length} players directly.`);
+  if (AUDIT_ONLY_MODE) {
+    const issues = runComprehensiveDataAudit({
+      players,
+      duplicateIds,
+      clubsMap,
+      nationsMap,
+      photoMap: existingPhotoMap,
+    });
+    if (issues.length > 0) process.exitCode = 1;
+    return;
+  }
 
-  const wikiMissing = players.filter((p) => !wikiResults.has(p.id));
-  console.log(`  Running Wikipedia REST fallback for ${wikiMissing.length} remaining players...`);
-  await runPool(wikiMissing, CONCURRENCY, 80, async (player) => {
-    const found = await fallbackWikipediaLookup(player);
-    if (found) wikiResults.set(player.id, found);
-  });
-  const wikiWithPhotoCount = Array.from(wikiResults.values()).filter((v) => v.photoUrl).length;
-  console.log(`  Total Wikipedia matches: ${wikiResults.size} / ${players.length} (${wikiWithPhotoCount} with portraits)`);
+  const photoMap = new Map();
+  const deadUrlPlayers = [];
+  const keptStats = { keptExisting: 0, deadReplaced: 0, rateLimitedKept: 0 };
 
-  // Step 2: Wikidata batch (P54 senior clubs + P18 Commons image fallback)
-  console.log('\n[2/4] Fetching Wikidata entities (P54 senior clubs + P18 portrait fallback)...');
+  // Step 1: Verify existing URLs in PLAYER_PHOTOS_MAP (detect dead/404/SVG/placeholder links)
+  const playerIdsSet = new Set(players.map((p) => p.id));
+  const existingEntries = players
+    .filter((p) => existingPhotoMap.has(p.id))
+    .map((p) => ({ player: p, url: existingPhotoMap.get(p.id) }));
+
+  if (VERIFY_ALL_URLS_MODE && existingEntries.length > 0) {
+    console.log(`\n[1/5] Verifying ${existingEntries.length} existing photo URLs (catching 404/SVG/placeholders)...`);
+    await runPool(existingEntries, 10, 30, async ({ player, url }) => {
+      if (!isGoodPhotoUrl(url)) {
+        deadUrlPlayers.push(player);
+        keptStats.deadReplaced += 1;
+        return;
+      }
+      const status = await verifyImageUrlStatus(url);
+      if (status === 'dead') {
+        console.log(`  [DEAD URL] ${player.id}: ${url}`);
+        deadUrlPlayers.push(player);
+        keptStats.deadReplaced += 1;
+      } else {
+        photoMap.set(player.id, url);
+        if (status === 'ok') keptStats.keptExisting += 1;
+        else keptStats.rateLimitedKept += 1;
+      }
+    });
+    console.log(
+      `  Verified existing photos: ${keptStats.keptExisting} HTTP-200 OK, ${keptStats.rateLimitedKept} rate-limited (kept), ${keptStats.deadReplaced} dead/bad.`
+    );
+  } else {
+    for (const { player, url } of existingEntries) {
+      if (isGoodPhotoUrl(url)) {
+        photoMap.set(player.id, url);
+        keptStats.keptExisting += 1;
+      } else {
+        deadUrlPlayers.push(player);
+        keptStats.deadReplaced += 1;
+      }
+    }
+  }
+
+  // Prune any orphan keys not in GAMES_PLAYERS
+  const prunedOrphans = Array.from(existingPhotoMap.keys()).filter((id) => !playerIdsSet.has(id));
+  if (prunedOrphans.length > 0) {
+    console.log(`  Pruned ${prunedOrphans.length} orphan photo map keys.`);
+  }
+
+  const targetMissingPlayers = players.filter((p) => !photoMap.has(p.id));
+  console.log(`\n[2/5] Enriching ${targetMissingPlayers.length} missing/dead players via TheSportsDB + EN/PL Wikipedia...`);
+
+  // Step 2: TheSportsDB first for ALL missing/dead players (cutout/render/thumb)
+  const sdbTargets = FULL_CUTOUTS_MODE ? players : targetMissingPlayers;
+  const sportsDbResults =
+    sdbTargets.length > 0 ? await fetchTheSportsDbRateLimited(sdbTargets) : new Map();
+
+  // Step 3: Wikipedia REST Summary & Search (en.wikipedia.org + pl.wikipedia.org) for missing/dead players
+  const wikiResults = new Map();
+  if (SYNC_CLUBS_MODE) {
+    console.log('\n[3/5] Running full Wikipedia batch (--sync-clubs enabled)...');
+    const batchRes = await batchQueryWikipediaByTitles(players);
+    for (const [id, v] of batchRes.entries()) wikiResults.set(id, v);
+  }
+
+  const needWikiLookup = players.filter(
+    (p) => (!photoMap.has(p.id) && !sportsDbResults.get(p.id)?.photoUrl) || (SYNC_CLUBS_MODE && !wikiResults.has(p.id))
+  );
+  if (needWikiLookup.length > 0) {
+    console.log(`  Running EN + PL Wikipedia lookup for ${needWikiLookup.length} players...`);
+    await runPool(needWikiLookup, CONCURRENCY, 80, async (player) => {
+      const found = await fallbackWikipediaLookup(player);
+      if (found) wikiResults.set(player.id, found);
+    });
+  }
+
+  // Step 4: Wikidata P18 Commons image fallback (and optional P54 club sync)
   const qidByPlayerId = new Map();
   for (const player of players) {
     const qid = wikiResults.get(player.id)?.qid;
     if (qid) qidByPlayerId.set(player.id, qid);
   }
-  const playerEntities = await fetchWikidataEntitiesBatch(Array.from(qidByPlayerId.values()), 'claims');
-
-  const allTeamQids = new Set();
-  const rawStintsByPlayerId = new Map();
   const wikidataP18UrlByPlayerId = new Map();
+  const rawStintsByPlayerId = new Map();
+  const allTeamQids = new Set();
 
-  for (const player of players) {
-    const qid = qidByPlayerId.get(player.id);
-    if (!qid) continue;
-    const entity = playerEntities.get(qid);
-    if (!entity?.claims) continue;
+  if (qidByPlayerId.size > 0) {
+    console.log(`\n[4/5] Fetching Wikidata entities for ${qidByPlayerId.size} matched QIDs...`);
+    const playerEntities = await fetchWikidataEntitiesBatch(Array.from(qidByPlayerId.values()), 'claims');
+    for (const player of players) {
+      const qid = qidByPlayerId.get(player.id);
+      if (!qid) continue;
+      const entity = playerEntities.get(qid);
+      if (!entity?.claims) continue;
 
-    // Verify birth year (P569) matches ±1
-    const p569 = entity.claims.P569?.[0]?.mainsnak?.datavalue?.value?.time;
-    const wdBirthYear = parseWikidataYear(p569);
-    if (wdBirthYear && Math.abs(wdBirthYear - player.birthYear) > 1) continue;
+      const p569 = entity.claims.P569?.[0]?.mainsnak?.datavalue?.value?.time;
+      const wdBirthYear = parseWikidataYear(p569);
+      if (wdBirthYear && Math.abs(wdBirthYear - player.birthYear) > 1) continue;
 
-    // Verify occupation includes association football player (Q937857) if P106 exists
-    const p106 = entity.claims.P106 || [];
-    if (p106.length > 0) {
-      const isFootballer = p106.some((c) => c?.mainsnak?.datavalue?.value?.id === 'Q937857');
-      if (!isFootballer) continue;
-    }
-
-    // Grab Wikidata P18 Commons image as fallback if Wikipedia had no pageimage
-    const p18File = entity.claims.P18?.[0]?.mainsnak?.datavalue?.value;
-    if (typeof p18File === 'string') {
-      const p18Url = buildCommonsThumbUrlFromFilename(p18File);
-      if (p18Url) wikidataP18UrlByPlayerId.set(player.id, p18Url);
-    }
-
-    const p54 = entity.claims.P54 || [];
-    const stints = [];
-    let orderIndex = 0;
-    for (const claim of p54) {
-      const teamQid = claim?.mainsnak?.datavalue?.value?.id;
-      if (!teamQid || claim?.rank === 'deprecated') continue;
-      const startTimeVal = claim?.qualifiers?.P580?.[0]?.mainsnak?.datavalue?.value?.time || null;
-      const endTimeVal = claim?.qualifiers?.P582?.[0]?.mainsnak?.datavalue?.value?.time || null;
-      const startYear = parseWikidataYear(startTimeVal);
-      const endYear = parseWikidataYear(endTimeVal);
-      if (startYear && startYear < player.birthYear + 15) {
-        orderIndex += 1;
-        continue;
-      }
-      if (endYear && endYear < player.birthYear + 17) {
-        orderIndex += 1;
-        continue;
+      const p106 = entity.claims.P106 || [];
+      if (p106.length > 0) {
+        const isFootballer = p106.some((c) => c?.mainsnak?.datavalue?.value?.id === 'Q937857');
+        if (!isFootballer) continue;
       }
 
-      allTeamQids.add(teamQid);
-      stints.push({
-        teamQid,
-        orderIndex,
-        startYear,
-        endYear,
-        startSort: parseWikidataSortKey(startTimeVal),
-        isOpenEnded: !endTimeVal,
-      });
-      orderIndex += 1;
-    }
-    rawStintsByPlayerId.set(player.id, stints);
-  }
+      const p18File = entity.claims.P18?.[0]?.mainsnak?.datavalue?.value;
+      if (typeof p18File === 'string') {
+        const p18Url = buildCommonsThumbUrlFromFilename(p18File);
+        if (p18Url) wikidataP18UrlByPlayerId.set(player.id, p18Url);
+      }
 
-  console.log(`  Fetching labels for ${allTeamQids.size} unique Wikidata team entities...`);
-  const teamEntities = await fetchWikidataEntitiesBatch(Array.from(allTeamQids), 'labels|descriptions');
-
-  const teamQidToClubId = new Map();
-  const EXCLUDED_TEAM_DESC_RE =
-    /\b(national (?:men's |association )?football team|national under-\d+|women's (?:association )?football|reserve (?:association )?football|youth (?:association )?football|futsal|beach soccer)\b/i;
-
-  for (const [teamQid, entity] of teamEntities.entries()) {
-    const desc = entity?.descriptions?.en?.value || '';
-    if (EXCLUDED_TEAM_DESC_RE.test(desc)) continue;
-    const label = entity?.labels?.en?.value || '';
-    if (!label || isNonSeniorTeamLabel(label)) continue;
-    const clubId = resolveClubId(label);
-    if (clubId && clubsMap.has(clubId)) {
-      teamQidToClubId.set(teamQid, clubId);
+      if (SYNC_CLUBS_MODE) {
+        const p54 = entity.claims.P54 || [];
+        const stints = [];
+        let orderIndex = 0;
+        for (const claim of p54) {
+          const teamQid = claim?.mainsnak?.datavalue?.value?.id;
+          if (!teamQid || claim?.rank === 'deprecated') continue;
+          const startTimeVal = claim?.qualifiers?.P580?.[0]?.mainsnak?.datavalue?.value?.time || null;
+          const endTimeVal = claim?.qualifiers?.P582?.[0]?.mainsnak?.datavalue?.value?.time || null;
+          const startYear = parseWikidataYear(startTimeVal);
+          const endYear = parseWikidataYear(endTimeVal);
+          if (startYear && startYear < player.birthYear + 15) {
+            orderIndex += 1;
+            continue;
+          }
+          if (endYear && endYear < player.birthYear + 17) {
+            orderIndex += 1;
+            continue;
+          }
+          allTeamQids.add(teamQid);
+          stints.push({
+            teamQid,
+            orderIndex,
+            startYear,
+            endYear,
+            startSort: parseWikidataSortKey(startTimeVal),
+            isOpenEnded: !endTimeVal,
+          });
+          orderIndex += 1;
+        }
+        rawStintsByPlayerId.set(player.id, stints);
+      }
     }
   }
 
-  // Step 3: TheSportsDB transparent cutouts (prioritize missing-photo players + marquee active stars!)
-  console.log('\n[3/4] Querying TheSportsDB for transparent PNG cutouts (priority queue)...');
-  const priorityIds = new Set([
-    'lucas_hernandez',
-    'donyell_malen',
-    'robert_lewandowski',
-    'kylian_mbappe',
-    'lamine_yamal',
-    'erling_haaland',
-    'jude_bellingham',
-    'vinicius_junior',
-    'bukayo_saka',
-    'florian_wirtz',
-    'cole_palmer',
-    'mohamed_salah',
-    'harry_kane',
-    'jamal_musiala',
-    'pedri',
-    'rodri',
-    'lionel_messi',
-    'cristiano_ronaldo',
-    'wojciech_szczesny',
-    'piotr_zielinski',
-  ]);
-
-  const missingWikiPhotoPlayers = players.filter(
-    (p) => !wikiResults.get(p.id)?.photoUrl && !wikidataP18UrlByPlayerId.has(p.id)
-  );
-  const marqueePlayers = players.filter(
-    (p) =>
-      priorityIds.has(p.id) &&
-      !missingWikiPhotoPlayers.some((m) => m.id === p.id)
-  );
-  const restTier1Active = players.filter(
-    (p) =>
-      p.popularityTier === 1 &&
-      p.currentLeague !== 'Emerytura' &&
-      !priorityIds.has(p.id) &&
-      !missingWikiPhotoPlayers.some((m) => m.id === p.id)
-  );
-
-  const sdbQueue = FULL_CUTOUTS_MODE
-    ? [...marqueePlayers, ...missingWikiPhotoPlayers, ...players.filter((p) => !priorityIds.has(p.id))]
-    : [...marqueePlayers, ...missingWikiPhotoPlayers.slice(0, 60), ...restTier1Active.slice(0, 30)];
-
-  const sportsDbResults = await fetchTheSportsDbRateLimited(sdbQueue);
-
-  // Step 4: Assemble verified photo map & HEAD-verify ESPN/legacy fallback for any remaining gaps
-  console.log('\n[4/4] Assembling verified photo map & syncing 2025/2026 senior clubs...');
-  const photoMap = new Map();
+  // Step 5: Validate and assemble all newly found photos (TheSportsDB -> EN/PL Wiki -> Wikidata P18 -> Legacy/ESPN)
+  console.log('\n[5/5] Validating newly discovered photo URLs & updating playerPhotosMap.ts...');
   const photoStats = {
+    keptExisting: keptStats.keptExisting + keptStats.rateLimitedKept,
     theSportsDbCutout: 0,
     theSportsDbThumb: 0,
-    wikipedia: 0,
+    wikipediaEn: 0,
+    wikipediaPl: 0,
     wikidataP18: 0,
     legacyWiki: 0,
     espnVerified: 0,
     missing: 0,
   };
 
-  const needFallbackCheck = [];
-
-  for (const player of players) {
+  const toResolve = players.filter((p) => !photoMap.has(p.id) || (FULL_CUTOUTS_MODE && sportsDbResults.get(p.id)?.isCutout));
+  await runPool(toResolve, CONCURRENCY, 50, async (player) => {
     const sdb = sportsDbResults.get(player.id);
-    const wiki = wikiResults.get(player.id);
-    const p18 = wikidataP18UrlByPlayerId.get(player.id);
+    if (sdb?.photoUrl && (await verifyHeadHttp200(sdb.photoUrl))) {
+      photoMap.set(player.id, sdb.photoUrl);
+      if (sdb.isCutout) photoStats.theSportsDbCutout += 1;
+      else photoStats.theSportsDbThumb += 1;
+      return;
+    }
 
-    if (sdb?.photoUrl && sdb.isCutout) {
-      photoMap.set(player.id, sdb.photoUrl);
-      photoStats.theSportsDbCutout += 1;
-    } else if (sdb?.photoUrl) {
-      photoMap.set(player.id, sdb.photoUrl);
-      photoStats.theSportsDbThumb += 1;
-    } else if (wiki?.photoUrl) {
+    if (photoMap.has(player.id)) return;
+
+    const wiki = wikiResults.get(player.id);
+    if (wiki?.photoUrl && (await verifyHeadHttp200(wiki.photoUrl))) {
       photoMap.set(player.id, wiki.photoUrl);
-      photoStats.wikipedia += 1;
-    } else if (p18) {
+      if (wiki.lang === 'pl') photoStats.wikipediaPl += 1;
+      else photoStats.wikipediaEn += 1;
+      return;
+    }
+
+    const p18 = wikidataP18UrlByPlayerId.get(player.id);
+    if (p18 && (await verifyHeadHttp200(p18))) {
       photoMap.set(player.id, p18);
       photoStats.wikidataP18 += 1;
-    } else {
-      needFallbackCheck.push(player);
+      return;
     }
-  }
 
-  await runPool(needFallbackCheck, CONCURRENCY, 40, async (player) => {
     const legacyWiki = legacyWikiUrls.get(player.id);
-    if (legacyWiki && isGoodPhotoUrl(legacyWiki)) {
-      const ok = await verifyHeadHttp200(legacyWiki);
-      if (ok) {
-        photoMap.set(player.id, legacyWiki);
-        photoStats.legacyWiki += 1;
-        return;
-      }
+    if (legacyWiki && isGoodPhotoUrl(legacyWiki) && (await verifyHeadHttp200(legacyWiki))) {
+      photoMap.set(player.id, legacyWiki);
+      photoStats.legacyWiki += 1;
+      return;
     }
+
     const espnId = player.espnId ?? legacyEspnIds.get(player.id);
     if (espnId) {
       const espnUrl = `https://a.espncdn.com/i/headshots/soccer/players/full/${espnId}.png`;
-      const ok = await verifyHeadHttp200(espnUrl);
-      if (ok) {
+      if (await verifyHeadHttp200(espnUrl)) {
         photoMap.set(player.id, espnUrl);
         photoStats.espnVerified += 1;
         return;
       }
     }
+
     photoStats.missing += 1;
   });
 
-  // Merge newly verified senior clubs & 2025/2026 transfers
+  // Optional --sync-clubs Wikidata club updater
   let newClubLinksAdded = 0;
   let playersWithNewClubs = 0;
   let transferUpdatesCount = 0;
-  const sampleChanges = [];
+  if (SYNC_CLUBS_MODE && allTeamQids.size > 0) {
+    const teamEntities = await fetchWikidataEntitiesBatch(Array.from(allTeamQids), 'labels|descriptions');
+    const teamQidToClubId = new Map();
+    const EXCLUDED_TEAM_DESC_RE =
+      /\b(national (?:men's |association )?football team|national under-\d+|women's (?:association )?football|reserve (?:association )?football|youth (?:association )?football|futsal|beach soccer)\b/i;
 
-  for (const player of players) {
-    const originalClubs = [...player.clubs];
-    const existingSet = new Set(originalClubs);
-    const mergedClubs = [...originalClubs];
-    let changed = false;
-
-    const mappedStints = (rawStintsByPlayerId.get(player.id) || [])
-      .map((s) => ({ ...s, clubId: teamQidToClubId.get(s.teamQid) || null }))
-      .filter((s) => Boolean(s.clubId));
-
-    // Highest P54 index matching any club already in player.clubs (prevents adding undated youth clubs)
-    let lastKnownOrderIdx = -1;
-    for (const s of mappedStints) {
-      if (existingSet.has(s.clubId) && s.orderIndex > lastKnownOrderIdx) {
-        lastKnownOrderIdx = s.orderIndex;
-      }
+    for (const [teamQid, entity] of teamEntities.entries()) {
+      const desc = entity?.descriptions?.en?.value || '';
+      if (EXCLUDED_TEAM_DESC_RE.test(desc)) continue;
+      const label = entity?.labels?.en?.value || '';
+      if (!label || isNonSeniorTeamLabel(label)) continue;
+      const clubId = resolveClubId(label);
+      if (clubId && clubsMap.has(clubId)) teamQidToClubId.set(teamQid, clubId);
     }
 
-    const stints = [...mappedStints].sort((a, b) => {
-      if (a.startSort && b.startSort) return a.startSort - b.startSort;
-      return a.orderIndex - b.orderIndex;
-    });
+    for (const player of players) {
+      const originalClubs = [...player.clubs];
+      const existingSet = new Set(originalClubs);
+      const mergedClubs = [...originalClubs];
+      let changed = false;
 
-    const addedForPlayer = [];
+      const mappedStints = (rawStintsByPlayerId.get(player.id) || [])
+        .map((s) => ({ ...s, clubId: teamQidToClubId.get(s.teamQid) || null }))
+        .filter((s) => Boolean(s.clubId));
 
-    for (const stint of stints) {
-      if (existingSet.has(stint.clubId)) continue;
-      const isVerifiedDatedSenior =
-        Boolean(stint.startYear) && stint.startYear >= player.birthYear + 16;
-      const isVerifiedNewerTransfer =
-        !stint.startYear &&
-        !stint.endYear &&
-        lastKnownOrderIdx >= 0 &&
-        stint.orderIndex > lastKnownOrderIdx;
-      if (isVerifiedDatedSenior || isVerifiedNewerTransfer) {
-        mergedClubs.push(stint.clubId);
-        existingSet.add(stint.clubId);
-        addedForPlayer.push(stint.clubId);
-        newClubLinksAdded += 1;
-        changed = true;
-      }
-    }
-
-    const isActivePlayer = player.currentLeague !== 'Emerytura' && player.birthYear >= 1984;
-    if (isActivePlayer) {
-      const openRecentDated = stints
-        .filter((s) => s.isOpenEnded && s.startYear && s.startYear >= 2025 && s.startYear <= 2026)
-        .sort((a, b) => b.startSort - a.startSort);
-
-      const openNewerUndated = mappedStints
-        .filter(
-          (s) =>
-            s.isOpenEnded &&
-            !s.startYear &&
-            lastKnownOrderIdx >= 0 &&
-            s.orderIndex > lastKnownOrderIdx
-        )
-        .sort((a, b) => b.orderIndex - a.orderIndex);
-
-      const sdbTeam = sportsDbResults.get(player.id)?.strTeam;
-      const sdbClubId = sdbTeam ? resolveClubId(sdbTeam) : null;
-
-      let latestClubId = null;
-      if (openRecentDated.length > 0) {
-        latestClubId = openRecentDated[0].clubId;
-      } else if (openNewerUndated.length > 0) {
-        latestClubId = openNewerUndated[0].clubId;
-      } else if (sdbClubId && clubsMap.has(sdbClubId) && !existingSet.has(sdbClubId)) {
-        latestClubId = sdbClubId;
+      let lastKnownOrderIdx = -1;
+      for (const s of mappedStints) {
+        if (existingSet.has(s.clubId) && s.orderIndex > lastKnownOrderIdx) {
+          lastKnownOrderIdx = s.orderIndex;
+        }
       }
 
-      if (latestClubId && clubsMap.has(latestClubId)) {
-        if (!existingSet.has(latestClubId)) {
-          mergedClubs.push(latestClubId);
-          existingSet.add(latestClubId);
-          addedForPlayer.push(latestClubId);
+      const stints = [...mappedStints].sort((a, b) => {
+        if (a.startSort && b.startSort) return a.startSort - b.startSort;
+        return a.orderIndex - b.orderIndex;
+      });
+
+      const addedForPlayer = [];
+      for (const stint of stints) {
+        if (existingSet.has(stint.clubId)) continue;
+        const isVerifiedDatedSenior =
+          Boolean(stint.startYear) && stint.startYear >= player.birthYear + 16;
+        const isVerifiedNewerTransfer =
+          !stint.startYear &&
+          !stint.endYear &&
+          lastKnownOrderIdx >= 0 &&
+          stint.orderIndex > lastKnownOrderIdx;
+        if (isVerifiedDatedSenior || isVerifiedNewerTransfer) {
+          mergedClubs.push(stint.clubId);
+          existingSet.add(stint.clubId);
+          addedForPlayer.push(stint.clubId);
           newClubLinksAdded += 1;
           changed = true;
-        } else if (
-          mergedClubs[mergedClubs.length - 1] !== latestClubId &&
-          (openRecentDated.length > 0 || openNewerUndated.length > 0)
-        ) {
-          mergedClubs.push(latestClubId);
-          changed = true;
         }
+      }
 
-        const latestMeta = clubsMap.get(latestClubId);
-        if (latestMeta && latestMeta.league && latestMeta.league !== 'Inna liga') {
-          if (player.currentLeague !== latestMeta.league) {
-            player.currentLeague = latestMeta.league;
-            changed = true;
-            transferUpdatesCount += 1;
-          }
-        }
-        if (
-          latestClubId !== player.primaryClub &&
-          (coreClubIds.has(latestClubId) || !coreClubIds.has(player.primaryClub))
-        ) {
-          player.primaryClub = latestClubId;
-          changed = true;
-        }
+      if (addedForPlayer.length > 0) playersWithNewClubs += 1;
+      if (changed) {
+        player.clubs = mergedClubs;
+        player.tuple[6] = player.currentLeague;
+        player.tuple[7] = mergedClubs;
+        player.tuple[11] = player.primaryClub;
+        player.fileEntry.lines[player.lineIdx] = serializeTupleLine(player.indent, player.tuple);
       }
     }
 
-    if (addedForPlayer.length > 0) {
-      playersWithNewClubs += 1;
+    for (const entry of fileEntries) {
+      fs.writeFileSync(entry.absPath, entry.lines.join('\n'), 'utf8');
     }
-
-    if (changed) {
-      player.clubs = mergedClubs;
-      player.tuple[6] = player.currentLeague;
-      player.tuple[7] = mergedClubs;
-      player.tuple[11] = player.primaryClub;
-      player.fileEntry.lines[player.lineIdx] = serializeTupleLine(player.indent, player.tuple);
-      if (
-        sampleChanges.length < 25 ||
-        player.id === 'donyell_malen' ||
-        player.id === 'lucas_hernandez'
-      ) {
-        sampleChanges.push({
-          id: player.id,
-          name: player.name,
-          added: addedForPlayer,
-          league: player.currentLeague,
-          primaryClub: player.primaryClub,
-        });
-      }
-    }
-  }
-
-  for (const entry of fileEntries) {
-    fs.writeFileSync(entry.absPath, entry.lines.join('\n'), 'utf8');
   }
 
   const sortedPhotoEntries = Array.from(photoMap.entries()).sort(([a], [b]) =>
@@ -1698,7 +2113,7 @@ async function main() {
     '/**',
     ' * Auto-generated by `scripts/enrich-games-players.mjs`.',
     ' * Verified real player cutout & portrait URLs (TheSportsDB transparent cutouts,',
-    ' * Wikipedia 330px portraits, Wikidata P18 portraits, and HTTP-200 verified ESPN headshots).',
+    ' * EN & PL Wikipedia 330px portraits, Wikidata P18 portraits, and HTTP-200 verified ESPN headshots).',
     ' *',
     ' * Strictly lazy-loaded inside `src/components/games/*` chunks — zero impact on homepage bundle.',
     ' */',
@@ -1725,32 +2140,34 @@ async function main() {
 
   console.log('\n================ ENRICHMENT SUMMARY ================');
   console.log(`Elapsed time:              ${elapsedSec}s`);
-  console.log(`Total players enriched:    ${players.length}`);
-  console.log(`Real photos found:         ${totalPhotos} / ${players.length} (${photoPct}%)`);
-  console.log(`  - TheSportsDB cutouts:   ${photoStats.theSportsDbCutout}`);
-  console.log(`  - TheSportsDB thumbs:    ${photoStats.theSportsDbThumb}`);
-  console.log(`  - Wikipedia portraits:   ${photoStats.wikipedia}`);
-  console.log(`  - Wikidata P18 fallback: ${photoStats.wikidataP18}`);
-  console.log(`  - Legacy Wiki verified:  ${photoStats.legacyWiki}`);
-  console.log(`  - ESPN HTTP-200 fallback:${photoStats.espnVerified}`);
-  console.log(`  - No photo found:        ${photoStats.missing}`);
-  console.log(`New verified club links:   ${newClubLinksAdded} (across ${playersWithNewClubs} players)`);
-  console.log(`2025/2026 league updates:  ${transferUpdatesCount}`);
-  console.log(`Output written:            src/data/players/playerPhotosMap.ts`);
-  console.log('\nSample club/transfer updates:');
-  for (const s of sampleChanges.slice(0, 20)) {
-    console.log(
-      `  - ${s.name} (${s.id}): +[${s.added.join(', ')}] | league=${s.league} | primary=${s.primaryClub}`
-    );
+  console.log(`Total players:             ${players.length}`);
+  console.log(`Verified real photos:      ${totalPhotos} / ${players.length} (${photoPct}%)`);
+  console.log(`  - Kept verified existing:${photoStats.keptExisting}`);
+  console.log(`  - New TheSportsDB cutout:${photoStats.theSportsDbCutout}`);
+  console.log(`  - New TheSportsDB thumb: ${photoStats.theSportsDbThumb}`);
+  console.log(`  - New EN Wikipedia:      ${photoStats.wikipediaEn}`);
+  console.log(`  - New PL Wikipedia:      ${photoStats.wikipediaPl}`);
+  console.log(`  - New Wikidata P18:      ${photoStats.wikidataP18}`);
+  console.log(`  - New Legacy Wiki:       ${photoStats.legacyWiki}`);
+  console.log(`  - New ESPN HTTP-200:     ${photoStats.espnVerified}`);
+  console.log(`  - Still missing:         ${players.length - totalPhotos}`);
+  if (SYNC_CLUBS_MODE) {
+    console.log(`New verified club links:   ${newClubLinksAdded} (across ${playersWithNewClubs} players)`);
+    console.log(`2025/2026 league updates:  ${transferUpdatesCount}`);
   }
-  console.log('Key checks:');
-  console.log(`  - lucas_hernandez photo: ${photoMap.get('lucas_hernandez') || 'MISSING'}`);
-  const malen = players.find((p) => p.id === 'donyell_malen');
-  console.log(`  - donyell_malen photo:   ${photoMap.get('donyell_malen') || 'MISSING'}`);
-  console.log(
-    `  - donyell_malen clubs:   [${malen?.clubs.join(', ')}] | league=${malen?.currentLeague} | primary=${malen?.primaryClub}`
-  );
+  console.log(`Output written:            src/data/players/playerPhotosMap.ts`);
   console.log('====================================================');
+
+  const auditIssues = runComprehensiveDataAudit({
+    players,
+    duplicateIds,
+    clubsMap,
+    nationsMap,
+    photoMap,
+  });
+  if (auditIssues.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((err) => {

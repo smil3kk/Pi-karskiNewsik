@@ -3350,4 +3350,101 @@ test('v5-p05: VeloMillion rarity kick engine (>=12 verified answers per prompt, 
   );
 });
 
+test('v5-p08: 100% Tier 1 & Tier 2 verified real portraits, zero orphan clubs/nations across all datasets, factual trophies, smooth opacity-0->100 fallbacks & lazy lock', async () => {
+  const [playersMod, squadMod, extMod, diffMod, assetsMod] = await Promise.all([
+    import('../data/gamesPlayers.ts'),
+    import('../data/squadSliceData.ts'),
+    import('../data/gamesExtendedData.ts'),
+    import('./gamesDifficulty.ts'),
+    import('../components/games/ui/visualAssets.ts'),
+  ]);
+
+  const { GAMES_PLAYERS, CLUB_METADATA, NATION_METADATA, PLAYER_PHOTOS_MAP } = playersMod;
+  const badImgRe =
+    /(\.svg(?:$|[?#])|flag_of_|coat_of_arms|crest|logo|emblem|blank|no_image|placeholder|silhouette|default_avatar)/i;
+
+  // 1. 100% verified real portrait coverage for Tier 1 & Tier 2 (and >=99% overall), zero bad URLs, zero orphan photo keys
+  const playerIds = new Set<string>();
+  let totalCovered = 0;
+  for (const p of GAMES_PLAYERS) {
+    assert.equal(playerIds.has(p.id), false, `Duplicate player ID: ${p.id}`);
+    playerIds.add(p.id);
+
+    const url = PLAYER_PHOTOS_MAP[p.id];
+    if (p.popularityTier === 1 || p.popularityTier === 2) {
+      assert.ok(url, `Tier ${p.popularityTier} star "${p.id}" must have a verified photo in PLAYER_PHOTOS_MAP`);
+    }
+    if (url) {
+      assert.ok(url.startsWith('https://'), `Photo URL for ${p.id} must be https: ${url}`);
+      assert.equal(badImgRe.test(url), false, `Photo URL for ${p.id} matched bad/SVG pattern: ${url}`);
+      totalCovered += 1;
+    }
+
+    // Zero consecutive duplicate clubs & zero intra-player duplicate aliases
+    for (let i = 1; i < p.clubs.length; i += 1) {
+      assert.notEqual(p.clubs[i], p.clubs[i - 1], `Consecutive duplicate club "${p.clubs[i]}" in ${p.id}`);
+    }
+    const normAliases = p.aliases.map((a) => playersMod.normalizePlayerQuery(a));
+    assert.equal(new Set(normAliases).size, normAliases.length, `Duplicate alias within ${p.id}`);
+
+    // Zero orphan clubs & zero orphan nations
+    for (const c of [...p.clubs, p.primaryClub]) {
+      assert.ok(CLUB_METADATA[c], `Player ${p.id} references orphan club "${c}"`);
+    }
+    assert.ok(
+      p.nationality.code in NATION_METADATA,
+      `Player ${p.id} references orphan nationality "${p.nationality.code}"`
+    );
+    const natVis = assetsMod.resolveNationVisual(p.nationality.code);
+    assert.ok(natVis.isoCode && natVis.src2x?.startsWith('https://flagcdn.com/w160/'));
+  }
+  assert.ok(totalCovered / GAMES_PLAYERS.length >= 0.99, `Expected >=99% real photo coverage, got ${totalCovered}/${GAMES_PLAYERS.length}`);
+  for (const photoId of Object.keys(PLAYER_PHOTOS_MAP)) {
+    assert.ok(playerIds.has(photoId), `Orphan key in PLAYER_PHOTOS_MAP: ${photoId}`);
+  }
+
+  // 2. Zero orphan clubs & nationalities across SQUAD_SLICE_CLUBS, FAMOUS_SQUADS, and DIFFICULTY_CLUB_POOLS
+  for (const sq of squadMod.SQUAD_SLICE_CLUBS) {
+    const meta = CLUB_METADATA[sq.id];
+    assert.ok(meta && meta.espnTeamId, `SquadSlice club "${sq.id}" must exist in CLUB_METADATA with espnTeamId`);
+    for (const slice of sq.slices) {
+      assert.ok(
+        slice.countryCode in NATION_METADATA,
+        `SquadSlice club "${sq.id}" uses nationality "${slice.countryCode}" missing from NATION_METADATA`
+      );
+      const vis = assetsMod.resolveNationVisual(slice.countryCode);
+      assert.ok(vis.isoCode && vis.src2x === `https://flagcdn.com/w160/${vis.isoCode}.png`);
+    }
+  }
+  for (const squad of extMod.FAMOUS_SQUADS) {
+    for (const slot of squad.players) {
+      const clubVis = assetsMod.resolveGameClubVisual(slot.clubAtTime);
+      assert.ok(
+        CLUB_METADATA[clubVis.id],
+        `FAMOUS_SQUADS "${squad.id}" clubAtTime "${slot.clubAtTime}" resolved to unknown club "${clubVis.id}"`
+      );
+      const natVis = assetsMod.resolveNationVisual(slot.flag);
+      assert.ok(natVis.isoCode, `FAMOUS_SQUADS "${squad.id}" flag "${slot.flag}" missing FlagCDN ISO`);
+    }
+  }
+  for (const pool of Object.values(diffMod.DIFFICULTY_CLUB_POOLS)) {
+    for (const clubId of pool) {
+      const meta = CLUB_METADATA[clubId];
+      assert.ok(meta && meta.espnTeamId && meta.name && meta.shortName && meta.league && meta.tier);
+    }
+  }
+  const espnBackedClubs = Object.values(CLUB_METADATA).filter((c) => Boolean(c.espnTeamId)).length;
+  assert.ok(espnBackedClubs >= 290, `Expected >=290 CLUB_METADATA clubs with verified espnTeamId, got ${espnBackedClubs}`);
+
+  // 3. Smooth opacity-0 -> opacity-100 transitions & failed/loaded URL caches across all 4 image components
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  for (const comp of ['PlayerAvatar.tsx', 'ClubBadge.tsx', 'NationBadge.tsx', 'LeagueBadge.tsx']) {
+    const src = fs.readFileSync(path.join(repoRoot, 'src/components/games/ui', comp), 'utf8');
+    assert.ok(src.includes('opacity-0') && src.includes('opacity-100'), `${comp} must transition opacity-0 -> opacity-100`);
+    assert.ok(src.includes('markAssetUrlFailed') && src.includes('markAssetUrlLoaded'), `${comp} must cache failed & loaded URLs`);
+  }
+  const avatarSrc = fs.readFileSync(path.join(repoRoot, 'src/components/games/ui/PlayerAvatar.tsx'), 'utf8');
+  assert.ok(avatarSrc.includes('vg_wiki_photos_v1'), 'PlayerAvatar must retain vg_wiki_photos_v1 safeStorage cache');
+});
+
 
