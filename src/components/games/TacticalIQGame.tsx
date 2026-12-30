@@ -99,25 +99,80 @@ function getDailyTacticalStorageKey(difficulty: GameDifficulty): string {
     : `vg_games_tactical_iq_daily_v1_${difficulty}`;
 }
 
+/**
+ * Curated 3-tier tactical scenario pools:
+ * - Easy (8 iconic core concepts): False 9, Gegenpressing, Sweeper-Keeper, Inverted Winger, Low Block, Diamond 4-4-2, Direct Counter, Catenaccio
+ * - Medium (8 intermediate coaching systems): Box Midfield, Sideline Trap, Half-Space, Underlap, 3-5-2 Wingbacks, Pressing Trigger, Regista, High Offside Trap
+ * - Hard (8 advanced analyst schemes): Salida Lavolpiana, Third-Man Run, Rest-Defense, Cover Shadow, Mezzala, 5-Lane Positional Play, Sideline Trap, High Offside Trap
+ */
+const EASY_TACTICAL_IDS = new Set<string>([
+  'false_nine_messi',
+  'gegenpressing_klopp',
+  'high_line_sweeper_keeper',
+  'inverted_winger_robben',
+  'low_block_541',
+  'diamond_442_ancelotti',
+  'mourinho_direct_counter',
+  'catenaccio_libero',
+]);
+
+const MEDIUM_TACTICAL_IDS = new Set<string>([
+  'inverted_fullback_box',
+  'sideline_pressing_trap',
+  'half_space_cutback',
+  'overlap_vs_underlap',
+  'wingback_352_inzaghi',
+  'pressing_trigger',
+  'regista_deep_playmaker',
+  'high_offside_trap_flick',
+]);
+
+const HARD_TACTICAL_IDS = new Set<string>([
+  'salida_lavolpiana',
+  'third_man_run',
+  'rest_defense_structure',
+  'cover_shadow_pressing',
+  'mezzala_halfspace_run',
+  'positional_play_5_lanes',
+  'sideline_pressing_trap',
+  'high_offside_trap_flick',
+]);
+
+const TACTICAL_DIFFICULTY_META: Record<
+  GameDifficulty,
+  { pl: string; en: string; pillClass: string }
+> = {
+  easy: {
+    pl: '🟢 Łatwy · Podstawy taktyki',
+    en: '🟢 Easy · Core Tactics',
+    pillClass:
+      'bg-emerald-500/15 border-emerald-400/45 text-emerald-700 dark:text-emerald-300',
+  },
+  medium: {
+    pl: '🟡 Średni · Poziom trenera',
+    en: '🟡 Medium · Coach Level',
+    pillClass:
+      'bg-amber-500/15 border-amber-400/45 text-amber-800 dark:text-amber-300',
+  },
+  hard: {
+    pl: '🔴 Trudny · Analityk UEFA Pro',
+    en: '🔴 Hard · UEFA Pro Analyst',
+    pillClass:
+      'bg-rose-500/15 border-rose-400/45 text-rose-700 dark:text-rose-300',
+  },
+};
+
 function getTacticalPoolForDifficulty(
   difficulty: GameDifficulty = 'medium'
 ): readonly TacticalScenario[] {
-  if (difficulty === 'easy') {
-    const easyPool = TACTICAL_SCENARIOS.filter(
-      (s) => s.category === 'formations' || s.category === 'roles'
-    );
-    return easyPool.length >= ROUNDS_PER_GAME ? easyPool : TACTICAL_SCENARIOS;
-  }
-  if (difficulty === 'hard') {
-    const hardPool = TACTICAL_SCENARIOS.filter(
-      (s) =>
-        s.category === 'pressing' ||
-        s.category === 'transitions' ||
-        s.category === 'history'
-    );
-    return hardPool.length >= ROUNDS_PER_GAME ? hardPool : TACTICAL_SCENARIOS;
-  }
-  return TACTICAL_SCENARIOS;
+  const idSet =
+    difficulty === 'easy'
+      ? EASY_TACTICAL_IDS
+      : difficulty === 'hard'
+        ? HARD_TACTICAL_IDS
+        : MEDIUM_TACTICAL_IDS;
+  const filtered = TACTICAL_SCENARIOS.filter((s) => idSet.has(s.id));
+  return filtered.length >= ROUNDS_PER_GAME ? filtered : TACTICAL_SCENARIOS;
 }
 
 const CATEGORY_META: Record<
@@ -446,13 +501,13 @@ function buildTacticalIQShareText(params: {
 // INTERACTIVE DARK-SLATE SVG TACTICAL WHITEBOARD
 // ============================================================================
 
-const BOARD_W = 600;
-const BOARD_H = 420;
-const PITCH_X = 32;
-const PITCH_Y = 22;
-const PITCH_W = 536;
-const PITCH_H = 376;
-const TOKEN_RADIUS = 16.5;
+const BOARD_W = 680;
+const BOARD_H = 468;
+const PITCH_X = 36;
+const PITCH_Y = 24;
+const PITCH_W = 608;
+const PITCH_H = 420;
+const TOKEN_RADIUS = 19.5;
 
 function mapPitchX(xPct: number): number {
   return PITCH_X + (Math.max(0, Math.min(100, xPct)) / 100) * PITCH_W;
@@ -711,39 +766,39 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
         </div>
       </div>
 
-      {/* Crisp Dark-Slate SVG Tactical Pitch */}
-      <div className="relative px-2 py-2 sm:px-3 sm:py-2.5 bg-gradient-to-b from-[#0A1120] via-[#0E1729] to-[#0A1120]">
+      {/* Ultra-Crisp Dark-Stadium SVG Tactical Pitch */}
+      <div className="relative px-2 py-2.5 sm:px-3.5 sm:py-3 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.14),_transparent_62%),linear-gradient(180deg,#06101E_0%,#091829_50%,#050E1B_100%)]">
         <svg
           viewBox={`0 0 ${BOARD_W} ${BOARD_H}`}
           role="img"
           aria-label={svgAriaLabel}
-          className="w-full h-auto max-h-[340px] sm:max-h-[370px] mx-auto block select-none"
+          className="w-full h-auto max-h-[410px] sm:max-h-[468px] mx-auto block select-none"
         >
           <title>{svgAriaLabel}</title>
           <defs>
             <linearGradient id={gradIds.boardBg} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0E1A2B" />
-              <stop offset="50%" stopColor="#112034" />
-              <stop offset="100%" stopColor="#0C1726" />
+              <stop offset="0%" stopColor="#08241C" />
+              <stop offset="50%" stopColor="#0B2E24" />
+              <stop offset="100%" stopColor="#071F18" />
             </linearGradient>
 
-            <radialGradient id={gradIds.attackGrad} cx="35%" cy="30%" r="70%">
+            <radialGradient id={gradIds.attackGrad} cx="35%" cy="28%" r="72%">
               <stop offset="0%" stopColor="#38BDF8" />
-              <stop offset="100%" stopColor="#0284C7" />
+              <stop offset="100%" stopColor="#0369A1" />
             </radialGradient>
 
-            <radialGradient id={gradIds.highlightGrad} cx="35%" cy="30%" r="70%">
+            <radialGradient id={gradIds.highlightGrad} cx="35%" cy="28%" r="72%">
               <stop offset="0%" stopColor="#34D399" />
-              <stop offset="100%" stopColor="#059669" />
+              <stop offset="100%" stopColor="#047857" />
             </radialGradient>
 
-            <radialGradient id={gradIds.defenseGrad} cx="35%" cy="30%" r="70%">
+            <radialGradient id={gradIds.defenseGrad} cx="35%" cy="28%" r="72%">
               <stop offset="0%" stopColor="#FB7185" />
               <stop offset="100%" stopColor="#BE123C" />
             </radialGradient>
 
             <filter id={gradIds.tokenShadow} x="-35%" y="-35%" width="170%" height="170%">
-              <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#020617" floodOpacity="0.65" />
+              <feDropShadow dx="0" dy="3.5" stdDeviation="3.5" floodColor="#020617" floodOpacity="0.72" />
             </filter>
 
             <marker
@@ -751,8 +806,8 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="6.5"
-              markerHeight="6.5"
+              markerWidth="7"
+              markerHeight="7"
               orient="auto-start-reverse"
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#34D399" />
@@ -763,8 +818,8 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="6.5"
-              markerHeight="6.5"
+              markerWidth="7"
+              markerHeight="7"
               orient="auto-start-reverse"
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8" />
@@ -775,8 +830,8 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="6.5"
-              markerHeight="6.5"
+              markerWidth="7"
+              markerHeight="7"
               orient="auto-start-reverse"
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#FB7185" />
@@ -785,39 +840,39 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
             <style>{`
               @media (prefers-reduced-motion: no-preference) {
                 .vg-tac-dash-run {
-                  animation: vgTacDashFlow 1.25s linear infinite;
+                  animation: vgTacDashFlow 1.05s linear infinite;
                 }
                 .vg-tac-pulse-ring {
-                  animation: vgTacPulse 2.1s ease-out infinite;
+                  animation: vgTacPulse 2.0s ease-out infinite;
                   transform-box: fill-box;
                   transform-origin: center;
                 }
               }
               @keyframes vgTacDashFlow {
-                from { stroke-dashoffset: 24; }
+                from { stroke-dashoffset: 26; }
                 to { stroke-dashoffset: 0; }
               }
               @keyframes vgTacPulse {
-                0% { transform: scale(1); opacity: 0.72; }
-                75% { transform: scale(1.62); opacity: 0; }
-                100% { transform: scale(1.62); opacity: 0; }
+                0% { transform: scale(1); opacity: 0.78; }
+                75% { transform: scale(1.64); opacity: 0; }
+                100% { transform: scale(1.64); opacity: 0; }
               }
             `}</style>
           </defs>
 
-          {/* Dark-Slate Whiteboard Surface */}
+          {/* Dark-Stadium Pitch Surface */}
           <rect
             x={PITCH_X}
             y={PITCH_Y}
             width={PITCH_W}
             height={PITCH_H}
-            rx={10}
+            rx={12}
             fill={`url(#${gradIds.boardBg})`}
-            stroke="rgba(148, 163, 184, 0.34)"
-            strokeWidth={1.75}
+            stroke="rgba(167, 243, 208, 0.36)"
+            strokeWidth={2}
           />
 
-          {/* Subtle Alternating Tactical Turf Stripes */}
+          {/* Alternating Mowed Stadium Turf Stripes */}
           {Array.from({ length: 8 }, (_, idx) => {
             const stripeH = PITCH_H / 8;
             if (idx % 2 === 1) return null;
@@ -828,7 +883,7 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                 y={PITCH_Y + idx * stripeH}
                 width={PITCH_W - 2}
                 height={stripeH}
-                fill="rgba(52, 211, 153, 0.032)"
+                fill="rgba(52, 211, 153, 0.05)"
               />
             );
           })}
@@ -845,10 +900,10 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                 y2={PITCH_Y + PITCH_H - 2}
                 stroke={
                   showFiveLanes
-                    ? 'rgba(52, 211, 153, 0.34)'
-                    : 'rgba(148, 163, 184, 0.11)'
+                    ? 'rgba(52, 211, 153, 0.44)'
+                    : 'rgba(203, 213, 225, 0.14)'
                 }
-                strokeWidth={showFiveLanes ? 1.4 : 1}
+                strokeWidth={showFiveLanes ? 1.6 : 1}
                 strokeDasharray="4 6"
               />
             );
@@ -862,9 +917,9 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
               width={mapPitchX(100) - mapPitchX(72)}
               height={mapPitchY(74) - mapPitchY(40)}
               rx={8}
-              fill="rgba(251, 113, 133, 0.10)"
-              stroke="rgba(251, 113, 133, 0.35)"
-              strokeWidth={1.2}
+              fill="rgba(251, 113, 133, 0.14)"
+              stroke="rgba(251, 113, 133, 0.45)"
+              strokeWidth={1.5}
               strokeDasharray="5 4"
             />
           )}
@@ -875,8 +930,8 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
               y1={mapPitchY(46)}
               x2={PITCH_X + PITCH_W - 4}
               y2={mapPitchY(46)}
-              stroke="rgba(251, 113, 133, 0.55)"
-              strokeWidth={1.6}
+              stroke="rgba(251, 113, 133, 0.65)"
+              strokeWidth={2}
               strokeDasharray="6 4"
             />
           )}
@@ -887,151 +942,151 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
             y1={PITCH_Y + PITCH_H / 2}
             x2={PITCH_X + PITCH_W}
             y2={PITCH_Y + PITCH_H / 2}
-            stroke="rgba(148, 163, 184, 0.30)"
-            strokeWidth={1.5}
+            stroke="rgba(226, 232, 240, 0.34)"
+            strokeWidth={1.75}
           />
           <circle
             cx={PITCH_X + PITCH_W / 2}
             cy={PITCH_Y + PITCH_H / 2}
-            r={44}
+            r={50}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.5}
+            stroke="rgba(226, 232, 240, 0.32)"
+            strokeWidth={1.75}
           />
           <circle
             cx={PITCH_X + PITCH_W / 2}
             cy={PITCH_Y + PITCH_H / 2}
-            r={3.2}
-            fill="rgba(148, 163, 184, 0.45)"
+            r={3.5}
+            fill="rgba(226, 232, 240, 0.55)"
           />
 
           {/* Top Penalty Box, 6-Yard Box, Goal Frame & Arc */}
           <rect
-            x={BOARD_W / 2 - 122}
+            x={BOARD_W / 2 - 138}
             y={PITCH_Y}
-            width={244}
-            height={66}
+            width={276}
+            height={74}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.30)"
+            stroke="rgba(226, 232, 240, 0.34)"
+            strokeWidth={1.75}
+          />
+          <rect
+            x={BOARD_W / 2 - 66}
+            y={PITCH_Y}
+            width={132}
+            height={26}
+            fill="none"
+            stroke="rgba(226, 232, 240, 0.30)"
             strokeWidth={1.5}
           />
           <rect
-            x={BOARD_W / 2 - 58}
-            y={PITCH_Y}
-            width={116}
-            height={23}
-            fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.35}
-          />
-          <rect
-            x={BOARD_W / 2 - 34}
-            y={PITCH_Y - 8}
-            width={68}
-            height={8}
+            x={BOARD_W / 2 - 38}
+            y={PITCH_Y - 9}
+            width={76}
+            height={9}
             rx={2}
-            fill="rgba(148, 163, 184, 0.10)"
-            stroke="rgba(148, 163, 184, 0.45)"
-            strokeWidth={1.4}
+            fill="rgba(226, 232, 240, 0.14)"
+            stroke="rgba(226, 232, 240, 0.52)"
+            strokeWidth={1.6}
           />
           <circle
             cx={BOARD_W / 2}
-            cy={PITCH_Y + 46}
-            r={2.5}
-            fill="rgba(148, 163, 184, 0.42)"
+            cy={PITCH_Y + 52}
+            r={2.8}
+            fill="rgba(226, 232, 240, 0.48)"
           />
           <path
-            d={`M ${BOARD_W / 2 - 36} ${PITCH_Y + 66} A 42 42 0 0 0 ${BOARD_W / 2 + 36} ${PITCH_Y + 66}`}
+            d={`M ${BOARD_W / 2 - 42} ${PITCH_Y + 74} A 48 48 0 0 0 ${BOARD_W / 2 + 42} ${PITCH_Y + 74}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.26)"
-            strokeWidth={1.4}
+            stroke="rgba(226, 232, 240, 0.30)"
+            strokeWidth={1.5}
           />
 
           {/* Bottom Penalty Box, 6-Yard Box, Goal Frame & Arc */}
           <rect
-            x={BOARD_W / 2 - 122}
-            y={PITCH_Y + PITCH_H - 66}
-            width={244}
-            height={66}
+            x={BOARD_W / 2 - 138}
+            y={PITCH_Y + PITCH_H - 74}
+            width={276}
+            height={74}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.30)"
+            stroke="rgba(226, 232, 240, 0.34)"
+            strokeWidth={1.75}
+          />
+          <rect
+            x={BOARD_W / 2 - 66}
+            y={PITCH_Y + PITCH_H - 26}
+            width={132}
+            height={26}
+            fill="none"
+            stroke="rgba(226, 232, 240, 0.30)"
             strokeWidth={1.5}
           />
           <rect
-            x={BOARD_W / 2 - 58}
-            y={PITCH_Y + PITCH_H - 23}
-            width={116}
-            height={23}
-            fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.35}
-          />
-          <rect
-            x={BOARD_W / 2 - 34}
+            x={BOARD_W / 2 - 38}
             y={PITCH_Y + PITCH_H}
-            width={68}
-            height={8}
+            width={76}
+            height={9}
             rx={2}
-            fill="rgba(148, 163, 184, 0.10)"
-            stroke="rgba(148, 163, 184, 0.45)"
-            strokeWidth={1.4}
+            fill="rgba(226, 232, 240, 0.14)"
+            stroke="rgba(226, 232, 240, 0.52)"
+            strokeWidth={1.6}
           />
           <circle
             cx={BOARD_W / 2}
-            cy={PITCH_Y + PITCH_H - 46}
-            r={2.5}
-            fill="rgba(148, 163, 184, 0.42)"
+            cy={PITCH_Y + PITCH_H - 52}
+            r={2.8}
+            fill="rgba(226, 232, 240, 0.48)"
           />
           <path
-            d={`M ${BOARD_W / 2 - 36} ${PITCH_Y + PITCH_H - 66} A 42 42 0 0 1 ${BOARD_W / 2 + 36} ${PITCH_Y + PITCH_H - 66}`}
+            d={`M ${BOARD_W / 2 - 42} ${PITCH_Y + PITCH_H - 74} A 48 48 0 0 1 ${BOARD_W / 2 + 42} ${PITCH_Y + PITCH_H - 74}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.26)"
-            strokeWidth={1.4}
+            stroke="rgba(226, 232, 240, 0.30)"
+            strokeWidth={1.5}
           />
 
           {/* Subtle Corner Arcs */}
           <path
-            d={`M ${PITCH_X + 12} ${PITCH_Y} A 12 12 0 0 1 ${PITCH_X} ${PITCH_Y + 12}`}
+            d={`M ${PITCH_X + 14} ${PITCH_Y} A 14 14 0 0 1 ${PITCH_X} ${PITCH_Y + 14}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.3}
+            stroke="rgba(226, 232, 240, 0.32)"
+            strokeWidth={1.4}
           />
           <path
-            d={`M ${PITCH_X + PITCH_W - 12} ${PITCH_Y} A 12 12 0 0 0 ${PITCH_X + PITCH_W} ${PITCH_Y + 12}`}
+            d={`M ${PITCH_X + PITCH_W - 14} ${PITCH_Y} A 14 14 0 0 0 ${PITCH_X + PITCH_W} ${PITCH_Y + 14}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.3}
+            stroke="rgba(226, 232, 240, 0.32)"
+            strokeWidth={1.4}
           />
           <path
-            d={`M ${PITCH_X + 12} ${PITCH_Y + PITCH_H} A 12 12 0 0 0 ${PITCH_X} ${PITCH_Y + PITCH_H - 12}`}
+            d={`M ${PITCH_X + 14} ${PITCH_Y + PITCH_H} A 14 14 0 0 0 ${PITCH_X} ${PITCH_Y + PITCH_H - 14}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.3}
+            stroke="rgba(226, 232, 240, 0.32)"
+            strokeWidth={1.4}
           />
           <path
-            d={`M ${PITCH_X + PITCH_W - 12} ${PITCH_Y + PITCH_H} A 12 12 0 0 1 ${PITCH_X + PITCH_W} ${PITCH_Y + PITCH_H - 12}`}
+            d={`M ${PITCH_X + PITCH_W - 14} ${PITCH_Y + PITCH_H} A 14 14 0 0 1 ${PITCH_X + PITCH_W} ${PITCH_Y + PITCH_H - 14}`}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.28)"
-            strokeWidth={1.3}
+            stroke="rgba(226, 232, 240, 0.32)"
+            strokeWidth={1.4}
           />
 
           {/* Left Margin Attack Direction Indicator */}
-          <g opacity={0.48}>
+          <g opacity={0.56}>
             <text
-              x={16}
+              x={17}
               y={BOARD_H / 2}
-              fill="#94A3B8"
-              fontSize="9.5"
-              fontWeight="700"
-              letterSpacing="1.6"
+              fill="#A7F3D0"
+              fontSize="10"
+              fontWeight="800"
+              letterSpacing="1.8"
               textAnchor="middle"
-              transform={`rotate(-90 16 ${BOARD_H / 2})`}
+              transform={`rotate(-90 17 ${BOARD_H / 2})`}
             >
               {lang === 'pl' ? 'KIERUNEK ATAKU →' : 'ATTACK DIRECTION →'}
             </text>
           </g>
 
-          {/* Animated Dashed Movement Arrows & Ghost Landing Spots */}
+          {/* Smooth Glowing Animated Movement Arrows & Traveling Signal Orbs */}
           <g>
             {arrows.map(({ token, geo }) => (
               <g key={`arrow-${token.id}`}>
@@ -1039,35 +1094,47 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                 <circle
                   cx={geo.targetX}
                   cy={geo.targetY}
-                  r={10.5}
+                  r={12}
                   fill="none"
                   stroke={geo.strokeColor}
-                  strokeOpacity={0.34}
-                  strokeWidth={1.3}
+                  strokeOpacity={0.42}
+                  strokeWidth={1.5}
                   strokeDasharray="3 3"
                 />
-                {/* Soft under-glow for highlighted tactical vector */}
-                {geo.isHighlight && (
-                  <path
-                    d={geo.pathD}
-                    fill="none"
-                    stroke={geo.strokeColor}
-                    strokeOpacity={0.22}
-                    strokeWidth={7}
-                    strokeLinecap="round"
-                  />
-                )}
+                {/* Soft under-glow along tactical vector */}
+                <path
+                  d={geo.pathD}
+                  fill="none"
+                  stroke={geo.strokeColor}
+                  strokeOpacity={geo.isHighlight ? 0.26 : 0.14}
+                  strokeWidth={geo.isHighlight ? 8 : 5.5}
+                  strokeLinecap="round"
+                />
                 {/* Animated dashed tactical movement path */}
                 <path
                   d={geo.pathD}
                   fill="none"
                   stroke={geo.strokeColor}
-                  strokeWidth={geo.isHighlight ? 2.8 : 2.25}
-                  strokeDasharray="7 5"
+                  strokeWidth={geo.isHighlight ? 3.2 : 2.5}
+                  strokeDasharray="8 5"
                   strokeLinecap="round"
                   markerEnd={`url(#${geo.markerId})`}
                   className={animating ? 'vg-tac-dash-run' : undefined}
                 />
+                {/* Smooth traveling light bead along the movement arrow */}
+                {animating && (
+                  <circle
+                    r={geo.isHighlight ? 3.6 : 2.8}
+                    fill="#FFFFFF"
+                    opacity={0.92}
+                  >
+                    <animateMotion
+                      dur={geo.isHighlight ? '1.6s' : '2.0s'}
+                      repeatCount="indefinite"
+                      path={geo.pathD}
+                    />
+                  </circle>
+                )}
               </g>
             ))}
           </g>
@@ -1098,7 +1165,7 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                     : '#FDA4AF';
 
               const pulseColor = isAttack ? '#34D399' : '#FB7185';
-              const fontSize = token.label.length >= 3 ? 9.5 : 11.5;
+              const fontSize = token.label.length >= 3 ? 11 : 13.5;
 
               return (
                 <g
@@ -1118,12 +1185,12 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                     <circle
                       cx={cx}
                       cy={cy}
-                      r={TOKEN_RADIUS + 2}
+                      r={TOKEN_RADIUS + 2.5}
                       fill="none"
                       stroke={pulseColor}
-                      strokeWidth={2}
+                      strokeWidth={2.2}
                       className={animating ? 'vg-tac-pulse-ring' : undefined}
-                      opacity={animating ? 0.65 : 0.45}
+                      opacity={animating ? 0.7 : 0.45}
                     />
                   )}
 
@@ -1131,10 +1198,10 @@ const TacticalWhiteboard = memo(function TacticalWhiteboard({
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isInspected ? TOKEN_RADIUS + 1.5 : TOKEN_RADIUS}
+                    r={isInspected ? TOKEN_RADIUS + 2 : TOKEN_RADIUS}
                     fill={fillUrl}
                     stroke={rimColor}
-                    strokeWidth={isHighlight || isInspected ? 2.4 : 1.7}
+                    strokeWidth={isHighlight || isInspected ? 2.6 : 1.9}
                     filter={`url(#${gradIds.tokenShadow})`}
                   />
 
@@ -1604,6 +1671,14 @@ export const TacticalIQGame = memo(function TacticalIQGame({
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/40 text-[#92400E] dark:text-[#FFD685] text-[10px] font-extrabold uppercase tracking-wider">
                   ⭐ EXCLUSIVE
                 </span>
+                <span
+                  data-testid="tactical-difficulty-pill"
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${TACTICAL_DIFFICULTY_META[difficulty].pillClass}`}
+                >
+                  {lang === 'pl'
+                    ? TACTICAL_DIFFICULTY_META[difficulty].pl
+                    : TACTICAL_DIFFICULTY_META[difficulty].en}
+                </span>
               </div>
               <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
                 {mode === 'daily'
@@ -1611,8 +1686,8 @@ export const TacticalIQGame = memo(function TacticalIQGame({
                     ? `Wyzwanie Trenera · ${formatDateDots(todayKey)} · 5 sytuacji taktycznych`
                     : `Coach Challenge · ${formatDateDots(todayKey)} · 5 tactical scenarios`
                   : lang === 'pl'
-                    ? `Tryb Bez Limitu · ${TACTICAL_SCENARIOS.length} scenariuszy z tablicy`
-                    : `Unlimited Mode · ${TACTICAL_SCENARIOS.length} curated board scenarios`}
+                    ? `Tryb Bez Limitu · ${getTacticalPoolForDifficulty(difficulty).length} scenariuszy na tym poziomie`
+                    : `Unlimited Mode · ${getTacticalPoolForDifficulty(difficulty).length} scenarios at this tier`}
               </p>
             </div>
           </div>

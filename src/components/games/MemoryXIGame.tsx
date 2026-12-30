@@ -134,14 +134,14 @@ const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_memory_xi_unlimited_v1';
 const DIFFICULTIES: readonly DifficultyConfig[] = [
   {
     id: 'easy',
-    seconds: 14,
+    seconds: 15,
     maxLives: 4,
-    labelPl: 'Łatwy: 14s',
-    labelEn: 'Easy: 14s',
-    shortLabelPl: '14s · Łatwy',
-    shortLabelEn: '14s · Easy',
-    descPl: '14 sekund + podpowiedź pozycji na zakrytych kartach + 4 życia (×1.0)',
-    descEn: '14 seconds + position badge shown on face-down cards + 4 lives (×1.0)',
+    labelPl: 'Łatwy: 15s',
+    labelEn: 'Easy: 15s',
+    shortLabelPl: '15s · Łatwy',
+    shortLabelEn: '15s · Easy',
+    descPl: '15 sekund + pozycje widoczne po odwróceniu kart + 4 życia (×1.0)',
+    descEn: '15 seconds + positions visible on face-down cards + 4 lives (×1.0)',
     multiplier: 1.0,
     showPositionHint: true,
     accentClass: 'text-[#1D9A43] dark:text-[#34D399]',
@@ -156,8 +156,8 @@ const DIFFICULTIES: readonly DifficultyConfig[] = [
     labelEn: 'Medium: 10s',
     shortLabelPl: '10s · Średni',
     shortLabelEn: '10s · Medium',
-    descPl: '10 sekund · czyste karty „?” · 3 życia (×1.2)',
-    descEn: '10 seconds · pure “?” cards · 3 lives (×1.2)',
+    descPl: '10 sekund · zakryte karty „?” · 3 życia (×1.2)',
+    descEn: '10 seconds · face-down “?” cards · 3 lives (×1.2)',
     multiplier: 1.2,
     showPositionHint: false,
     accentClass: 'text-[#0071E3] dark:text-[#5AC8FA]',
@@ -172,8 +172,8 @@ const DIFFICULTIES: readonly DifficultyConfig[] = [
     labelEn: 'Hard: 6s',
     shortLabelPl: '6s · Trudny',
     shortLabelEn: '6s · Hard',
-    descPl: '6 sekund · błyskawiczna pamięć · 2 życia, maks. punkty (×1.5)',
-    descEn: '6 seconds · lightning flash-memory · 2 lives, max points (×1.5)',
+    descPl: '6 sekund · zero podpowiedzi pozycji · 2 życia, maks. punkty (×1.5)',
+    descEn: '6 seconds · zero position hints · 2 lives, max points (×1.5)',
     multiplier: 1.5,
     showPositionHint: false,
     accentClass: 'text-[#D70039] dark:text-[#FF6482]',
@@ -477,11 +477,27 @@ export const MemoryXIGame = memo(function MemoryXIGame({
   );
   const [phase, setPhase] = useState<MemoryPhase>('setup');
 
-  // Sync when global difficulty selector changes in sticky back bar
+  // Sync when global difficulty selector changes in sticky back bar (strict timer cleanup)
   const prevGlobalDiffRef = useRef<GameDifficulty | undefined>(globalDifficultyProp);
   useEffect(() => {
     if (!globalDifficultyProp || prevGlobalDiffRef.current === globalDifficultyProp) return;
     prevGlobalDiffRef.current = globalDifficultyProp;
+    if (studyIntervalRef.current !== null) {
+      window.clearInterval(studyIntervalRef.current);
+      studyIntervalRef.current = null;
+    }
+    if (wrongFlashTimerRef.current !== null) {
+      window.clearTimeout(wrongFlashTimerRef.current);
+      wrongFlashTimerRef.current = null;
+    }
+    if (hintPulseTimerRef.current !== null) {
+      window.clearTimeout(hintPulseTimerRef.current);
+      hintPulseTimerRef.current = null;
+    }
+    if (hitPopTimerRef.current !== null) {
+      window.clearTimeout(hitPopTimerRef.current);
+      hitPopTimerRef.current = null;
+    }
     const mapped = mapGlobalToMemoryDifficulty(globalDifficultyProp);
     setDifficulty(mapped);
     setPhase('setup');
@@ -1040,15 +1056,17 @@ export const MemoryXIGame = memo(function MemoryXIGame({
             skippedSec: skippedSeconds,
           });
         } else {
-          // Briefly pulse the correct circle cleanly so player can recover without stalling
-          setHintPulseSlotIdx(currentTargetSlotIdx);
-          if (hintPulseTimerRef.current !== null) {
-            window.clearTimeout(hintPulseTimerRef.current);
+          // Briefly pulse the correct circle on Easy/Medium (disabled on Hard / 6s)
+          if (difficulty !== 'expert') {
+            setHintPulseSlotIdx(currentTargetSlotIdx);
+            if (hintPulseTimerRef.current !== null) {
+              window.clearTimeout(hintPulseTimerRef.current);
+            }
+            hintPulseTimerRef.current = window.setTimeout(() => {
+              setHintPulseSlotIdx(null);
+              hintPulseTimerRef.current = null;
+            }, 680);
           }
-          hintPulseTimerRef.current = window.setTimeout(() => {
-            setHintPulseSlotIdx(null);
-            hintPulseTimerRef.current = null;
-          }, 680);
 
           setFeedback({
             id: feedbackSeqRef.current,
@@ -1480,10 +1498,10 @@ export const MemoryXIGame = memo(function MemoryXIGame({
             </div>
             <div className="rounded-2xl p-2.5 bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.07]">
               <p className="font-mono-num text-sm font-extrabold text-[#FF375F]">
-                3. ❤️❤️❤️
+                3. {'❤️'.repeat(maxLives)}
               </p>
               <p className="text-[11px] text-[#515154] dark:text-[#A1A1AA] mt-0.5 leading-tight">
-                {lang === 'pl' ? '3 życia + combo' : '3 lives + combo'}
+                {lang === 'pl' ? `${maxLives} życia + combo` : `${maxLives} lives + combo`}
               </p>
             </div>
           </div>
@@ -1527,10 +1545,10 @@ export const MemoryXIGame = memo(function MemoryXIGame({
       )}
 
       {/* ================================================================== */}
-      {/* PHASES 2, 3 & SUMMARY — LIVE HUD + DARK-EMERALD PITCH              */}
+      {/* PHASES 2, 3 & SUMMARY — LIVE HUD + BIG BROADCAST PITCH             */}
       {/* ================================================================== */}
       {phase !== 'setup' && (
-        <div className="max-w-[560px] mx-auto w-full space-y-3.5">
+        <div className="max-w-[660px] mx-auto w-full space-y-4">
           {/* PHASE 2 TOP BAR — ZAPAMIĘTAJ SKŁAD COUNTDOWN */}
           {phase === 'study' && (
             <section
@@ -1927,125 +1945,127 @@ export const MemoryXIGame = memo(function MemoryXIGame({
             </section>
           )}
 
-          {/* DARK-EMERALD INTERACTIVE PITCH WITH 11 FLIPPING PLAYER CARDS */}
+          {/* BIG BROADCAST PITCH WITH SMOOTH 3D FLIP PORTRAIT CARDS */}
           <section
             aria-label={
               lang === 'pl'
-                ? `Boisko Memory XI: ${activeSquad.teamName}, formacja ${activeSquad.formation}`
-                : `Memory XI pitch: ${activeSquad.teamName}, formation ${activeSquad.formation}`
+                ? `Boisko BroadcastPitch Memory XI: ${activeSquad.teamName}, formacja ${activeSquad.formation}`
+                : `Memory XI BroadcastPitch: ${activeSquad.teamName}, formation ${activeSquad.formation}`
             }
           >
             <div
               data-testid="memory-xi-pitch"
-              className="relative w-full aspect-[100/144] min-h-[468px] sm:min-h-[572px] rounded-[26px] overflow-hidden border border-[#34D399]/28 shadow-[0_24px_60px_-24px_rgba(4,40,22,0.88)] select-none"
+              className="relative w-full aspect-[100/138] min-h-[530px] sm:min-h-[660px] rounded-[28px] overflow-hidden border-2 border-emerald-400/35 shadow-[0_28px_72px_-24px_rgba(4,40,22,0.92)] select-none"
               style={{
                 backgroundImage: [
-                  'radial-gradient(ellipse 85% 55% at 50% 8%, rgba(52, 211, 153, 0.17), transparent 68%)',
-                  'repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(255, 255, 255, 0.028) 9.09%, transparent 9.09%, transparent 18.18%)',
-                  'linear-gradient(180deg, #062516 0%, #0B3A23 48%, #072919 100%)',
+                  'radial-gradient(ellipse 90% 50% at 50% 4%, rgba(52, 211, 153, 0.24), transparent 66%)',
+                  'radial-gradient(ellipse 70% 40% at 50% 100%, rgba(56, 189, 248, 0.12), transparent 60%)',
+                  'repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.036) 0%, rgba(255, 255, 255, 0.036) 8.33%, transparent 8.33%, transparent 16.66%)',
+                  'linear-gradient(180deg, #062818 0%, #0B3F26 48%, #072B1A 100%)',
                 ].join(', '),
               }}
             >
-              {/* Crisp SVG Pitch Lines */}
+              {/* Crisp Broadcast SVG Pitch Markings */}
               <svg
-                viewBox="0 0 100 144"
+                viewBox="0 0 100 138"
                 preserveAspectRatio="none"
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 w-full h-full"
               >
                 <rect
-                  x="3"
-                  y="3"
-                  width="94"
-                  height="138"
+                  x="2.8"
+                  y="2.8"
+                  width="94.4"
+                  height="132.4"
                   rx="1.5"
                   fill="none"
-                  stroke="rgba(255,255,255,0.23)"
-                  strokeWidth="0.6"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="0.65"
                 />
                 <line
-                  x1="3"
-                  y1="72"
-                  x2="97"
-                  y2="72"
-                  stroke="rgba(255,255,255,0.23)"
-                  strokeWidth="0.6"
+                  x1="2.8"
+                  y1="69"
+                  x2="97.2"
+                  y2="69"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="0.65"
                 />
                 <circle
                   cx="50"
-                  cy="72"
-                  r="12.5"
+                  cy="69"
+                  r="12.2"
                   fill="none"
-                  stroke="rgba(255,255,255,0.23)"
-                  strokeWidth="0.6"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="0.65"
                 />
-                <circle cx="50" cy="72" r="0.9" fill="rgba(255,255,255,0.34)" />
+                <circle cx="50" cy="69" r="0.95" fill="rgba(255,255,255,0.42)" />
                 {/* Top penalty box */}
                 <rect
                   x="21"
-                  y="3"
+                  y="2.8"
                   width="58"
-                  height="21"
+                  height="20"
                   fill="none"
-                  stroke="rgba(255,255,255,0.23)"
-                  strokeWidth="0.6"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="0.65"
                 />
                 <rect
                   x="36"
-                  y="3"
+                  y="2.8"
                   width="28"
-                  height="7.5"
+                  height="7.2"
                   fill="none"
-                  stroke="rgba(255,255,255,0.2)"
-                  strokeWidth="0.55"
+                  stroke="rgba(255,255,255,0.24)"
+                  strokeWidth="0.58"
                 />
-                <circle cx="50" cy="17" r="0.8" fill="rgba(255,255,255,0.28)" />
+                <circle cx="50" cy="16.2" r="0.85" fill="rgba(255,255,255,0.34)" />
                 <path
-                  d="M 39.5 24 A 12 12 0 0 0 60.5 24"
+                  d="M 39.5 22.8 A 12 12 0 0 0 60.5 22.8"
                   fill="none"
-                  stroke="rgba(255,255,255,0.2)"
-                  strokeWidth="0.55"
+                  stroke="rgba(255,255,255,0.24)"
+                  strokeWidth="0.58"
                 />
                 {/* Bottom penalty box */}
                 <rect
                   x="21"
-                  y="120"
+                  y="115.2"
                   width="58"
-                  height="21"
+                  height="20"
                   fill="none"
-                  stroke="rgba(255,255,255,0.23)"
-                  strokeWidth="0.6"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="0.65"
                 />
                 <rect
                   x="36"
-                  y="133.5"
+                  y="128"
                   width="28"
-                  height="7.5"
+                  height="7.2"
                   fill="none"
-                  stroke="rgba(255,255,255,0.2)"
-                  strokeWidth="0.55"
+                  stroke="rgba(255,255,255,0.24)"
+                  strokeWidth="0.58"
                 />
-                <circle cx="50" cy="127" r="0.8" fill="rgba(255,255,255,0.28)" />
+                <circle cx="50" cy="121.8" r="0.85" fill="rgba(255,255,255,0.34)" />
                 <path
-                  d="M 39.5 120 A 12 12 0 0 1 60.5 120"
+                  d="M 39.5 115.2 A 12 12 0 0 1 60.5 115.2"
                   fill="none"
-                  stroke="rgba(255,255,255,0.2)"
-                  strokeWidth="0.55"
+                  stroke="rgba(255,255,255,0.24)"
+                  strokeWidth="0.58"
                 />
               </svg>
 
-              {/* Broadcast Corner Tags */}
-              <div className="pointer-events-none absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 z-10">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#04150D]/75 border border-white/15 text-[10px] font-bold text-emerald-100/90 backdrop-blur-sm">
-                  <Shield className="w-2.5 h-2.5 text-[#34D399]" aria-hidden="true" />
+              {/* TV Broadcast Top Scorebug Tags */}
+              <div className="pointer-events-none absolute top-3 left-3.5 right-3.5 flex items-center justify-between gap-2 z-10">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#04150D]/85 border border-emerald-400/30 text-[10.5px] font-extrabold text-emerald-100 backdrop-blur-md shadow-md">
+                  <Shield className="w-3 h-3 text-emerald-400" aria-hidden="true" />
                   <span>{activeSquad.teamName}</span>
                 </span>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#04150D]/75 border border-white/15 font-mono-num text-[10px] font-extrabold text-emerald-100/90 backdrop-blur-sm">
-                  {activeSquad.formation}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#04150D]/85 border border-white/15 font-mono-num text-[10.5px] font-black text-white backdrop-blur-md shadow-md">
+                  <span>{activeSquad.formation}</span>
+                  <span className="text-emerald-300">· {diffConfig.seconds}s</span>
                 </span>
               </div>
 
-              {/* 11 Interactive Flipping Pitch Nodes */}
+              {/* 11 Interactive 3D Flip Portrait Cards */}
               {activeSquad.players.map((slot, idx) => {
                 const isRecalled = recalledSet.has(idx);
                 const isMissedSummary = phase === 'summary' && !isRecalled;
@@ -2055,6 +2075,10 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                 const isHintPulse = hintPulseSlotIdx === idx;
                 const isJustHit = justHitSlotIdx === idx;
                 const surname = getDisplaySurname(slot.name);
+                const resolvedAvatarPlayer =
+                  MEMORY_PLAYER_BY_NORM.get(normalizePlayerQuery(slot.name)) ?? {
+                    name: slot.name,
+                  };
 
                 const ariaLabel = isFaceUp
                   ? `${slot.position}: ${slot.name}`
@@ -2070,7 +2094,7 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                   <div
                     key={`${activeSquad.id}-${idx}`}
                     style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 z-10 w-[68px] min-[400px]:w-[76px] sm:w-[94px]"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 z-10 w-[72px] min-[400px]:w-[82px] sm:w-[100px]"
                   >
                     <button
                       type="button"
@@ -2079,11 +2103,11 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                       data-recalled={isRecalled ? 'true' : 'false'}
                       aria-label={ariaLabel}
                       onClick={() => handleNodeTap(idx)}
-                      className={`vg-mem-flip-scene touch-manipulation group relative w-full h-[58px] sm:h-[66px] rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5AC8FA] active:scale-[0.95] transition-transform ${
+                      className={`vg-mem-flip-scene touch-manipulation group relative w-full h-[84px] min-[400px]:h-[94px] sm:h-[108px] rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5AC8FA] active:scale-[0.95] transition-transform ${
                         isWrongFlash ? 'vg-mem-shake-anim' : ''
                       } ${isJustHit ? 'vg-mem-pop-anim' : ''}`}
                     >
-                      {/* Brief Golden Radar Ping on Correct Spot after a Mistake */}
+                      {/* Brief Golden Radar Ping on Correct Spot after a Mistake (Easy/Medium only) */}
                       {isHintPulse && !isFaceUp && (
                         <span
                           aria-hidden="true"
@@ -2100,76 +2124,96 @@ export const MemoryXIGame = memo(function MemoryXIGame({
                       )}
 
                       <div
-                        className={`vg-mem-flip-inner h-[58px] sm:h-[66px] ${
+                        className={`vg-mem-flip-inner h-[84px] min-[400px]:h-[94px] sm:h-[108px] ${
                           isFaceUp ? '' : 'vg-mem-flipped'
                         }`}
                       >
-                        {/* FRONT FACE — VISIBLE PLAYER CARD (Study / Recalled / Summary) */}
-                        <div className="vg-mem-face vg-mem-face-front absolute inset-0 flex flex-col items-center justify-center gap-[3px]">
-                          <span
-                            className={`inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 rounded-full border backdrop-blur-md shadow-md ${
-                              isRecalled
-                                ? 'bg-[#10B981]/35 border-[#34D399] text-white shadow-[0_0_16px_-2px_rgba(52,211,153,0.8)]'
-                                : isMissedSummary
-                                  ? 'bg-[#FFB340]/24 border-[#FFB340]/80 text-[#FFE4B5] shadow-[0_0_14px_-4px_rgba(255,179,64,0.6)]'
-                                  : 'bg-[#04180F]/88 border-[#34D399]/60 text-white'
-                            }`}
-                          >
-                            <NationBadge
-                              nationality={slot.flag}
-                              size="xs"
-                              lang={lang}
-                              className="shrink-0"
+                        {/* FRONT FACE — HUGE CRISP PLAYER PORTRAIT CARD */}
+                        <div
+                          className={`vg-mem-face vg-mem-face-front absolute inset-0 rounded-2xl overflow-hidden border-2 flex flex-col shadow-[0_10px_24px_-8px_rgba(0,0,0,0.9)] ${
+                            isRecalled
+                              ? 'border-emerald-400 shadow-[0_0_20px_-2px_rgba(52,211,153,0.85)]'
+                              : isMissedSummary
+                                ? 'border-amber-400 shadow-[0_0_18px_-2px_rgba(251,191,36,0.75)]'
+                                : 'border-white/40'
+                          }`}
+                        >
+                          {/* Full-Card Portrait Top */}
+                          <div className="relative flex-1 w-full overflow-hidden bg-gradient-to-b from-sky-600 to-blue-950">
+                            <PlayerAvatar
+                              player={resolvedAvatarPlayer}
+                              variant="square-card"
+                              className="w-full h-full"
                             />
-                            <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
+                            {/* Subtle portrait bottom fade */}
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-slate-950/90 to-transparent"
+                            />
+
+                            {/* Top-left crisp flag */}
+                            <span className="absolute top-1 left-1 rounded-full bg-slate-950/70 p-[1px] backdrop-blur-sm">
+                              <NationBadge
+                                nationality={slot.flag}
+                                size="xs"
+                                lang={lang}
+                              />
+                            </span>
+
+                            {/* Top-right position / recalled check */}
+                            <span
+                              className={`absolute top-1 right-1 px-1.5 py-[1px] rounded-md font-mono-num text-[8px] sm:text-[9px] font-black leading-tight uppercase backdrop-blur-sm ${
+                                isRecalled
+                                  ? 'bg-emerald-500 text-slate-950'
+                                  : isMissedSummary
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'bg-slate-950/80 text-emerald-200 border border-white/15'
+                              }`}
+                            >
                               {slot.position}
                             </span>
-                            {isRecalled && (
-                              <Check
-                                className="w-2.5 h-2.5 text-[#6EE7B7] shrink-0 hidden sm:inline"
-                                strokeWidth={3.2}
-                                aria-hidden="true"
-                              />
-                            )}
-                          </span>
+                          </div>
 
-                          <span
-                            className={`w-full px-1 sm:px-1.5 py-[3px] rounded-md border text-[9.5px] sm:text-[11px] font-bold leading-tight truncate text-center shadow-[0_4px_12px_-4px_rgba(0,0,0,0.85)] ${
+                          {/* Crisp High-Contrast Surname Nameplate */}
+                          <div
+                            className={`px-1 py-[3px] text-center ${
                               isRecalled
-                                ? 'bg-[#042617]/95 border-[#34D399]/80 text-white'
+                                ? 'bg-[#042A19] text-emerald-100'
                                 : isMissedSummary
-                                  ? 'bg-[#2B1904]/95 border-[#FFB340]/65 text-[#FFD685]'
-                                  : 'bg-[#041C11]/92 border-white/25 text-white'
+                                  ? 'bg-[#2B1904] text-amber-200'
+                                  : 'bg-[#050C1B] text-white'
                             }`}
                           >
-                            {surname}
-                          </span>
+                            <span className="block text-[9.5px] sm:text-[11px] font-extrabold leading-tight truncate">
+                              {surname}
+                            </span>
+                          </div>
                         </div>
 
-                        {/* BACK FACE — FACE-DOWN RECALL CIRCLE ("?" or Position Dot in Easy) */}
-                        <div className="vg-mem-face vg-mem-face-back absolute inset-0 flex flex-col items-center justify-center gap-1">
+                        {/* BACK FACE — SLEEK 3D FACE-DOWN TACTICAL CARD ("?" or Position Hint in Easy) */}
+                        <div className="vg-mem-face vg-mem-face-back absolute inset-0 flex items-center justify-center">
                           <span
-                            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center backdrop-blur-md transition-colors duration-200 shadow-[0_8px_20px_-6px_rgba(0,0,0,0.75)] ${
+                            className={`w-full h-full rounded-2xl border-2 flex flex-col items-center justify-center gap-1 backdrop-blur-md transition-colors duration-200 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.85)] ${
                               isWrongFlash
-                                ? 'bg-[#FF375F]/40 border-[#FF6482] text-white shadow-[0_0_20px_-2px_rgba(255,55,95,0.85)]'
+                                ? 'bg-rose-500/45 border-rose-300 text-white shadow-[0_0_22px_-2px_rgba(244,63,94,0.9)]'
                                 : isHintPulse
-                                  ? 'bg-[#FFB340]/32 border-[#FFD685] text-[#FFF3C4] shadow-[0_0_18px_-2px_rgba(255,179,64,0.85)]'
-                                  : 'bg-[#062216]/90 border-white/35 text-white group-hover:border-[#5AC8FA] group-hover:bg-[#0A3423]/95'
+                                  ? 'bg-amber-500/35 border-amber-300 text-amber-100 shadow-[0_0_22px_-2px_rgba(251,191,36,0.9)]'
+                                  : 'bg-gradient-to-b from-[#0C273A]/95 to-[#061523]/95 border-cyan-400/40 text-white group-hover:border-cyan-300 group-hover:from-[#10354F]/95'
                             }`}
                           >
                             {isWrongFlash ? (
                               <X
-                                className="w-5 h-5 text-white"
-                                strokeWidth={3}
+                                className="w-6 h-6 text-white"
+                                strokeWidth={3.2}
                                 aria-hidden="true"
                               />
                             ) : (
                               <>
-                                <span className="font-display font-black text-base sm:text-lg leading-none">
+                                <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center font-display font-black text-lg sm:text-xl leading-none text-cyan-200">
                                   ?
                                 </span>
                                 {diffConfig.showPositionHint && (
-                                  <span className="font-mono-num text-[8.5px] font-extrabold tracking-tight text-emerald-200/95 leading-none mt-0.5">
+                                  <span className="font-mono-num text-[9.5px] sm:text-[10.5px] font-black tracking-wide px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 leading-none">
                                     {slot.position}
                                   </span>
                                 )}

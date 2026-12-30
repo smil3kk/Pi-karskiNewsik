@@ -27,6 +27,7 @@ import {
   Share2,
   Shield,
   Shuffle,
+  SkipForward,
   Sparkles,
   Trophy,
   Users,
@@ -56,10 +57,15 @@ import { ConfettiBurst, NationBadge } from './ui';
 
 type DetectiveMode = 'daily' | 'unlimited';
 
+type StadiumAttemptEntry =
+  | { type: 'guess'; stadiumId: string }
+  | { type: 'skip' };
+
 interface PersistedDailyStadiumState {
   dateKey: string;
   targetId: string;
   guessedIds: string[];
+  attempts?: StadiumAttemptEntry[];
   recordedCompletion: boolean;
 }
 
@@ -87,8 +93,8 @@ export function getStadiumMaxAttempts(difficulty: GameDifficulty = 'medium'): nu
 
 function getDailyStadiumStorageKey(difficulty: GameDifficulty): string {
   return difficulty === 'medium'
-    ? 'vg_games_stadium_detective_daily_v1'
-    : `vg_games_stadium_detective_daily_v1_${difficulty}`;
+    ? 'vg_games_stadium_detective_daily_v2'
+    : `vg_games_stadium_detective_daily_v2_${difficulty}`;
 }
 
 const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_stadium_detective_unlimited_v1';
@@ -96,6 +102,95 @@ const PLAYED_UNLIMITED_STORAGE_KEY = 'vg_games_stadium_detective_unlimited_v1';
 const STADIUMS_BY_ID: Record<string, StadiumData> = Object.fromEntries(
   STADIUMS_DATA.map((stadium) => [stadium.id, stadium])
 );
+
+/**
+ * 3-Tier Curated Stadium Pools:
+ * - Easy: 12 most iconic stadiums in the world
+ * - Medium: 25 top European stadiums
+ * - Hard: Full pool of 38 stadiums (35+)
+ */
+const EASY_STADIUM_IDS = new Set<string>([
+  'santiago_bernabeu',
+  'camp_nou',
+  'allianz_arena',
+  'anfield',
+  'old_trafford',
+  'san_siro',
+  'signal_iduna_park',
+  'parc_des_princes',
+  'wembley',
+  'maracana',
+  'stadion_narodowy',
+  'estadio_monumental',
+]);
+
+const MEDIUM_EUROPEAN_STADIUM_IDS = new Set<string>([
+  'santiago_bernabeu',
+  'camp_nou',
+  'allianz_arena',
+  'anfield',
+  'old_trafford',
+  'san_siro',
+  'signal_iduna_park',
+  'parc_des_princes',
+  'wembley',
+  'stadion_narodowy',
+  'emirates_stadium',
+  'johan_cruyff_arena',
+  'metropolitano',
+  'stadio_olimpico',
+  'stamford_bridge',
+  'etihad_stadium',
+  'tottenham_hotspur_stadium',
+  'stadio_maradona',
+  'allianz_stadium_turin',
+  'estadio_da_luz',
+  'celtic_park',
+  'stade_velodrome',
+  'estadio_do_dragao',
+  'san_mames',
+  'mestalla',
+]);
+
+export function getStadiumPoolForDifficulty(
+  difficulty: GameDifficulty = 'medium'
+): readonly StadiumData[] {
+  if (difficulty === 'easy') {
+    const easy = STADIUMS_DATA.filter((s) => EASY_STADIUM_IDS.has(s.id));
+    return easy.length >= 10 ? easy : STADIUMS_DATA;
+  }
+  if (difficulty === 'medium') {
+    const medium = STADIUMS_DATA.filter((s) =>
+      MEDIUM_EUROPEAN_STADIUM_IDS.has(s.id)
+    );
+    return medium.length >= 20 ? medium : STADIUMS_DATA;
+  }
+  return STADIUMS_DATA;
+}
+
+const STADIUM_DIFFICULTY_META: Record<
+  GameDifficulty,
+  { pl: string; en: string; pillClass: string }
+> = {
+  easy: {
+    pl: '🟢 Łatwy · 12 ikon świata',
+    en: '🟢 Easy · 12 World Icons',
+    pillClass:
+      'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+  },
+  medium: {
+    pl: '🟡 Średni · 25 aren Europy',
+    en: '🟡 Medium · 25 Top European',
+    pillClass:
+      'bg-amber-500/20 border-amber-400/50 text-amber-200',
+  },
+  hard: {
+    pl: `🔴 Trudny · Pełna pula ${STADIUMS_DATA.length} aren`,
+    en: `🔴 Hard · Full ${STADIUMS_DATA.length}-Stadium Pool`,
+    pillClass:
+      'bg-rose-500/20 border-rose-400/50 text-rose-200',
+  },
+};
 
 const COUNTRY_NAME_EN: Record<string, string> = {
   Hiszpania: 'Spain',
@@ -109,6 +204,8 @@ const COUNTRY_NAME_EN: Record<string, string> = {
   Holandia: 'Netherlands',
   Portugalia: 'Portugal',
   Szkocja: 'Scotland',
+  Turcja: 'Turkey',
+  Meksyk: 'Mexico',
 };
 
 // ============================================================================
@@ -126,10 +223,14 @@ export function normalizeStadiumText(text: string): string {
     .trim();
 }
 
-export function selectDailyStadium(todayKey: string): StadiumData {
-  const rng = seededRandom(`${todayKey}:stadium`);
-  const index = Math.floor(rng() * STADIUMS_DATA.length);
-  return STADIUMS_DATA[index] ?? STADIUMS_DATA[0];
+export function selectDailyStadium(
+  todayKey: string,
+  difficulty: GameDifficulty = 'medium'
+): StadiumData {
+  const pool = getStadiumPoolForDifficulty(difficulty);
+  const rng = seededRandom(`${todayKey}:stadium:${difficulty}`);
+  const index = Math.floor(rng() * pool.length);
+  return pool[index] ?? pool[0] ?? STADIUMS_DATA[0];
 }
 
 function readPlayedUnlimitedIds(): string[] {
@@ -146,10 +247,12 @@ function savePlayedUnlimitedIds(ids: string[]): void {
 
 function pickUnlimitedStadium(
   excludeId: string | null,
-  playedIds: string[]
+  playedIds: string[],
+  difficulty: GameDifficulty = 'medium'
 ): { stadium: StadiumData; resetHistory: boolean } {
+  const poolForDiff = getStadiumPoolForDifficulty(difficulty);
   const playedSet = new Set(playedIds);
-  const unplayed = STADIUMS_DATA.filter(
+  const unplayed = poolForDiff.filter(
     (s) => !playedSet.has(s.id) && s.id !== excludeId
   );
 
@@ -159,10 +262,10 @@ function pickUnlimitedStadium(
     return { stadium: picked, resetHistory: false };
   }
 
-  const fallback = STADIUMS_DATA.filter((s) => s.id !== excludeId);
-  const pool = fallback.length > 0 ? fallback : STADIUMS_DATA;
+  const fallback = poolForDiff.filter((s) => s.id !== excludeId);
+  const pool = fallback.length > 0 ? fallback : poolForDiff;
   const picked =
-    pool[Math.floor(Math.random() * pool.length)] ?? STADIUMS_DATA[0];
+    pool[Math.floor(Math.random() * pool.length)] ?? poolForDiff[0] ?? STADIUMS_DATA[0];
   return { stadium: picked, resetHistory: true };
 }
 
@@ -170,7 +273,7 @@ function readPersistedDailyStadium(
   todayKey: string,
   expectedTargetId: string,
   difficulty: GameDifficulty
-): PersistedDailyStadiumState | null {
+): { attempts: StadiumAttemptEntry[]; recordedCompletion: boolean } | null {
   const maxAttempts = getStadiumMaxAttempts(difficulty);
   const raw = safeGetJson<Partial<PersistedDailyStadiumState> | null>(
     getDailyStadiumStorageKey(difficulty),
@@ -180,21 +283,34 @@ function readPersistedDailyStadium(
     return null;
   }
 
-  const guessedIds = Array.isArray(raw.guessedIds)
-    ? Array.from(
-        new Set(
-          raw.guessedIds.filter(
-            (id): id is string =>
-              typeof id === 'string' && Boolean(STADIUMS_BY_ID[id])
-          )
+  let attempts: StadiumAttemptEntry[] = [];
+  if (Array.isArray(raw.attempts)) {
+    attempts = raw.attempts
+      .filter((entry): entry is StadiumAttemptEntry => {
+        if (!entry || typeof entry !== 'object') return false;
+        if (entry.type === 'skip') return true;
+        return (
+          entry.type === 'guess' &&
+          typeof entry.stadiumId === 'string' &&
+          Boolean(STADIUMS_BY_ID[entry.stadiumId])
+        );
+      })
+      .slice(0, maxAttempts);
+  } else if (Array.isArray(raw.guessedIds)) {
+    attempts = Array.from(
+      new Set(
+        raw.guessedIds.filter(
+          (id): id is string =>
+            typeof id === 'string' && Boolean(STADIUMS_BY_ID[id])
         )
-      ).slice(0, maxAttempts)
-    : [];
+      )
+    )
+      .slice(0, maxAttempts)
+      .map((stadiumId) => ({ type: 'guess' as const, stadiumId }));
+  }
 
   return {
-    dateKey: todayKey,
-    targetId: expectedTargetId,
-    guessedIds,
+    attempts,
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
 }
@@ -330,25 +446,6 @@ export function getDetectiveRank(
   };
 }
 
-function buildStadiumEmojiBar(
-  guesses: readonly StadiumData[],
-  targetId: string,
-  maxAttempts: number = STADIUM_MAX_ATTEMPTS
-): string {
-  const slots: string[] = [];
-  for (let i = 0; i < maxAttempts; i += 1) {
-    const guess = guesses[i];
-    if (!guess) {
-      slots.push('⬜');
-    } else if (guess.id === targetId) {
-      slots.push('🟩');
-    } else {
-      slots.push('🟥');
-    }
-  }
-  return slots.join('');
-}
-
 export function buildStadiumShareText(params: {
   guesses: readonly StadiumData[];
   won: boolean;
@@ -432,16 +529,20 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
 }: LazyGameComponentProps) {
   const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
   const maxAttempts = getStadiumMaxAttempts(difficulty);
+  const activePool = useMemo(
+    () => getStadiumPoolForDifficulty(difficulty),
+    [difficulty]
+  );
   const [mode, setMode] = useState<DetectiveMode>('daily');
 
   const dailyTarget = useMemo(
-    () => selectDailyStadium(todayKey),
-    [todayKey]
+    () => selectDailyStadium(todayKey, difficulty),
+    [todayKey, difficulty]
   );
 
   const [unlimitedTarget, setUnlimitedTarget] = useState<StadiumData>(() => {
     const played = readPlayedUnlimitedIds();
-    return pickUnlimitedStadium(dailyTarget.id, played).stadium;
+    return pickUnlimitedStadium(dailyTarget.id, played, difficulty).stadium;
   });
 
   const [unlimitedSolvedCount, setUnlimitedSolvedCount] = useState<number>(0);
@@ -453,8 +554,8 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
     [todayKey, dailyTarget.id, difficulty]
   );
 
-  const [guessedIds, setGuessedIds] = useState<string[]>(
-    () => initialDaily?.guessedIds ?? []
+  const [attempts, setAttempts] = useState<StadiumAttemptEntry[]>(
+    () => initialDaily?.attempts ?? []
   );
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
@@ -471,6 +572,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
   const comboboxContainerRef = useRef<HTMLDivElement | null>(null);
   const inputId = useId();
   const listboxId = useId();
+  const headerSvgUid = useId().replace(/:/g, '');
 
   // Roll over daily state if Europe/Warsaw date or difficulty changes while mounted
   const activeStateKey = `${todayKey}:${difficulty}`;
@@ -482,16 +584,23 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       setFeedback(null);
       setLastUnlockedClue(null);
       if (mode === 'daily') {
-        const nextDailyTarget = selectDailyStadium(todayKey);
-        const saved = readPersistedDailyStadium(todayKey, nextDailyTarget.id, difficulty);
-        setGuessedIds(saved?.guessedIds ?? []);
+        const nextDailyTarget = selectDailyStadium(todayKey, difficulty);
+        const saved = readPersistedDailyStadium(
+          todayKey,
+          nextDailyTarget.id,
+          difficulty
+        );
+        setAttempts(saved?.attempts ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
       } else {
-        setGuessedIds([]);
+        const played = readPlayedUnlimitedIds();
+        const { stadium } = pickUnlimitedStadium(dailyTarget.id, played, difficulty);
+        setUnlimitedTarget(stadium);
+        setAttempts([]);
       }
       setLoadedStateKey(activeStateKey);
     }
-  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode]);
+  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode, dailyTarget.id]);
 
   // Close autocomplete dropdown when clicking outside
   useEffect(() => {
@@ -508,6 +617,16 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [dropdownOpen]);
 
+  const guessedIds = useMemo<string[]>(
+    () =>
+      attempts
+        .filter(
+          (a): a is { type: 'guess'; stadiumId: string } => a.type === 'guess'
+        )
+        .map((a) => a.stadiumId),
+    [attempts]
+  );
+
   const guesses = useMemo<StadiumData[]>(() => {
     const list: StadiumData[] = [];
     for (const id of guessedIds) {
@@ -519,21 +638,25 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
 
   const guessedIdSet = useMemo(() => new Set(guessedIds), [guessedIds]);
   const isWon = guesses.some((g) => g.id === target.id);
-  const isLost = !isWon && guesses.length >= maxAttempts;
+  const isLost = !isWon && attempts.length >= maxAttempts;
   const isGameOver = isWon || isLost;
-  const wrongCount = guesses.filter((g) => g.id !== target.id).length;
-  const attemptsLeft = Math.max(0, maxAttempts - guesses.length);
+  const wrongCount = attempts.filter(
+    (entry) => entry.type === 'skip' || entry.stadiumId !== target.id
+  ).length;
+  const attemptsLeft = Math.max(0, maxAttempts - attempts.length);
   const isFinalChance = !isGameOver && attemptsLeft === 1;
 
   // Clue unlock progression:
-  // Clue #1 open at start; each wrong guess unlocks the next clue (#2..#5),
-  // and Clue #5 opens on the final attempt (or 4th wrong guess on Easy/Medium) so Hard players can also unlock it!
+  // Clue #1 open at start; each miss or skip unlocks the next clue (#2..#5),
+  // and Clue #5 opens on the final attempt so Hard players can always unlock it too.
   const clue5WrongThreshold = Math.min(4, Math.max(3, maxAttempts - 1));
   const unlockedCluesCount = isGameOver
     ? STADIUM_TOTAL_CLUES
     : Math.min(
         STADIUM_TOTAL_CLUES,
-        1 + wrongCount + (wrongCount >= clue5WrongThreshold && clue5WrongThreshold < 4 ? 1 : 0)
+        1 +
+          wrongCount +
+          (wrongCount >= clue5WrongThreshold && clue5WrongThreshold < 4 ? 1 : 0)
       );
 
   const isClue2Unlocked = isGameOver || wrongCount >= 1;
@@ -549,9 +672,9 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
     if (isGameOver && !recordedCompletion) {
       recordGameCompletion('stadium_detective', {
         won: isWon,
-        score: isWon ? maxAttempts - guesses.length + 1 : 0,
+        score: isWon ? maxAttempts - attempts.length + 1 : 0,
         maxScore: maxAttempts,
-        attempts: guesses.length,
+        attempts: attempts.length,
       });
       nextRecorded = true;
       setRecordedCompletion(true);
@@ -562,6 +685,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       dateKey: todayKey,
       targetId: target.id,
       guessedIds,
+      attempts,
       recordedCompletion: nextRecorded,
     } satisfies PersistedDailyStadiumState);
   }, [
@@ -573,7 +697,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
     maxAttempts,
     target.id,
     guessedIds,
-    guesses.length,
+    attempts,
     isGameOver,
     isWon,
     recordedCompletion,
@@ -588,6 +712,26 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
   useEffect(() => {
     setHighlightedIdx(0);
   }, [query]);
+
+  const getClueUnlockedLabel = useCallback(
+    (clueNum: number | null): string | null => {
+      if (clueNum === null) return null;
+      const clueNamesPl: Record<number, string> = {
+        2: 'Trop #2: Kraj i typ obiektu',
+        3: 'Trop #3: Kultowy przydomek',
+        4: 'Trop #4: Miasto i słynne wydarzenie',
+        5: 'Trop #5: Główny klub gospodarz',
+      };
+      const clueNamesEn: Record<number, string> = {
+        2: 'Clue #2: Country & venue type',
+        3: 'Clue #3: Iconic nickname',
+        4: 'Clue #4: City & iconic moment',
+        5: 'Clue #5: Primary host club',
+      };
+      return lang === 'pl' ? clueNamesPl[clueNum] ?? null : clueNamesEn[clueNum] ?? null;
+    },
+    [lang]
+  );
 
   const handleSubmitGuess = useCallback(
     (stadium: StadiumData) => {
@@ -605,17 +749,17 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       }
 
       const isHit = stadium.id === target.id;
-      const nextGuessesCount = guesses.length + 1;
+      const nextAttemptsCount = attempts.length + 1;
       const nextWrongCount = isHit ? wrongCount : wrongCount + 1;
 
       triggerHaptic(isHit ? 14 : 18);
-      setGuessedIds((prev) => (prev.includes(stadium.id) ? prev : [...prev, stadium.id]));
+      setAttempts((prev) => [...prev, { type: 'guess', stadiumId: stadium.id }]);
       setQuery('');
       setDropdownOpen(false);
       setHighlightedIdx(0);
 
       if (isHit) {
-        const rank = getDetectiveRank(nextGuessesCount, true);
+        const rank = getDetectiveRank(nextAttemptsCount, true);
         setLastUnlockedClue(null);
         if (mode === 'unlimited') {
           setUnlimitedSolvedCount((prev) => prev + 1);
@@ -624,10 +768,10 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
           tone: 'hit',
           text:
             lang === 'pl'
-              ? `${rank.emoji} Sprawa rozwiązana w ${nextGuessesCount}. próbie (${nextGuessesCount}/${maxAttempts})! Ranga: ${rank.labelPl}.`
-              : `${rank.emoji} Case solved in ${nextGuessesCount}/${maxAttempts}! Rank: ${rank.labelEn}.`,
+              ? `${rank.emoji} Sprawa rozwiązana w ${nextAttemptsCount}. próbie (${nextAttemptsCount}/${maxAttempts})! Ranga: ${rank.labelPl}.`
+              : `${rank.emoji} Case solved in ${nextAttemptsCount}/${maxAttempts}! Rank: ${rank.labelEn}.`,
         });
-      } else if (nextGuessesCount >= maxAttempts) {
+      } else if (nextAttemptsCount >= maxAttempts) {
         setLastUnlockedClue(null);
         setFeedback({
           tone: 'miss',
@@ -644,26 +788,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
               ? nextWrongCount + 1
               : null;
         setLastUnlockedClue(newlyUnlocked);
-
-        const clueNamesPl: Record<number, string> = {
-          2: 'Trop #2: Kraj i typ obiektu',
-          3: 'Trop #3: Kultowy przydomek',
-          4: 'Trop #4: Miasto i słynne wydarzenie',
-          5: 'Trop #5: Główny klub gospodarz',
-        };
-        const clueNamesEn: Record<number, string> = {
-          2: 'Clue #2: Country & venue type',
-          3: 'Clue #3: Iconic nickname',
-          4: 'Clue #4: City & iconic moment',
-          5: 'Clue #5: Primary host club',
-        };
-
-        const unlockedLabel =
-          newlyUnlocked !== null
-            ? lang === 'pl'
-              ? clueNamesPl[newlyUnlocked]
-              : clueNamesEn[newlyUnlocked]
-            : null;
+        const unlockedLabel = getClueUnlockedLabel(newlyUnlocked);
 
         setFeedback({
           tone: 'miss',
@@ -686,12 +811,66 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       target.id,
       target.name,
       target.city,
-      guesses.length,
+      attempts.length,
       wrongCount,
       maxAttempts,
+      clue5WrongThreshold,
+      getClueUnlockedLabel,
       mode,
     ]
   );
+
+  const handleSkipForNextClue = useCallback(() => {
+    if (isGameOver) return;
+    triggerHaptic(12);
+    const nextAttemptsCount = attempts.length + 1;
+    const nextWrongCount = wrongCount + 1;
+    setAttempts((prev) => [...prev, { type: 'skip' }]);
+    setQuery('');
+    setDropdownOpen(false);
+
+    if (nextAttemptsCount >= maxAttempts) {
+      setLastUnlockedClue(null);
+      setFeedback({
+        tone: 'miss',
+        text:
+          lang === 'pl'
+            ? `Koniec prób! Szukany stadion to ${target.name} (${target.city}).`
+            : `Out of attempts! The mystery stadium was ${target.name} (${target.city}).`,
+      });
+      return;
+    }
+
+    const newlyUnlocked =
+      nextWrongCount === clue5WrongThreshold
+        ? 5
+        : nextWrongCount <= 4
+          ? nextWrongCount + 1
+          : null;
+    setLastUnlockedClue(newlyUnlocked);
+    const unlockedLabel = getClueUnlockedLabel(newlyUnlocked);
+    setFeedback({
+      tone: 'info',
+      text:
+        lang === 'pl'
+          ? unlockedLabel
+            ? `Pominięto próbę · Odblokowano ${unlockedLabel}!`
+            : 'Pominięto próbę · Wszystkie 5 tropów otwarte!'
+          : unlockedLabel
+            ? `Skipped attempt · Unlocked ${unlockedLabel}!`
+            : 'Skipped attempt · All 5 clues unlocked!',
+    });
+  }, [
+    isGameOver,
+    attempts.length,
+    wrongCount,
+    maxAttempts,
+    target.name,
+    target.city,
+    clue5WrongThreshold,
+    getClueUnlockedLabel,
+    lang,
+  ]);
 
   const handleFormSubmit = useCallback(
     (e: FormEvent) => {
@@ -719,6 +898,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
 
   const handleInputKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         setDropdownOpen(false);
         return;
@@ -752,20 +932,25 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       setLastUnlockedClue(null);
 
       if (nextMode === 'daily') {
-        const saved = readPersistedDailyStadium(todayKey, dailyTarget.id, difficulty);
-        setGuessedIds(saved?.guessedIds ?? []);
+        const saved = readPersistedDailyStadium(
+          todayKey,
+          dailyTarget.id,
+          difficulty
+        );
+        setAttempts(saved?.attempts ?? []);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
       } else {
         const played = readPlayedUnlimitedIds();
         const { stadium, resetHistory } = pickUnlimitedStadium(
           target.id,
-          played
+          played,
+          difficulty
         );
         savePlayedUnlimitedIds(
           resetHistory ? [stadium.id] : [...played, stadium.id]
         );
         setUnlimitedTarget(stadium);
-        setGuessedIds([]);
+        setAttempts([]);
       }
     },
     [mode, todayKey, dailyTarget.id, difficulty, target.id]
@@ -774,39 +959,71 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
   const handleNextUnlimitedCase = useCallback(() => {
     triggerHaptic(10);
     const played = readPlayedUnlimitedIds();
-    const { stadium, resetHistory } = pickUnlimitedStadium(target.id, played);
+    const { stadium, resetHistory } = pickUnlimitedStadium(
+      target.id,
+      played,
+      difficulty
+    );
     savePlayedUnlimitedIds(
       resetHistory ? [stadium.id] : [...played, stadium.id]
     );
     setMode('unlimited');
     setUnlimitedTarget(stadium);
-    setGuessedIds([]);
+    setAttempts([]);
     setQuery('');
     setDropdownOpen(false);
     setHighlightedIdx(0);
     setFeedback(null);
     setLastUnlockedClue(null);
-  }, [target.id]);
+  }, [target.id, difficulty]);
 
   const handleShare = useCallback(async () => {
     triggerHaptic(10);
     const text = buildStadiumShareText({
-      guesses,
+      guesses: attempts.map((entry) =>
+        entry.type === 'guess' && STADIUMS_BY_ID[entry.stadiumId]
+          ? STADIUMS_BY_ID[entry.stadiumId]
+          : {
+              id: '__skip__',
+              name: 'Skip',
+              aliases: [],
+              city: '',
+              country: '',
+              flag: '⏭️',
+              capacity: 0,
+              openedYear: 0,
+              clubs: [],
+              nickname: '',
+              iconicMoment: '',
+            }
+      ),
       won: isWon,
       maxAttempts,
     });
     await shareGameResult(text, onNotify, lang);
-  }, [guesses, isWon, maxAttempts, onNotify, lang]);
+  }, [attempts, isWon, maxAttempts, onNotify, lang]);
 
   const rank = useMemo(
-    () => getDetectiveRank(guesses.length, isWon),
-    [guesses.length, isWon]
+    () => getDetectiveRank(attempts.length, isWon),
+    [attempts.length, isWon]
   );
 
-  const emojiBar = useMemo(
-    () => buildStadiumEmojiBar(guesses, target.id, maxAttempts),
-    [guesses, target.id, maxAttempts]
-  );
+  const emojiBar = useMemo(() => {
+    const slots: string[] = [];
+    for (let i = 0; i < maxAttempts; i += 1) {
+      const entry = attempts[i];
+      if (!entry) {
+        slots.push('⬜');
+      } else if (entry.type === 'skip') {
+        slots.push('🟨');
+      } else if (entry.stadiumId === target.id) {
+        slots.push('🟩');
+      } else {
+        slots.push('🟥');
+      }
+    }
+    return slots.join('');
+  }, [attempts, target.id, maxAttempts]);
 
   const venueType = useMemo(
     () => getVenueTypeMeta(target, lang),
@@ -846,143 +1063,232 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
       data-testid="stadium-detective-game"
     >
       <ConfettiBurst active={isWon} />
-      {/* Sleek Apple Obsidian Header + Daily / Unlimited Toggle */}
-      <section className="max-w-3xl mx-auto glass-card rounded-[26px] p-4 sm:p-5 space-y-3.5 relative overflow-hidden">
-        <div
-          className="pointer-events-none absolute -top-24 -right-20 w-64 h-64 rounded-full bg-[#34D399]/16 blur-3xl"
+      {/* GLOWING SVG STADIUM FLOODLIGHTS HEADER + DAILY / UNLIMITED TOGGLE */}
+      <section className="max-w-3xl mx-auto rounded-[26px] overflow-hidden border border-emerald-400/30 bg-[#071124] text-white shadow-[0_24px_60px_-24px_rgba(2,8,23,0.92)] relative">
+        {/* Custom Glowing Stadium Floodlights Night Arena SVG Backdrop */}
+        <svg
+          viewBox="0 0 760 210"
+          preserveAspectRatio="xMidYMid slice"
           aria-hidden="true"
-        />
+          className="pointer-events-none absolute inset-0 w-full h-full opacity-95"
+        >
+          <defs>
+            <linearGradient id={`st-sky-${headerSvgUid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#040B18" />
+              <stop offset="65%" stopColor="#0A1B33" />
+              <stop offset="100%" stopColor="#07221E" />
+            </linearGradient>
+            <linearGradient id={`st-beam-${headerSvgUid}`} x1="0.5" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stopColor="#67E8F9" stopOpacity="0.48" />
+              <stop offset="55%" stopColor="#34D399" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
+            </linearGradient>
+            <radialGradient id={`st-bulb-${headerSvgUid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="1" />
+              <stop offset="40%" stopColor="#67E8F9" stopOpacity="0.8" />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
+            </radialGradient>
+          </defs>
 
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#34D399]/15 border border-[#34D399]/35 flex items-center justify-center text-[#059669] dark:text-[#34D399] shrink-0">
-              <FileSearch className="w-5 h-5" strokeWidth={2.1} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                  Stadium Detective
-                </h1>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFB340]/16 border border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685] text-[10px] font-extrabold uppercase tracking-wider">
-                  ⭐ EXCLUSIVE
-                </span>
+          <rect width="760" height="210" fill={`url(#st-sky-${headerSvgUid})`} />
+
+          {/* Sweeping Volumetric Stadium Floodlight Beams */}
+          <polygon points="86,34 250,210 18,210" fill={`url(#st-beam-${headerSvgUid})`} />
+          <polygon points="244,24 410,210 170,210" fill={`url(#st-beam-${headerSvgUid})`} opacity="0.72" />
+          <polygon points="516,24 590,210 350,210" fill={`url(#st-beam-${headerSvgUid})`} opacity="0.72" />
+          <polygon points="674,34 742,210 510,210" fill={`url(#st-beam-${headerSvgUid})`} />
+
+          {/* Curved Arena Roof Arch & Bowl Silhouette */}
+          <path
+            d="M 42 186 Q 380 118 718 186 L 732 210 L 28 210 Z"
+            fill="#061423"
+            stroke="rgba(52,211,153,0.34)"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M 96 196 Q 380 144 664 196"
+            fill="none"
+            stroke="rgba(103,232,249,0.28)"
+            strokeWidth="1.25"
+            strokeDasharray="6 5"
+          />
+
+          {/* 4 Glowing Floodlight Pylons */}
+          {[
+            { x: 86, y: 34 },
+            { x: 244, y: 24 },
+            { x: 516, y: 24 },
+            { x: 674, y: 34 },
+          ].map((tower, idx) => (
+            <g key={idx}>
+              <line
+                x1={tower.x}
+                y1={tower.y + 8}
+                x2={tower.x}
+                y2={176}
+                stroke="rgba(148,163,184,0.24)"
+                strokeWidth="2.5"
+              />
+              <rect
+                x={tower.x - 14}
+                y={tower.y - 6}
+                width="28"
+                height="12"
+                rx="3"
+                fill="#0F172A"
+                stroke="#67E8F9"
+                strokeWidth="1.2"
+              />
+              <circle cx={tower.x} cy={tower.y} r="18" fill={`url(#st-bulb-${headerSvgUid})`} />
+              <circle cx={tower.x - 7} cy={tower.y} r="2.2" fill="#FFFFFF" />
+              <circle cx={tower.x} cy={tower.y} r="2.2" fill="#FFFFFF" />
+              <circle cx={tower.x + 7} cy={tower.y} r="2.2" fill="#FFFFFF" />
+            </g>
+          ))}
+        </svg>
+
+        <div className="relative z-10 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-400/20 border border-emerald-300/45 flex items-center justify-center text-emerald-300 shrink-0 shadow-[0_0_24px_-4px_rgba(52,211,153,0.75)]">
+                <FileSearch className="w-5 h-5" strokeWidth={2.2} aria-hidden="true" />
               </div>
-              <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-                {mode === 'daily'
-                  ? lang === 'pl'
-                    ? `Sprawa dnia · ${formatDateDots(todayKey)} · Rozpoznaj stadion w ${maxAttempts} próbach`
-                    : `Daily case · ${formatDateDots(todayKey)} · Identify the stadium in ${maxAttempts} attempts`
-                  : lang === 'pl'
-                    ? `Tryb Nieskończony · ${STADIUMS_DATA.length} legendarnych aren${unlimitedSolvedCount > 0 ? ` · Rozwiązane: ${unlimitedSolvedCount}` : ''}`
-                    : `Unlimited Mode · ${STADIUMS_DATA.length} iconic arenas${unlimitedSolvedCount > 0 ? ` · Solved: ${unlimitedSolvedCount}` : ''}`}
-              </p>
-            </div>
-          </div>
-
-          {/* Daily / Unlimited Mode Segmented Control */}
-          <div
-            role="group"
-            aria-label={lang === 'pl' ? 'Tryb gry' : 'Game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto shrink-0"
-          >
-            <button
-              type="button"
-              data-testid="stadium-mode-daily"
-              onClick={() => handleSwitchMode('daily')}
-              aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
-                mode === 'daily'
-                  ? 'bg-[#34D399] text-[#052E1E] font-bold shadow-[0_4px_14px_-4px_rgba(52,211,153,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
-              }`}
-            >
-              <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Dzienny' : 'Daily'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="stadium-mode-unlimited"
-              onClick={() => handleSwitchMode('unlimited')}
-              aria-pressed={mode === 'unlimited'}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
-                mode === 'unlimited'
-                  ? 'bg-[#34D399] text-[#052E1E] font-bold shadow-[0_4px_14px_-4px_rgba(52,211,153,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
-              }`}
-            >
-              <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Status Pills + Dynamic Attempt Progress Dots + Next Case Button */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              data-testid="stadium-attempts-pill"
-              className={`inline-flex items-center px-3 py-1 rounded-full border text-xs font-bold font-mono-num ${
-                isFinalChance
-                  ? 'bg-[#FF375F]/14 border-[#FF375F]/38 text-[#D70039] dark:text-[#FF6482]'
-                  : 'apple-meta-tag border-transparent'
-              }`}
-            >
-              {lang === 'pl' ? 'Próba:' : 'Attempt:'} {guesses.length}/
-              {maxAttempts}
-            </span>
-
-            <span
-              data-testid="stadium-clues-pill"
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#34D399]/14 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-xs font-bold font-mono-num"
-            >
-              <Sparkles className="w-3 h-3" aria-hidden="true" />
-              <span>
-                {lang === 'pl' ? 'Tropy:' : 'Clues:'} {unlockedCluesCount}/
-                {STADIUM_TOTAL_CLUES}
-              </span>
-            </span>
-
-            {/* Visual Attempt Dots */}
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08]"
-              aria-label={
-                lang === 'pl'
-                  ? `Postęp prób: ${guesses.length} z ${maxAttempts}`
-                  : `Attempt progress: ${guesses.length} of ${maxAttempts}`
-              }
-            >
-              {Array.from({ length: maxAttempts }).map((_, idx) => {
-                const g = guesses[idx];
-                const dotClass = !g
-                  ? 'bg-black/[0.13] dark:bg-white/[0.16]'
-                  : g.id === target.id
-                    ? 'bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                    : 'bg-[#FF375F] shadow-[0_0_8px_rgba(255,55,95,0.65)]';
-                return (
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display font-black text-xl sm:text-2xl tracking-tight uppercase text-white leading-tight">
+                    Stadium Detective
+                  </h1>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[10px] font-extrabold uppercase tracking-wider">
+                    ⭐ EXCLUSIVE
+                  </span>
                   <span
-                    key={idx}
-                    className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${dotClass}`}
-                    aria-hidden="true"
-                  />
-                );
-              })}
+                    data-testid="stadium-difficulty-pill"
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${STADIUM_DIFFICULTY_META[difficulty].pillClass}`}
+                  >
+                    {lang === 'pl'
+                      ? STADIUM_DIFFICULTY_META[difficulty].pl
+                      : STADIUM_DIFFICULTY_META[difficulty].en}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-[13px] text-slate-300 mt-1">
+                  {mode === 'daily'
+                    ? lang === 'pl'
+                      ? `Sprawa dnia · ${formatDateDots(todayKey)} · Rozpoznaj stadion w ${maxAttempts} próbach`
+                      : `Daily case · ${formatDateDots(todayKey)} · Identify the stadium in ${maxAttempts} attempts`
+                    : lang === 'pl'
+                      ? `Tryb Nieskończony · ${activePool.length} aren w puli${unlimitedSolvedCount > 0 ? ` · Rozwiązane: ${unlimitedSolvedCount}` : ''}`
+                      : `Unlimited Mode · ${activePool.length} arenas in pool${unlimitedSolvedCount > 0 ? ` · Solved: ${unlimitedSolvedCount}` : ''}`}
+                </p>
+              </div>
+            </div>
+
+            {/* Daily / Unlimited Mode Segmented Control */}
+            <div
+              role="group"
+              aria-label={lang === 'pl' ? 'Tryb gry' : 'Game mode'}
+              className="inline-flex items-center p-1 rounded-2xl bg-slate-950/65 backdrop-blur-md border border-white/15 self-start sm:self-auto shrink-0"
+            >
+              <button
+                type="button"
+                data-testid="stadium-mode-daily"
+                onClick={() => handleSwitchMode('daily')}
+                aria-pressed={mode === 'daily'}
+                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                  mode === 'daily'
+                    ? 'bg-emerald-400 text-slate-950 shadow-[0_4px_14px_-4px_rgba(52,211,153,0.85)]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'pl' ? 'Dzienny' : 'Daily'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="stadium-mode-unlimited"
+                onClick={() => handleSwitchMode('unlimited')}
+                aria-pressed={mode === 'unlimited'}
+                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                  mode === 'unlimited'
+                    ? 'bg-emerald-400 text-slate-950 shadow-[0_4px_14px_-4px_rgba(52,211,153,0.85)]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <InfinityIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'pl' ? 'Nieskończony' : 'Unlimited'}</span>
+              </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            data-testid="stadium-next-unlimited-btn"
-            onClick={handleNextUnlimitedCase}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF]"
-          >
-            <Shuffle className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-            <span>
-              {lang === 'pl'
-                ? 'Następna sprawa (Nieskończony)'
-                : 'Next case (Unlimited)'}
-            </span>
-          </button>
+          {/* Status Pills + Dynamic Attempt Progress Dots + Next Case Button */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/12">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                data-testid="stadium-attempts-pill"
+                className={`inline-flex items-center px-3 py-1 rounded-full border text-xs font-extrabold font-mono-num ${
+                  isFinalChance
+                    ? 'bg-rose-500/25 border-rose-400/60 text-rose-200'
+                    : 'bg-white/10 border-white/15 text-white'
+                }`}
+              >
+                {lang === 'pl' ? 'Próba:' : 'Attempt:'} {attempts.length}/
+                {maxAttempts}
+              </span>
+
+              <span
+                data-testid="stadium-clues-pill"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-300/45 text-emerald-200 text-xs font-extrabold font-mono-num"
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                <span>
+                  {lang === 'pl' ? 'Tropy:' : 'Clues:'} {unlockedCluesCount}/
+                  {STADIUM_TOTAL_CLUES}
+                </span>
+              </span>
+
+              {/* Visual Attempt Dots */}
+              <div
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/60 border border-white/12"
+                aria-label={
+                  lang === 'pl'
+                    ? `Postęp prób: ${attempts.length} z ${maxAttempts}`
+                    : `Attempt progress: ${attempts.length} of ${maxAttempts}`
+                }
+              >
+                {Array.from({ length: maxAttempts }).map((_, idx) => {
+                  const entry = attempts[idx];
+                  const dotClass = !entry
+                    ? 'bg-white/20'
+                    : entry.type === 'skip'
+                      ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+                      : entry.stadiumId === target.id
+                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                        : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]';
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${dotClass}`}
+                      aria-hidden="true"
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="stadium-next-unlimited-btn"
+              onClick={handleNextUnlimitedCase}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-bold text-white transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+              <span>
+                {lang === 'pl'
+                  ? 'Następna sprawa (Nieskończony)'
+                  : 'Next case (Unlimited)'}
+              </span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1016,7 +1322,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
 
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full apple-meta-tag font-mono-num text-[11px] font-bold">
                   {isWon
-                    ? `${guesses.length}/${maxAttempts}`
+                    ? `${attempts.length}/${maxAttempts}`
                     : `X/${maxAttempts}`}
                 </span>
               </div>
@@ -1530,7 +1836,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
         </div>
       </section>
 
-      {/* DIACRITIC-FREE AUTOCOMPLETE STADIUM SEARCH */}
+      {/* BRIGHT WHITE STADIUM SEARCH BAR + AMBER "POMIŃ / NASTĘPNY TROP" BUTTON */}
       {!isGameOver && (
         <div
           ref={comboboxContainerRef}
@@ -1547,57 +1853,74 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                   : 'Which stadium matches this case file?'}
               </label>
 
-              <div className="relative flex items-center">
-                <Search
-                  className="w-4 h-4 text-slate-400 absolute left-4 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  id={inputId}
-                  ref={searchInputRef}
-                  type="text"
-                  name="stadium-detective-guess"
-                  role="combobox"
-                  aria-expanded={isDropdownVisible}
-                  aria-controls={listboxId}
-                  aria-autocomplete="list"
-                  aria-activedescendant={activeOptionId}
-                  data-testid="stadium-search-input"
-                  value={query}
-                  onFocus={() => setDropdownOpen(true)}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setDropdownOpen(true);
-                  }}
-                  onKeyDown={handleInputKeyDown}
-                  placeholder={
-                    lang === 'pl'
-                      ? 'Wpisz stadion, miasto lub przydomek… (np. bernabeu, camp nou, narodowy, anfield)'
-                      : 'Type stadium, city or alias… (e.g. bernabeu, camp nou, narodowy, anfield)'
-                  }
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  enterKeyHint="search"
-                  className="w-full min-h-[50px] bg-white text-slate-900 placeholder:text-slate-400 rounded-xl pl-11 pr-11 py-3 text-base font-semibold shadow-lg border border-slate-200/90 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/35 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setQuery('');
-                      searchInputRef.current?.focus();
+              <div className="flex flex-col sm:flex-row items-stretch gap-2">
+                <div className="relative flex-1 flex items-center min-w-0">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-4 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id={inputId}
+                    ref={searchInputRef}
+                    type="text"
+                    name="stadium-detective-guess"
+                    role="combobox"
+                    aria-expanded={isDropdownVisible}
+                    aria-controls={listboxId}
+                    aria-autocomplete="list"
+                    aria-activedescendant={activeOptionId}
+                    data-testid="stadium-search-input"
+                    value={query}
+                    onFocus={() => setDropdownOpen(true)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setDropdownOpen(true);
                     }}
-                    aria-label={
-                      lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'
+                    onKeyDown={handleInputKeyDown}
+                    placeholder={
+                      lang === 'pl'
+                        ? 'Wpisz stadion, miasto lub przydomek… (np. bernabeu, camp nou, narodowy, anfield)'
+                        : 'Type stadium, city or alias… (e.g. bernabeu, camp nou, narodowy, anfield)'
                     }
-                    className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
+                    className="w-full min-h-[52px] bg-white text-slate-900 placeholder:text-slate-400 rounded-xl pl-11 pr-11 py-3 text-base font-semibold shadow-lg border border-slate-200/90 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/35 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                      aria-label={
+                        lang === 'pl' ? 'Wyczyść wyszukiwanie' : 'Clear search'
+                      }
+                      className="absolute right-2.5 min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0A84FF]"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Amber "Pomiń / Następny trop" Button */}
+                <button
+                  type="button"
+                  data-testid="stadium-skip-clue-btn"
+                  onClick={handleSkipForNextClue}
+                  className="inline-flex items-center justify-center gap-2 min-h-[52px] px-4 sm:px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black shadow-[0_10px_24px_-10px_rgba(251,191,36,0.9)] transition-all active:scale-[0.97] cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                >
+                  <SkipForward className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                  <span>
+                    {lang === 'pl'
+                      ? 'Pomiń / Następny trop'
+                      : 'Skip / Next clue'}
+                  </span>
+                </button>
               </div>
             </form>
           </search>
@@ -1697,6 +2020,12 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                   strokeWidth={2.8}
                   aria-hidden="true"
                 />
+              ) : feedback.tone === 'info' ? (
+                <SkipForward
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={2.4}
+                  aria-hidden="true"
+                />
               ) : (
                 <X
                   className="w-3.5 h-3.5 shrink-0"
@@ -1710,7 +2039,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
         </div>
       )}
 
-      {/* PREVIOUS GUESSES WITH CAPACITY & COUNTRY COMPARISON MINI-BADGES */}
+      {/* PREVIOUS GUESSES WITH CRISP CAPACITY ARROWS (↑ większy / ↓ mniejszy) & COUNTRY BADGES */}
       {guesses.length > 0 && (
         <section
           data-testid="stadium-guesses-list"
@@ -1719,8 +2048,8 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
               {lang === 'pl'
-                ? `Sprawdzone stadiony (${guesses.length}/${maxAttempts})`
-                : `Checked stadiums (${guesses.length}/${maxAttempts})`}
+                ? `Sprawdzone stadiony (${attempts.length}/${maxAttempts})`
+                : `Checked stadiums (${attempts.length}/${maxAttempts})`}
             </p>
             <span className="font-mono-num text-[11px] text-[#6E6E73] dark:text-[#8E8E93] hidden sm:inline">
               🕵️ 1/{maxAttempts} · 🔎 2–3/{maxAttempts} · ✅ 4–{maxAttempts}/{maxAttempts}
@@ -1741,7 +2070,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2 }}
                   data-testid={`stadium-guess-row-${idx}`}
-                  className={`rounded-2xl px-3 py-2.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  className={`rounded-2xl px-3.5 py-2.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                     isHit
                       ? 'bg-[#34D399]/14 border-[#34D399]/40'
                       : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.07] dark:border-white/[0.09]'
@@ -1776,14 +2105,14 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                       </p>
                       <p className="text-[11px] text-[#6E6E73] dark:text-[#8E8E93] truncate">
                         {stadium.city} ·{' '}
-                        <span className="font-mono-num">
+                        <span className="font-mono-num tabular-nums">
                           {formatNumberSpaced(stadium.capacity)}
                         </span>
                       </p>
                     </div>
                   </div>
 
-                  {/* Comparison Mini-Badges */}
+                  {/* Crisp Comparison Badges */}
                   {isHit ? (
                     <span className="inline-flex items-center gap-1 self-start sm:self-center px-2.5 py-1 rounded-full bg-[#34D399]/18 border border-[#34D399]/40 text-[#059669] dark:text-[#6EE7B7] text-[11px] font-extrabold shrink-0">
                       <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
@@ -1791,7 +2120,7 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                     </span>
                   ) : (
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {/* Capacity comparison mini-badge */}
+                      {/* Crisp Capacity Arrow Badge: ↑ większy / ↓ mniejszy */}
                       <span
                         data-testid={`stadium-guess-capacity-badge-${idx}`}
                         title={
@@ -1807,37 +2136,31 @@ export const StadiumDetectiveGame = memo(function StadiumDetectiveGame({
                                 ? 'Taka sama pojemność'
                                 : 'Same capacity'
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-extrabold ${
                           targetIsLarger
-                            ? 'bg-[#0A84FF]/12 border-[#0A84FF]/32 text-[#0071E3] dark:text-[#5AC8FA]'
+                            ? 'bg-cyan-500/15 border-cyan-400/45 text-cyan-800 dark:text-cyan-300'
                             : targetIsSmaller
-                              ? 'bg-[#FFB340]/14 border-[#FFB340]/36 text-[#92400E] dark:text-[#FFD685]'
-                              : 'bg-[#34D399]/14 border-[#34D399]/35 text-[#059669] dark:text-[#34D399]'
+                              ? 'bg-amber-500/16 border-amber-400/45 text-amber-900 dark:text-amber-300'
+                              : 'bg-emerald-500/16 border-emerald-400/45 text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
                         {targetIsLarger ? (
                           <>
-                            <ArrowUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <ArrowUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} aria-hidden="true" />
                             <span>
-                              {lang === 'pl'
-                                ? 'Pojemność: ↑ większa'
-                                : 'Capacity: ↑ larger'}
+                              {lang === 'pl' ? '↑ większy' : '↑ larger'}
                             </span>
                           </>
                         ) : targetIsSmaller ? (
                           <>
-                            <ArrowDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <ArrowDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} aria-hidden="true" />
                             <span>
-                              {lang === 'pl'
-                                ? 'Pojemność: ↓ mniejsza'
-                                : 'Capacity: ↓ smaller'}
+                              {lang === 'pl' ? '↓ mniejszy' : '↓ smaller'}
                             </span>
                           </>
                         ) : (
                           <span>
-                            {lang === 'pl'
-                              ? 'Pojemność: = równa'
-                              : 'Capacity: = equal'}
+                            {lang === 'pl' ? '= równa' : '= equal'}
                           </span>
                         )}
                       </span>

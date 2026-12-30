@@ -36,6 +36,7 @@ import {
   computeUnlockedBadges,
   formatPolishDaysLabel,
   GAME_BADGES,
+  GAME_DIFFICULTY_OPTIONS,
   getCompletedTodayCount,
   getCountdownToNextReset,
   getEffectiveCurrentStreak,
@@ -132,8 +133,8 @@ const GAME_SECTIONS: readonly GameSectionMeta[] = [
     id: 'classics',
     titlePl: 'Klasyki Futbolu',
     titleEn: 'Football Classics',
-    subtitlePl: '6 codziennych trybów z resetem o północy (CET/CEST)',
-    subtitleEn: '6 daily challenges resetting at midnight (CET/CEST)',
+    subtitlePl: '6 codziennych klasyków (Siatka, Połączenia, Kariera, Bingo, Wyżej/Niżej, Sprint)',
+    subtitleEn: '6 daily football classics (Grid, Connections, Career, Bingo, Higher/Lower, Sprint)',
     glowHex: '#10B981',
     cardGlowClass:
       'hover:border-emerald-400/45 dark:border-emerald-400/[0.14] dark:hover:border-emerald-400/45 hover:shadow-[0_14px_34px_-16px_rgba(16,185,129,0.5)]',
@@ -143,10 +144,10 @@ const GAME_SECTIONS: readonly GameSectionMeta[] = [
   },
   {
     id: 'new_modes',
-    titlePl: 'Nowe Wyzwania',
-    titleEn: 'New Challenges',
-    subtitlePl: 'Top 10, Legacy, Link i SquadSlice — świeża dawka wyzwań',
-    subtitleEn: 'Top 10, Legacy, Link & SquadSlice — fresh football modes',
+    titlePl: 'Nowe Wyzwania · Futbol11',
+    titleEn: 'New Challenges · Futbol11',
+    subtitlePl: '4 tryby w stylu Futbol11: Top 10, Legacy, Link i SquadSlice 2025/26',
+    subtitleEn: '4 Futbol11-grade challenges: Top 10, Legacy, Link & SquadSlice 2025/26',
     glowHex: '#38BDF8',
     cardGlowClass:
       'hover:border-sky-400/45 dark:border-sky-400/[0.14] dark:hover:border-sky-400/45 hover:shadow-[0_14px_34px_-16px_rgba(56,189,248,0.5)]',
@@ -158,8 +159,8 @@ const GAME_SECTIONS: readonly GameSectionMeta[] = [
     id: 'exclusives',
     titlePl: 'Autorskie Hity VeloGoal',
     titleEn: 'VeloGoal Originals',
-    subtitlePl: 'Taktyka, fotograficzna pamięć składów i zagadki stadionowe',
-    subtitleEn: 'Tactics, flash-recall lineups & iconic stadium mysteries',
+    subtitlePl: 'VeloMillion €M oraz 3 autorskie gry: Tactical IQ, Memory XI i Stadium Detective',
+    subtitleEn: 'VeloMillion €M plus 3 originals: Tactical IQ, Memory XI & Stadium Detective',
     badgePl: '⭐ TYLKO NA VELOGOAL',
     badgeEn: '⭐ ONLY ON VELOGOAL',
     glowHex: '#A855F7',
@@ -592,7 +593,7 @@ export const GamesHubView = memo(function GamesHubView({
           </div>
         </div>
 
-        {/* All 13 Lazy-Loaded Games */}
+        {/* All 14 Lazy-Loaded Games */}
         <Suspense fallback={<LazyGameFallback lang={lang} />}>
           {activeGame.id === 'grid' && (
             <FutbolGridGame
@@ -759,6 +760,10 @@ export const GamesHubView = memo(function GamesHubView({
     );
   }
 
+  const activeDifficultyMeta =
+    GAME_DIFFICULTY_OPTIONS.find((opt) => opt.id === difficulty) ??
+    GAME_DIFFICULTY_OPTIONS[1];
+
   return (
     <div className="space-y-6" data-testid="games-hub-view">
       {/* Compact Apple Sports Obsidian Header + Mini-Profil Gracza */}
@@ -801,11 +806,35 @@ export const GamesHubView = memo(function GamesHubView({
             </div>
           </div>
 
-          {/* Global 3-Level Difficulty Selector Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-              {lang === 'pl' ? 'Poziom trudności wszystkich gier' : 'Global game difficulty'}
-            </span>
+          {/* Global 3-Level Difficulty Selector Bar + Active Difficulty Indicator */}
+          <div className="rounded-2xl px-3.5 py-2.5 bg-black/[0.03] dark:bg-white/[0.035] border border-black/[0.06] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
+                  {lang === 'pl' ? 'Poziom trudności wszystkich 14 gier' : 'Global difficulty across all 14 games'}
+                </span>
+                <span
+                  data-testid="games-active-difficulty-indicator"
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-extrabold ${
+                    difficulty === 'easy'
+                      ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-700 dark:text-emerald-300'
+                      : difficulty === 'hard'
+                        ? 'bg-rose-500/15 border-rose-400/45 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-500/15 border-amber-400/45 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <span aria-hidden="true">{activeDifficultyMeta.dot}</span>
+                  <span>
+                    {lang === 'pl'
+                      ? `Aktywny: ${activeDifficultyMeta.labelPl}`
+                      : `Active: ${activeDifficultyMeta.labelEn}`}
+                  </span>
+                </span>
+              </div>
+              <p className="text-[11px] text-[#515154] dark:text-[#A1A1AA] truncate">
+                {lang === 'pl' ? activeDifficultyMeta.hintPl : activeDifficultyMeta.hintEn}
+              </p>
+            </div>
             <DifficultySelector
               value={difficulty}
               onChange={handleDifficultyChange}
@@ -813,7 +842,7 @@ export const GamesHubView = memo(function GamesHubView({
             />
           </div>
 
-          {/* Mini-Profile Compact 4-Stat Strip: Streak Flame + Circular Daily Progress Ring SVG (X/13) */}
+          {/* Mini-Profile Compact 4-Stat Strip: Streak Flame + Circular Daily Progress Ring SVG (X/14) */}
           <div
             data-testid="games-mini-profile"
             className="grid grid-cols-2 sm:grid-cols-4 gap-2"
@@ -835,7 +864,7 @@ export const GamesHubView = memo(function GamesHubView({
               </div>
             </div>
 
-            {/* Circular Daily Progress Ring SVG (X / 13) right next to Streak flame */}
+            {/* Circular Daily Progress Ring SVG (X / 14) right next to Streak flame */}
             {(() => {
               const r = 17;
               const circ = 2 * Math.PI * r;
@@ -987,7 +1016,7 @@ export const GamesHubView = memo(function GamesHubView({
             </div>
           </div>
 
-          {/* Daily Progress Bar (X/13) + 1-Click Share Today's Recap */}
+          {/* Daily Progress Bar (X/14) + 1-Click Share Today's Recap */}
           <div className="space-y-2.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[#1D1D1F] dark:text-[#E5E5EA]">
@@ -1054,14 +1083,14 @@ export const GamesHubView = memo(function GamesHubView({
         </div>
       </section>
 
-      {/* Compact Section Filter Tabs */}
+      {/* Compact Section Filter Tabs with Keyboard Arrow Support */}
       <div
         role="tablist"
         aria-label={lang === 'pl' ? 'Filtr kategorii gier' : 'Game category filter'}
         data-testid="games-filter-tabs"
         className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
       >
-        {filterTabs.map((tab) => {
+        {filterTabs.map((tab, tabIdx) => {
           const selected = activeFilter === tab.id;
           return (
             <button
@@ -1074,7 +1103,19 @@ export const GamesHubView = memo(function GamesHubView({
                 triggerHaptic(8);
                 setActiveFilter(tab.id);
               }}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all inline-flex items-center gap-1.5 border cursor-pointer shrink-0 ${
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const next = filterTabs[(tabIdx + 1) % filterTabs.length];
+                  setActiveFilter(next.id);
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  const prev =
+                    filterTabs[(tabIdx - 1 + filterTabs.length) % filterTabs.length];
+                  setActiveFilter(prev.id);
+                }
+              }}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all inline-flex items-center gap-1.5 border cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] ${
                 selected
                   ? tab.id === 'classics'
                     ? 'bg-emerald-500 text-[#04130B] border-emerald-400 shadow-[0_6px_18px_-8px_rgba(16,185,129,0.85)]'
@@ -1103,10 +1144,13 @@ export const GamesHubView = memo(function GamesHubView({
         })}
       </div>
 
-      {/* 3 Visual Arcade Sections with Category Glows & Illustrated Dark-Glass Cover Cards (13 games) */}
+      {/* 3 Visual Arcade Sections with Category Glows & Illustrated Dark-Glass Cover Cards (14 games) */}
       <div className="space-y-8">
         {visibleSections.map((section) => {
           const sectionGames = GAME_CATALOG.filter((g) => g.section === section.id);
+          const sectionDoneCount = sectionGames.filter((g) =>
+            isGameCompletedToday(stats, g.id, todayKey)
+          ).length;
           return (
             <section
               key={section.id}
@@ -1140,14 +1184,17 @@ export const GamesHubView = memo(function GamesHubView({
                 <span
                   className={`font-mono-num text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${section.sectionBadgeClass}`}
                 >
-                  {sectionGames.length}{' '}
-                  {lang === 'pl'
-                    ? sectionGames.length === 1
-                      ? 'gra'
-                      : sectionGames.length <= 4
-                        ? 'gry'
-                        : 'gier'
-                    : 'games'}
+                  {sectionDoneCount > 0
+                    ? `${sectionDoneCount}/${sectionGames.length} ✓`
+                    : `${sectionGames.length} ${
+                        lang === 'pl'
+                          ? sectionGames.length === 1
+                            ? 'gra'
+                            : sectionGames.length <= 4
+                              ? 'gry'
+                              : 'gier'
+                          : 'games'
+                      }`}
                 </span>
               </div>
 
