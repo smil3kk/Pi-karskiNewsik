@@ -3106,3 +3106,117 @@ test('v5-p01: Futbol11 surname hints (R... not C...), 3-tier non-overlapping clu
     assert.ok(kitSrc.includes(`${clubId}:`), `ClubKitIcon must define iconic shirt for ${clubId}`);
   }
 });
+
+test('v5-p04: SquadSlice 2025/26 dataset (>=36 clubs, >=12 distinct clubs per difficulty tier, zero duplicate IDs, >=4 valid slices each, lazy-chunk isolated)', async () => {
+  const [squadMod, playersMod] = await Promise.all([
+    import('../data/squadSliceData.ts'),
+    import('../data/gamesPlayers.ts'),
+  ]);
+
+  const {
+    SQUAD_SLICE_CLUBS,
+    SQUAD_SLICE_CLUBS_BY_DIFFICULTY,
+    getSquadSliceClubsByDifficulty,
+    selectDailySquadSliceClub,
+    searchSquadSliceClubs,
+  } = squadMod;
+
+  // 1. At least 36 real men's clubs (we ship 42 = 14 per tier)
+  assert.ok(
+    SQUAD_SLICE_CLUBS.length >= 36,
+    `Expected SQUAD_SLICE_CLUBS.length >= 36, got ${SQUAD_SLICE_CLUBS.length}`
+  );
+
+  // 2. Zero duplicate club IDs & every club exists in CLUB_METADATA with >= 4 valid slices
+  const seenClubIds = new Set<string>();
+  for (const club of SQUAD_SLICE_CLUBS) {
+    assert.equal(
+      seenClubIds.has(club.id),
+      false,
+      `Duplicate club ID in SQUAD_SLICE_CLUBS: ${club.id}`
+    );
+    seenClubIds.add(club.id);
+
+    assert.ok(
+      Boolean(playersMod.CLUB_METADATA[club.id]),
+      `SquadSlice club "${club.id}" must exist in CLUB_METADATA`
+    );
+    assert.equal(club.season, '2025/26');
+    assert.ok(club.namePl.trim().length > 1 && club.nameEn.trim().length > 1);
+    assert.ok(
+      club.slices.length >= 4,
+      `Club "${club.id}" must have >= 4 valid nationality slices, got ${club.slices.length}`
+    );
+
+    const seenNations = new Set<string>();
+    let squadTotal = 0;
+    for (const slice of club.slices) {
+      assert.equal(
+        seenNations.has(slice.countryCode),
+        false,
+        `Duplicate nationality "${slice.countryCode}" in club "${club.id}"`
+      );
+      seenNations.add(slice.countryCode);
+      assert.ok(slice.countryCode.trim().length === 2, `Invalid countryCode in ${club.id}`);
+      assert.ok(slice.flagIso.trim().length >= 2, `Missing flagIso in ${club.id}`);
+      assert.ok(slice.countryNamePl.trim().length > 1, `Missing countryNamePl in ${club.id}`);
+      assert.ok(Number.isInteger(slice.count) && slice.count >= 1, `Invalid slice count in ${club.id}`);
+      assert.match(slice.color, /^#[0-9A-Fa-f]{6}$/, `Invalid slice hex color in ${club.id}`);
+      squadTotal += slice.count;
+    }
+    assert.ok(
+      squadTotal >= 20 && squadTotal <= 32,
+      `Club "${club.id}" squad total out of realistic range: ${squadTotal}`
+    );
+  }
+
+  // 3. Each difficulty tier (easy, medium, hard) has >= 12 distinct clubs and tiers are completely disjoint
+  const tierIdSets: Record<'easy' | 'medium' | 'hard', Set<string>> = {
+    easy: new Set(),
+    medium: new Set(),
+    hard: new Set(),
+  };
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const tierClubs = getSquadSliceClubsByDifficulty(diff);
+    assert.equal(tierClubs.length, SQUAD_SLICE_CLUBS_BY_DIFFICULTY[diff].length);
+    assert.ok(
+      tierClubs.length >= 12,
+      `Expected >= 12 distinct clubs for difficulty "${diff}", got ${tierClubs.length}`
+    );
+    for (const club of tierClubs) {
+      assert.equal(club.difficulty, diff);
+      tierIdSets[diff].add(club.id);
+    }
+    assert.equal(tierIdSets[diff].size, tierClubs.length);
+
+    // Deterministic daily club selection per difficulty
+    const dailyA = selectDailySquadSliceClub('2026-12-30', diff);
+    const dailyB = selectDailySquadSliceClub('2026-12-30', diff);
+    assert.equal(dailyA.id, dailyB.id);
+    assert.equal(dailyA.difficulty, diff);
+  }
+
+  for (const id of tierIdSets.easy) {
+    assert.equal(tierIdSets.medium.has(id), false, `Club "${id}" must not overlap Easy & Medium`);
+    assert.equal(tierIdSets.hard.has(id), false, `Club "${id}" must not overlap Easy & Hard`);
+  }
+  for (const id of tierIdSets.medium) {
+    assert.equal(tierIdSets.hard.has(id), false, `Club "${id}" must not overlap Medium & Hard`);
+  }
+
+  // 4. Diacritic-free club search & lazy-chunk isolation
+  assert.equal(searchSquadSliceClubs('rakow')[0]?.id, 'rakow');
+  assert.equal(searchSquadSliceClubs('atletico')[0]?.id, 'atletico');
+  assert.equal(searchSquadSliceClubs('bayern')[0]?.id, 'bayern');
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  for (const entryFile of ['src/App.tsx', 'src/components/games/GamesHubView.tsx']) {
+    const src = fs.readFileSync(path.join(repoRoot, entryFile), 'utf8');
+    assert.equal(
+      src.includes('squadSliceData'),
+      false,
+      `${entryFile} must never eagerly import squadSliceData`
+    );
+  }
+});
+

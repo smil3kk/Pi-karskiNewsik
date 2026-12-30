@@ -2,846 +2,464 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { motion } from 'motion/react';
-import {
-  Calendar,
-  Check,
-  Crosshair,
-  Flag,
-  Heart,
-  Infinity as InfinityIcon,
-  Lightbulb,
-  RotateCcw,
-  Share2,
-  Shield,
-  Shuffle,
-  Sparkles,
-  Trophy,
-  Users,
-  X,
-} from 'lucide-react';
+import { FastForward, Flag, Shuffle, Sparkles, X } from 'lucide-react';
 import type { Language } from '../../types/portal';
+import { normalizePlayerQuery } from '../../data/gamesPlayers';
 import {
-  GAMES_PLAYERS,
-  normalizePlayerQuery,
-  searchPlayers,
-  type GamePlayer,
-} from '../../data/gamesPlayers';
+  getSquadSliceClubsByDifficulty,
+  pickUnlimitedSquadSliceClub,
+  searchSquadSliceClubs,
+  selectDailySquadSliceClub,
+  SQUAD_SLICE_CLUBS,
+  type SquadNationalitySlice,
+  type SquadSliceClub,
+} from '../../data/squadSliceData';
 import {
-  FAMOUS_SQUADS,
-  type FamousSquad,
-  type SquadPlayerSlot,
-} from '../../data/gamesExtendedData';
-import {
-  getPlayerSurnameHint,
   readGameDifficulty,
   recordGameCompletion,
-  seededRandom,
   shareGameResult,
   VELOGOAL_SHARE_URL,
+  writeGameDifficulty,
   type GameDifficulty,
 } from '../../utils/gamesEngine';
 import { safeGetJson, safeSetJson } from '../../utils/safeStorage';
 import { triggerHaptic } from '../../utils/haptics';
 import type { LazyGameComponentProps } from './Top10Game';
 import {
+  ClubBadge,
   ConfettiBurst,
+  DifficultySelector,
+  GameArena,
   NationBadge,
-  PlayerAvatar,
   PlayerSearchInput,
+  ShareResultBar,
   type CustomPlayerSearchItem,
 } from './ui';
 
-const SQUAD_GAME_PLAYER_BY_NORM: ReadonlyMap<string, GamePlayer> = (() => {
-  const map = new Map<string, GamePlayer>();
-  for (const p of GAMES_PLAYERS) {
-    const key = normalizePlayerQuery(p.name);
-    if (key && !map.has(key)) map.set(key, p);
-    for (const al of p.aliases) {
-      const aKey = normalizePlayerQuery(al);
-      if (aKey && !map.has(aKey)) map.set(aKey, p);
-    }
-  }
-  return map;
-})();
+type SquadSliceMode = 'daily' | 'unlimited';
 
-type SquadSliceMode = 'daily' | 'random';
-
-interface WrongGuessRecord {
-  key: string;
-  name: string;
-  flag: string;
-}
+type ClubAttemptEntry =
+  | { type: 'guess'; clubId: string; clubName: string; isCorrect: boolean }
+  | { type: 'skip' };
 
 interface PersistedDailySquadSliceState {
   dateKey: string;
-  squadId: string;
-  guessedIndices: number[];
-  hintedIndices: number[];
-  wrongGuesses: WrongGuessRecord[];
+  clubId: string;
+  attempts: ClubAttemptEntry[];
   gaveUp: boolean;
   recordedCompletion: boolean;
 }
 
-interface AutocompleteCandidate {
-  id: string;
-  normName: string;
-  displayName: string;
-  flag: string;
-  metaPl: string;
-  metaEn: string;
-  aliasesNorm: string[];
-  tokens: string[];
-  collapsedTokens: string[];
-  prominence: number;
-  player?: GamePlayer;
-  primaryClub?: string;
-  position?: string;
-}
-
-interface FeedbackBanner {
-  tone: 'hit' | 'miss' | 'info' | 'hint';
+interface StatusBanner {
+  tone: 'emerald' | 'rose' | 'amber' | 'cyan';
   text: string;
 }
 
-function getSquadSliceDifficultyConfig(difficulty: GameDifficulty = 'medium'): {
-  maxLives: number;
-  maxHints: number;
-  showFlagsOnPitch: boolean;
-} {
-  if (difficulty === 'easy') {
-    return { maxLives: 5, maxHints: 3, showFlagsOnPitch: true };
-  }
-  if (difficulty === 'hard') {
-    return { maxLives: 2, maxHints: 0, showFlagsOnPitch: false };
-  }
-  return { maxLives: 4, maxHints: 2, showFlagsOnPitch: true };
+interface ComputedDonutSlice {
+  index: number;
+  slice: SquadNationalitySlice;
+  startAngle: number;
+  endAngle: number;
+  midAngle: number;
+  sweepDeg: number;
+  pathD: string;
+  flagX: number;
+  flagY: number;
+  flagW: number;
+  flagH: number;
 }
 
-function getDailySquadSliceStorageKey(difficulty: GameDifficulty): string {
-  return difficulty === 'medium'
-    ? 'vg_games_squadslice_daily_v1'
-    : `vg_games_squadslice_daily_v1_${difficulty}`;
+const DAILY_STORAGE_PREFIX = 'vg_games_squadslice_donut_v3';
+const PLAYED_UNLIMITED_PREFIX = 'vg_games_squadslice_donut_played_v3';
+
+function getSquadSliceMaxAttempts(difficulty: GameDifficulty): number {
+  if (difficulty === 'easy') return 5;
+  if (difficulty === 'hard') return 3;
+  return 4;
 }
 
-const PLAYED_RANDOM_STORAGE_KEY = 'vg_games_squadslice_played_v1';
-
-const SURNAME_PARTICLES = new Set([
-  'de',
-  'di',
-  'da',
-  'do',
-  'del',
-  'dos',
-  'van',
-  'von',
-  'le',
-  'la',
-  'el',
-  'mac',
-  'mc',
-  'ter',
-  'san',
-]);
-
-const KNOWN_FIRST_NAME_OVERRIDES: Record<string, string> = {
-  'nacho fernandez': 'Nacho',
-  'alisson becker': 'Alisson',
-  'thiago alcantara': 'Thiago',
-  'emerson palmieri': 'Emerson',
-  'vinicius junior': 'Vinícius Jr.',
-  'julio cesar': 'Júlio César',
-};
-
-const POSITION_LABELS: Record<string, { pl: string; en: string }> = {
-  GK: { pl: 'Bramkarz', en: 'Goalkeeper' },
-  RB: { pl: 'Prawy obrońca', en: 'Right Back' },
-  RWB: { pl: 'Prawy wahadłowy', en: 'Right Wing-Back' },
-  CB: { pl: 'Środkowy obrońca', en: 'Center Back' },
-  LB: { pl: 'Lewy obrońca', en: 'Left Back' },
-  LWB: { pl: 'Lewy wahadłowy', en: 'Left Wing-Back' },
-  CDM: { pl: 'Defensywny pomocnik', en: 'Defensive Midfielder' },
-  CM: { pl: 'Środkowy pomocnik', en: 'Central Midfielder' },
-  CAM: { pl: 'Ofensywny pomocnik', en: 'Attacking Midfielder' },
-  RM: { pl: 'Prawy pomocnik', en: 'Right Midfielder' },
-  LM: { pl: 'Lewy pomocnik', en: 'Left Midfielder' },
-  RW: { pl: 'Prawy skrzydłowy', en: 'Right Winger' },
-  LW: { pl: 'Lewy skrzydłowy', en: 'Left Winger' },
-  ST: { pl: 'Napastnik', en: 'Striker' },
-};
-
-function collapseDoubleLetters(str: string): string {
-  return str.replace(/([a-z0-9])\1+/g, '$1');
+function getDailyStorageKey(difficulty: GameDifficulty): string {
+  return `${DAILY_STORAGE_PREFIX}_${difficulty}`;
 }
 
-function editDistanceBounded(a: string, b: string, maxDist: number): number {
-  const al = a.length;
-  const bl = b.length;
-  if (Math.abs(al - bl) > maxDist) return maxDist + 1;
-  if (a === b) return 0;
-
-  let prev = new Array<number>(bl + 1);
-  let curr = new Array<number>(bl + 1);
-  for (let j = 0; j <= bl; j += 1) prev[j] = j;
-
-  for (let i = 1; i <= al; i += 1) {
-    curr[0] = i;
-    let rowMin = curr[0];
-    const ca = a.charCodeAt(i - 1);
-    for (let j = 1; j <= bl; j += 1) {
-      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
-      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-      curr[j] = val;
-      if (val < rowMin) rowMin = val;
-    }
-    if (rowMin > maxDist) return maxDist + 1;
-    const tmp = prev;
-    prev = curr;
-    curr = tmp;
-  }
-  return prev[bl];
+function getPlayedStorageKey(difficulty: GameDifficulty): string {
+  return `${PLAYED_UNLIMITED_PREFIX}_${difficulty}`;
 }
 
 function formatDateDots(dateKey: string): string {
   const parts = dateKey.split('-');
-  if (parts.length === 3) {
-    return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  if (parts.length !== 3) return dateKey;
+  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+function formatPlayerCountLabel(count: number, lang: Language): string {
+  if (lang === 'en') {
+    return count === 1 ? '1 player' : `${count} players`;
   }
-  return dateKey;
+  return count === 1 ? '1 piłkarz' : `${count} piłkarzy`;
 }
 
 /**
- * Extracts a crisp, broadcast-ready surname for the pitch node pill.
+ * Determines how many slices are illuminated given the current miss/skip count:
+ * - Starts with 2 foreign slices (or 1 if club has <= 5 slices)
+ * - Each wrong guess or Skip reveals the next 1–2 slices smoothly
+ * - Win or game over illuminates the ENTIRE colorful donut wheel!
  */
-function getDisplaySurname(fullName: string): string {
-  const trimmed = fullName.trim();
-  const norm = normalizePlayerQuery(trimmed);
-  if (KNOWN_FIRST_NAME_OVERRIDES[norm]) {
-    return KNOWN_FIRST_NAME_OVERRIDES[norm];
-  }
+function computeRevealedSliceCount(
+  totalSlices: number,
+  wrongOrSkipCount: number,
+  maxAttempts: number,
+  isGameOver: boolean
+): number {
+  if (isGameOver) return totalSlices;
+  const initial = totalSlices >= 6 ? 2 : 1;
+  if (wrongOrSkipCount <= 0) return initial;
 
-  const parts = trimmed.split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return trimmed;
-
-  const last = parts[parts.length - 1];
-  const penultimate = parts[parts.length - 2];
-  const penNorm = normalizePlayerQuery(penultimate);
-
-  if (SURNAME_PARTICLES.has(penNorm)) {
-    return `${penultimate} ${last}`;
-  }
-
-  return last;
-}
-
-/**
- * Returns the canonical surname-first letter hint ("R..." for Cristiano Ronaldo) for the "Odkryj literę" slice hint.
- */
-function getTwoLetterHintPrefix(fullName: string): string {
-  return getPlayerSurnameHint(fullName).replace(/\.+$/, '');
-}
-
-function getMaskedTwoLetterHint(fullName: string): string {
-  return getPlayerSurnameHint(fullName);
-}
-
-function pickDailySquad(
-  todayKey: string,
-  difficulty: GameDifficulty = 'medium'
-): FamousSquad {
-  const seed =
-    difficulty === 'medium'
-      ? `${todayKey}:squadslice`
-      : `${todayKey}:squadslice:${difficulty}`;
-  const rng = seededRandom(seed);
-  const index = Math.floor(rng() * FAMOUS_SQUADS.length);
-  return FAMOUS_SQUADS[index] ?? FAMOUS_SQUADS[0];
-}
-
-function readPlayedRandomIds(): string[] {
-  const raw = safeGetJson<unknown>(PLAYED_RANDOM_STORAGE_KEY, []);
-  if (!Array.isArray(raw)) return [];
-  const validIds = new Set(FAMOUS_SQUADS.map((s) => s.id));
-  return raw.filter((id): id is string => typeof id === 'string' && validIds.has(id));
-}
-
-function savePlayedRandomIds(ids: string[]): void {
-  safeSetJson(PLAYED_RANDOM_STORAGE_KEY, Array.from(new Set(ids)));
-}
-
-function pickRandomUnplayedSquad(
-  excludeSquadId: string | null,
-  playedIds: string[]
-): { squad: FamousSquad; resetHistory: boolean } {
-  const playedSet = new Set(playedIds);
-  const unplayed = FAMOUS_SQUADS.filter(
-    (item) => !playedSet.has(item.id) && item.id !== excludeSquadId
+  const revealsAvailable = Math.max(1, maxAttempts - 1);
+  const perStep = Math.max(
+    1,
+    Math.min(2, Math.ceil((totalSlices - initial) / revealsAvailable))
   );
-
-  if (unplayed.length > 0) {
-    const picked = unplayed[Math.floor(Math.random() * unplayed.length)] ?? unplayed[0];
-    return { squad: picked, resetHistory: false };
-  }
-
-  const fallbackPool = FAMOUS_SQUADS.filter((item) => item.id !== excludeSquadId);
-  const pool = fallbackPool.length > 0 ? fallbackPool : FAMOUS_SQUADS;
-  const picked = pool[Math.floor(Math.random() * pool.length)] ?? FAMOUS_SQUADS[0];
-  return { squad: picked, resetHistory: true };
+  return Math.min(totalSlices, initial + wrongOrSkipCount * perStep);
 }
 
-function readPersistedDailySquadSlice(
+function polarToCartesian(
+  cx: number,
+  cy: number,
+  r: number,
+  angleRad: number
+): { x: number; y: number } {
+  return {
+    x: cx + r * Math.cos(angleRad),
+    y: cy + r * Math.sin(angleRad),
+  };
+}
+
+function describeDonutArc(
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  startRad: number,
+  endRad: number
+): string {
+  const outerStart = polarToCartesian(cx, cy, outerR, startRad);
+  const outerEnd = polarToCartesian(cx, cy, outerR, endRad);
+  const innerEnd = polarToCartesian(cx, cy, innerR, endRad);
+  const innerStart = polarToCartesian(cx, cy, innerR, startRad);
+  const largeArcFlag = endRad - startRad > Math.PI ? 1 : 0;
+
+  return [
+    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+    `A ${outerR} ${outerR} 0 ${largeArcFlag} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+    `A ${innerR} ${innerR} 0 ${largeArcFlag} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+function computeDonutSlices(
+  slices: readonly SquadNationalitySlice[]
+): ComputedDonutSlice[] {
+  const total = slices.reduce((sum, s) => sum + s.count, 0) || 1;
+  const cx = 200;
+  const cy = 200;
+  const outerR = 186;
+  const innerR = 104;
+  const midR = (outerR + innerR) / 2;
+
+  let cursorRad = -Math.PI / 2; // Start cleanly at 12 o'clock
+
+  return slices.map((slice, index) => {
+    const fraction = slice.count / total;
+    const sweepRad = fraction * Math.PI * 2;
+    const startAngle = cursorRad;
+    const endAngle = cursorRad + sweepRad;
+    const midAngle = startAngle + sweepRad / 2;
+    cursorRad = endAngle;
+
+    const sweepDeg = (sweepRad * 180) / Math.PI;
+    const pathD = describeDonutArc(cx, cy, outerR, innerR, startAngle, endAngle);
+    const flagPos = polarToCartesian(cx, cy, midR, midAngle);
+
+    // Scale rectangular FlagCDN icon smoothly to fit narrow 1-player arcs and wide majority arcs cleanly
+    let flagW = 28;
+    let flagH = 19;
+    if (sweepDeg >= 52) {
+      flagW = 36;
+      flagH = 24;
+    } else if (sweepDeg >= 26) {
+      flagW = 28;
+      flagH = 19;
+    } else if (sweepDeg >= 16) {
+      flagW = 22;
+      flagH = 15;
+    } else {
+      flagW = 18;
+      flagH = 12;
+    }
+
+    return {
+      index,
+      slice,
+      startAngle,
+      endAngle,
+      midAngle,
+      sweepDeg,
+      pathD,
+      flagX: flagPos.x,
+      flagY: flagPos.y,
+      flagW,
+      flagH,
+    };
+  });
+}
+
+function readPersistedDaily(
   todayKey: string,
-  expectedSquadId: string,
-  slotCount: number,
+  expectedClubId: string,
   difficulty: GameDifficulty
 ): PersistedDailySquadSliceState | null {
-  const { maxHints } = getSquadSliceDifficultyConfig(difficulty);
   const raw = safeGetJson<Partial<PersistedDailySquadSliceState> | null>(
-    getDailySquadSliceStorageKey(difficulty),
+    getDailyStorageKey(difficulty),
     null
   );
-  if (!raw || raw.dateKey !== todayKey || raw.squadId !== expectedSquadId) {
+  if (!raw || raw.dateKey !== todayKey || raw.clubId !== expectedClubId) {
     return null;
   }
 
-  const guessedIndices = Array.isArray(raw.guessedIndices)
-    ? Array.from(
-        new Set(
-          raw.guessedIndices.filter(
-            (idx): idx is number =>
-              typeof idx === 'number' &&
-              Number.isInteger(idx) &&
-              idx >= 0 &&
-              idx < slotCount
-          )
-        )
-      )
-    : [];
-
-  const hintedIndices = Array.isArray(raw.hintedIndices)
-    ? Array.from(
-        new Set(
-          raw.hintedIndices.filter(
-            (idx): idx is number =>
-              typeof idx === 'number' &&
-              Number.isInteger(idx) &&
-              idx >= 0 &&
-              idx < slotCount
-          )
-        )
-      ).slice(0, maxHints)
-    : [];
-
-  const wrongGuesses: WrongGuessRecord[] = Array.isArray(raw.wrongGuesses)
-    ? raw.wrongGuesses.filter(
-        (w): w is WrongGuessRecord =>
-          Boolean(w) &&
-          typeof w === 'object' &&
-          typeof w.key === 'string' &&
-          typeof w.name === 'string' &&
-          typeof w.flag === 'string'
-      )
+  const attempts: ClubAttemptEntry[] = Array.isArray(raw.attempts)
+    ? raw.attempts.filter((item): item is ClubAttemptEntry => {
+        if (!item || typeof item !== 'object') return false;
+        if (item.type === 'skip') return true;
+        return (
+          item.type === 'guess' &&
+          typeof item.clubId === 'string' &&
+          typeof item.clubName === 'string' &&
+          typeof item.isCorrect === 'boolean'
+        );
+      })
     : [];
 
   return {
     dateKey: todayKey,
-    squadId: expectedSquadId,
-    guessedIndices,
-    hintedIndices,
-    wrongGuesses,
+    clubId: expectedClubId,
+    attempts,
     gaveUp: Boolean(raw.gaveUp),
     recordedCompletion: Boolean(raw.recordedCompletion),
   };
 }
 
-let cachedSquadCatalog: AutocompleteCandidate[] | null = null;
-let cachedExactGlobalNormMap: Map<string, AutocompleteCandidate> | null = null;
-
-/**
- * Builds a global, non-spoiling autocomplete catalog merging GAMES_PLAYERS
- * with every unique starter across all 15 FAMOUS_SQUADS so every player is searchable.
- */
-function getSquadSliceCatalog(): AutocompleteCandidate[] {
-  if (cachedSquadCatalog) return cachedSquadCatalog;
-
-  const byNormName = new Map<string, AutocompleteCandidate>();
-
-  const addOrMerge = (
-    id: string,
-    displayName: string,
-    flag: string,
-    aliases: string[],
-    metaPl: string,
-    metaEn: string,
-    prominence: number,
-    extra?: { player?: GamePlayer; primaryClub?: string; position?: string }
-  ) => {
-    const normName = normalizePlayerQuery(displayName);
-    if (!normName) return;
-
-    const existing = byNormName.get(normName);
-    const surnameNorm = normalizePlayerQuery(getDisplaySurname(displayName));
-    const mergedAliases = Array.from(
-      new Set(
-        [
-          ...(existing?.aliasesNorm ?? []),
-          normName,
-          surnameNorm,
-          ...aliases.map(normalizePlayerQuery),
-        ].filter(Boolean)
-      )
-    );
-
-    const tokenSet = new Set<string>();
-    for (const alias of mergedAliases) {
-      for (const tok of alias.split(' ')) {
-        if (tok) tokenSet.add(tok);
-      }
-    }
-    const tokens = Array.from(tokenSet);
-
-    byNormName.set(normName, {
-      id: existing?.id ?? id,
-      normName,
-      displayName: existing?.displayName ?? displayName,
-      flag: existing?.flag || flag,
-      metaPl: existing?.metaPl || metaPl,
-      metaEn: existing?.metaEn || metaEn,
-      aliasesNorm: mergedAliases,
-      tokens,
-      collapsedTokens: tokens.map(collapseDoubleLetters),
-      prominence: Math.max(existing?.prominence ?? 0, prominence),
-      player: existing?.player ?? extra?.player,
-      primaryClub: existing?.primaryClub ?? extra?.primaryClub,
-      position: existing?.position ?? extra?.position,
-    });
-  };
-
-  for (const player of GAMES_PLAYERS) {
-    addOrMerge(
-      player.id,
-      player.name,
-      player.nationality.flag,
-      player.aliases,
-      `${player.nationality.namePl} · ${player.currentLeague}`,
-      `${player.nationality.nameEn} · ${player.currentLeague}`,
-      player.careerGoalsApprox + player.intlCapsApprox * 2 + player.trophies.length * 40,
-      {
-        player,
-        primaryClub: player.primaryClub,
-        position: player.position,
-      }
-    );
-  }
-
-  for (const squad of FAMOUS_SQUADS) {
-    for (const slot of squad.players) {
-      addOrMerge(
-        `xi:${normalizePlayerQuery(slot.name).replace(/\s+/g, '_')}`,
-        slot.name,
-        slot.flag,
-        slot.aliases,
-        `${slot.position} · ${slot.clubAtTime}`,
-        `${slot.position} · ${slot.clubAtTime}`,
-        360,
-        {
-          primaryClub: slot.clubAtTime,
-          position: slot.position,
-        }
-      );
-    }
-  }
-
-  cachedSquadCatalog = Array.from(byNormName.values());
-  cachedExactGlobalNormMap = new Map();
-  for (const c of cachedSquadCatalog) {
-    cachedExactGlobalNormMap.set(c.normName, c);
-  }
-
-  return cachedSquadCatalog;
+function readPlayedUnlimited(difficulty: GameDifficulty): string[] {
+  const raw = safeGetJson<unknown>(getPlayedStorageKey(difficulty), []);
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set(getSquadSliceClubsByDifficulty(difficulty).map((c) => c.id));
+  return raw.filter((id): id is string => typeof id === 'string' && valid.has(id));
 }
 
-function searchSquadCandidates(query: string, limit = 7): AutocompleteCandidate[] {
-  const normQuery = normalizePlayerQuery(query);
-  if (!normQuery) return [];
-
-  const collapsedQuery = collapseDoubleLetters(normQuery);
-  const queryTokens = normQuery.split(' ').filter(Boolean);
-  const catalog = getSquadSliceCatalog();
-
-  const scoreMap = new Map<string, { candidate: AutocompleteCandidate; score: number }>();
-
-  const coreMatches: GamePlayer[] = searchPlayers(query, limit + 3);
-  coreMatches.forEach((player, idx) => {
-    const norm = normalizePlayerQuery(player.name);
-    const existing = catalog.find((c) => c.normName === norm);
-    const candidate: AutocompleteCandidate = existing ?? {
-      id: player.id,
-      normName: norm,
-      displayName: player.name,
-      flag: player.nationality.flag,
-      metaPl: `${player.nationality.namePl} · ${player.currentLeague}`,
-      metaEn: `${player.nationality.nameEn} · ${player.currentLeague}`,
-      aliasesNorm: Array.from(new Set([norm, ...player.aliases.map(normalizePlayerQuery)])),
-      tokens: norm.split(' ').filter(Boolean),
-      collapsedTokens: norm.split(' ').filter(Boolean).map(collapseDoubleLetters),
-      prominence: 400,
-      player,
-      primaryClub: player.primaryClub,
-      position: player.position,
-    };
-    scoreMap.set(candidate.normName, {
-      candidate,
-      score: 960 - idx * 14,
-    });
-  });
-
-  for (const entry of catalog) {
-    let score = 0;
-
-    if (entry.normName === normQuery || entry.aliasesNorm.includes(normQuery)) {
-      score = 1020;
-    } else if (entry.tokens.some((tok) => tok === normQuery)) {
-      score = 950;
-    } else if (entry.tokens.some((tok) => tok.startsWith(normQuery))) {
-      score = 890;
-    } else if (entry.aliasesNorm.some((al) => al.startsWith(normQuery))) {
-      score = 860;
-    } else if (entry.aliasesNorm.some((al) => al.includes(normQuery))) {
-      score = 720;
-    } else if (
-      collapsedQuery.length >= 3 &&
-      entry.collapsedTokens.some((tok) => tok.startsWith(collapsedQuery))
-    ) {
-      score = 660;
-    } else if (
-      queryTokens.length > 1 &&
-      queryTokens.every((qt) => {
-        const cqt = collapseDoubleLetters(qt);
-        return (
-          entry.tokens.some((t) => t.startsWith(qt)) ||
-          entry.collapsedTokens.some((t) => t.startsWith(cqt))
-        );
-      })
-    ) {
-      score = 540;
-    }
-
-    if (score > 0) {
-      const prev = scoreMap.get(entry.normName);
-      if (!prev || score > prev.score) {
-        scoreMap.set(entry.normName, { candidate: entry, score });
-      }
-    }
-  }
-
-  return Array.from(scoreMap.values())
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (b.candidate.prominence !== a.candidate.prominence) {
-        return b.candidate.prominence - a.candidate.prominence;
-      }
-      return a.candidate.displayName.localeCompare(b.candidate.displayName, 'pl');
-    })
-    .slice(0, limit)
-    .map((item) => item.candidate);
+function savePlayedUnlimited(difficulty: GameDifficulty, ids: string[]): void {
+  safeSetJson(getPlayedStorageKey(difficulty), Array.from(new Set(ids)));
 }
 
-function getSlotMatchKeys(slot: SquadPlayerSlot): string[] {
-  const fullNorm = normalizePlayerQuery(slot.name);
-  const surnameNorm = normalizePlayerQuery(getDisplaySurname(slot.name));
-  const lastWordNorm = normalizePlayerQuery(slot.name.trim().split(/\s+/).pop() ?? '');
-  return Array.from(
-    new Set(
-      [
-        fullNorm,
-        surnameNorm,
-        lastWordNorm.length >= 3 ? lastWordNorm : '',
-        ...slot.aliases.map(normalizePlayerQuery),
-      ].filter(Boolean)
-    )
-  );
-}
-
-/**
- * Matches a selected autocomplete candidate cleanly to a slot index in the active XI.
- * Prefers exact full-name match so players sharing a surname (e.g. Ferland vs Édouard Mendy)
- * never collide falsely.
- */
-function matchCandidateToSlotIndex(
-  candidate: AutocompleteCandidate,
-  players: readonly SquadPlayerSlot[],
-  guessedSet: ReadonlySet<number>,
-  targetedSlotIndex: number | null
-): number {
-  const orderedIndices = Array.from({ length: players.length }, (_, i) => i).sort((a, b) => {
-    if (a === targetedSlotIndex) return -1;
-    if (b === targetedSlotIndex) return 1;
-    const aUnguessed = !guessedSet.has(a) ? 0 : 1;
-    const bUnguessed = !guessedSet.has(b) ? 0 : 1;
-    return aUnguessed - bUnguessed;
-  });
-
-  // Pass 1: exact normalized full name match
-  for (const idx of orderedIndices) {
-    if (normalizePlayerQuery(players[idx].name) === candidate.normName) {
-      return idx;
-    }
-  }
-
-  // Pass 2: candidate full name is listed in slot aliases
-  for (const idx of orderedIndices) {
-    const slotAliases = players[idx].aliases.map(normalizePlayerQuery);
-    if (slotAliases.includes(candidate.normName)) {
-      return idx;
-    }
-  }
-
-  // Pass 3: slot full name is listed in candidate aliases
-  for (const idx of orderedIndices) {
-    const slotNorm = normalizePlayerQuery(players[idx].name);
-    if (candidate.aliasesNorm.includes(slotNorm)) {
-      return idx;
-    }
-  }
-
-  return -1;
-}
-
-/**
- * Diacritic-free fuzzy matcher for direct Enter submission on surname, alias, or full name.
- */
-function matchRawQueryToSlotIndex(
-  rawQuery: string,
-  players: readonly SquadPlayerSlot[],
-  guessedSet: ReadonlySet<number>,
-  targetedSlotIndex: number | null
-): number {
-  const norm = normalizePlayerQuery(rawQuery);
-  if (!norm || norm.length < 2) return -1;
-  const collapsed = collapseDoubleLetters(norm);
-
-  const orderedIndices = Array.from({ length: players.length }, (_, i) => i).sort((a, b) => {
-    if (a === targetedSlotIndex && !guessedSet.has(a)) return -1;
-    if (b === targetedSlotIndex && !guessedSet.has(b)) return 1;
-    const aUnguessed = !guessedSet.has(a) ? 0 : 1;
-    const bUnguessed = !guessedSet.has(b) ? 0 : 1;
-    return aUnguessed - bUnguessed;
-  });
-
-  // Pass 1: exact match on full name, surname, or alias
-  for (const idx of orderedIndices) {
-    const keys = getSlotMatchKeys(players[idx]);
-    if (keys.includes(norm)) return idx;
-  }
-
-  // Pass 2: collapsed double-letter match (e.g. "haland" -> "haaland", "mbape" -> "mbappe")
-  if (collapsed.length >= 4) {
-    for (const idx of orderedIndices) {
-      const keys = getSlotMatchKeys(players[idx]);
-      if (keys.some((k) => collapseDoubleLetters(k) === collapsed)) {
-        return idx;
-      }
-    }
-  }
-
-  // Guard: if the query is an exact full-name match to a DIFFERENT known player outside this XI,
-  // don't fuzzy-match it into a wrong slot!
-  getSquadSliceCatalog();
-  if (cachedExactGlobalNormMap?.has(norm)) {
-    return -1;
-  }
-
-  // Pass 3: typo-tolerant bounded Levenshtein fuzzy match on unguessed slots
-  const maxDist = norm.length >= 8 ? 2 : norm.length >= 5 ? 1 : 0;
-  if (maxDist > 0) {
-    let bestIdx = -1;
-    let bestDist = maxDist + 1;
-
-    for (const idx of orderedIndices) {
-      if (guessedSet.has(idx)) continue;
-      const keys = getSlotMatchKeys(players[idx]);
-      for (const k of keys) {
-        if (k.length < 4) continue;
-        const dist = editDistanceBounded(norm, k, maxDist);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = idx;
-        }
-      }
-    }
-
-    if (bestIdx !== -1) return bestIdx;
-  }
-
-  return -1;
+function createUnlimitedSeed(difficulty: GameDifficulty, roll: number): string {
+  const rand = Math.floor(Math.random() * 1_000_000_000).toString(36);
+  return `squadslice2526:unlimited:${difficulty}:${roll}:${Date.now().toString(36)}:${rand}`;
 }
 
 function buildSquadSliceShareText(params: {
-  squad: FamousSquad;
-  guessedSet: ReadonlySet<number>;
+  mode: SquadSliceMode;
+  dateKey: string;
+  difficulty: GameDifficulty;
+  won: boolean;
+  attempts: readonly ClubAttemptEntry[];
+  maxAttempts: number;
   lang: Language;
 }): string {
-  const { squad, guessedSet, lang } = params;
-  const total = squad.players.length;
-  const guessedCount = guessedSet.size;
-  const title = lang === 'pl' ? squad.matchTitlePl : squad.matchTitleEn;
+  const squares = Array.from({ length: params.maxAttempts }, (_, idx) => {
+    const a = params.attempts[idx];
+    if (!a) return '⬜';
+    if (a.type === 'guess' && a.isCorrect) return '🟩';
+    if (a.type === 'skip') return '🟨';
+    return '🟥';
+  }).join('');
 
-  const tiles = squad.players
-    .map((_, idx) => (guessedSet.has(idx) ? '🟩' : '🟨'))
-    .join('');
+  const diffDot =
+    params.difficulty === 'easy'
+      ? '🟢'
+      : params.difficulty === 'hard'
+        ? '🔴'
+        : '🟡';
 
-  return `${title} (${squad.formation})\n${tiles}\n⚽ VeloGoal SquadSlice: ${guessedCount}/${total} | ${VELOGOAL_SHARE_URL}`;
+  const scoreStr = params.won
+    ? `${params.attempts.length}/${params.maxAttempts}`
+    : `X/${params.maxAttempts}`;
+  const scope =
+    params.mode === 'daily'
+      ? formatDateDots(params.dateKey)
+      : params.lang === 'pl'
+        ? 'Losuj'
+        : 'Random';
+
+  return `🍩 VeloGoal SquadSlice 2025/26 ${diffDot} (${scope}) ${scoreStr} ${squares} | ${VELOGOAL_SHARE_URL}`;
 }
+
+// ============================================================================
+// COMPONENT: SquadSliceGame (Futbol11 Interactive 2025/26 Nationality Donut)
+// ============================================================================
 
 export const SquadSliceGame = memo(function SquadSliceGame({
   lang,
   todayKey,
   difficulty: difficultyProp,
+  onDifficultyChange,
   onNotify,
   onStatsUpdated,
-  onBack,
 }: LazyGameComponentProps) {
-  const difficulty: GameDifficulty = difficultyProp ?? readGameDifficulty();
-  const { maxLives, maxHints, showFlagsOnPitch } =
-    getSquadSliceDifficultyConfig(difficulty);
-  const dailySquad = useMemo(
-    () => pickDailySquad(todayKey, difficulty),
+  const uid = useId().replace(/:/g, '');
+  const [localDifficulty, setLocalDifficulty] = useState<GameDifficulty>(() =>
+    readGameDifficulty()
+  );
+  const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
+  const maxAttempts = getSquadSliceMaxAttempts(difficulty);
+
+  const dailyClub = useMemo(
+    () => selectDailySquadSliceClub(todayKey, difficulty),
     [todayKey, difficulty]
   );
 
-  const [mode, setMode] = useState<SquadSliceMode>('daily');
-  const [playedRandomIds, setPlayedRandomIds] = useState<string[]>(() =>
-    readPlayedRandomIds()
+  const initialDaily = useMemo(
+    () => readPersistedDaily(todayKey, dailyClub.id, difficulty),
+    [todayKey, dailyClub.id, difficulty]
   );
-  const [randomSquad, setRandomSquad] = useState<FamousSquad>(() => {
-    const initial = pickRandomUnplayedSquad(dailySquad.id, readPlayedRandomIds());
-    return initial.squad;
+
+  const [mode, setMode] = useState<SquadSliceMode>('daily');
+  const [unlimitedRoll, setUnlimitedRoll] = useState<number>(0);
+  const [playedUnlimitedIds, setPlayedUnlimitedIds] = useState<string[]>(() =>
+    readPlayedUnlimited(difficulty)
+  );
+  const [unlimitedClub, setUnlimitedClub] = useState<SquadSliceClub>(() => {
+    const initialPlayed = readPlayedUnlimited(difficulty);
+    return pickUnlimitedSquadSliceClub(
+      difficulty,
+      dailyClub.id,
+      initialPlayed,
+      createUnlimitedSeed(difficulty, 0)
+    ).club;
   });
 
-  const activeSquad = mode === 'daily' ? dailySquad : randomSquad;
-  const totalSlots = activeSquad.players.length;
+  const activeClub: SquadSliceClub = mode === 'daily' ? dailyClub : unlimitedClub;
 
-  const initialDaily = useMemo(
-    () =>
-      readPersistedDailySquadSlice(
-        todayKey,
-        dailySquad.id,
-        dailySquad.players.length,
-        difficulty
-      ),
-    [todayKey, dailySquad.id, dailySquad.players.length, difficulty]
+  const [attempts, setAttempts] = useState<ClubAttemptEntry[]>(
+    () => initialDaily?.attempts ?? []
   );
-
-  const [guessedIndices, setGuessedIndices] = useState<number[]>(
-    () => initialDaily?.guessedIndices ?? []
+  const [gaveUp, setGaveUp] = useState<boolean>(
+    () => initialDaily?.gaveUp ?? false
   );
-  const [hintedIndices, setHintedIndices] = useState<number[]>(
-    () => initialDaily?.hintedIndices ?? []
-  );
-  const [wrongGuesses, setWrongGuesses] = useState<WrongGuessRecord[]>(
-    () => initialDaily?.wrongGuesses ?? []
-  );
-  const [gaveUp, setGaveUp] = useState<boolean>(() => initialDaily?.gaveUp ?? false);
   const [recordedCompletion, setRecordedCompletion] = useState<boolean>(
     () => initialDaily?.recordedCompletion ?? false
   );
 
-  const [targetedSlotIndex, setTargetedSlotIndex] = useState<number | null>(null);
-  const [inspectedSlotIndex, setInspectedSlotIndex] = useState<number | null>(null);
-  const [query, setQuery] = useState('');
-  const [lastHitSlotIndex, setLastHitSlotIndex] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [query, setQuery] = useState<string>('');
+  const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
+  const [isShaking, setIsShaking] = useState<boolean>(false);
+  const [activeSliceIdx, setActiveSliceIdx] = useState<number | null>(null);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const focusRafRef = useRef<number>(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Reset cleanly when Europe/Warsaw date or difficulty changes
   const activeStateKey = `${todayKey}:${difficulty}`;
   const [loadedStateKey, setLoadedStateKey] = useState<string>(activeStateKey);
-
   useEffect(() => {
-    return () => {
-      if (focusRafRef.current) {
-        window.cancelAnimationFrame(focusRafRef.current);
+    if (loadedStateKey !== activeStateKey) {
+      setQuery('');
+      setStatusBanner(null);
+      setActiveSliceIdx(null);
+      setIsShaking(false);
+      const nextPlayed = readPlayedUnlimited(difficulty);
+      setPlayedUnlimitedIds(nextPlayed);
+
+      if (mode === 'daily') {
+        const nextDaily = selectDailySquadSliceClub(todayKey, difficulty);
+        const saved = readPersistedDaily(todayKey, nextDaily.id, difficulty);
+        setAttempts(saved?.attempts ?? []);
+        setGaveUp(saved?.gaveUp ?? false);
+        setRecordedCompletion(saved?.recordedCompletion ?? false);
+      } else {
+        const { club } = pickUnlimitedSquadSliceClub(
+          difficulty,
+          dailyClub.id,
+          nextPlayed,
+          createUnlimitedSeed(difficulty, unlimitedRoll + 1)
+        );
+        setUnlimitedClub(club);
+        setAttempts([]);
+        setGaveUp(false);
+        setRecordedCompletion(false);
       }
-    };
-  }, []);
-
-  // Sync if midnight rolls over or difficulty changes while tab stays open
-  useEffect(() => {
-    if (loadedStateKey === activeStateKey) return;
-    setTargetedSlotIndex(null);
-    setInspectedSlotIndex(null);
-    setLastHitSlotIndex(null);
-    setFeedback(null);
-    setQuery('');
-
-    if (mode === 'daily') {
-      const saved = readPersistedDailySquadSlice(
-        todayKey,
-        dailySquad.id,
-        dailySquad.players.length,
-        difficulty
-      );
-      setGuessedIndices(saved?.guessedIndices ?? []);
-      setHintedIndices(saved?.hintedIndices ?? []);
-      setWrongGuesses(saved?.wrongGuesses ?? []);
-      setGaveUp(saved?.gaveUp ?? false);
-      setRecordedCompletion(saved?.recordedCompletion ?? false);
-    } else {
-      setGuessedIndices([]);
-      setHintedIndices([]);
-      setWrongGuesses([]);
-      setGaveUp(false);
-      setRecordedCompletion(false);
+      setLoadedStateKey(activeStateKey);
     }
-    setLoadedStateKey(activeStateKey);
-  }, [loadedStateKey, activeStateKey, todayKey, difficulty, mode, dailySquad.id, dailySquad.players.length]);
+  }, [
+    loadedStateKey,
+    activeStateKey,
+    todayKey,
+    difficulty,
+    dailyClub.id,
+    mode,
+    unlimitedRoll,
+  ]);
 
-  const guessedSet = useMemo(() => new Set(guessedIndices), [guessedIndices]);
-  const hintedSet = useMemo(() => new Set(hintedIndices), [hintedIndices]);
-  const wrongKeySet = useMemo(() => new Set(wrongGuesses.map((w) => w.key)), [wrongGuesses]);
-
-  const guessedCount = guessedSet.size;
-  const livesLeft = Math.max(0, maxLives - wrongGuesses.length);
-  const hintsLeft = Math.max(0, maxHints - hintedIndices.length);
-  const isWon = guessedCount >= totalSlots;
-  const isLost = !isWon && (livesLeft <= 0 || gaveUp);
-  const isGameOver = isWon || isLost;
-
-  // Clear emerald pulse flag after animation completes
   useEffect(() => {
-    if (lastHitSlotIndex === null) return;
-    const timer = window.setTimeout(() => setLastHitSlotIndex(null), 900);
-    return () => window.clearTimeout(timer);
-  }, [lastHitSlotIndex]);
+    if (!isShaking) return;
+    const t = window.setTimeout(() => setIsShaking(false), 380);
+    return () => window.clearTimeout(t);
+  }, [isShaking]);
 
-  // Persist Daily mode progress & record completion in gamesEngine.ts (guarded by loadedStateKey)
+  const isWon = useMemo(
+    () => attempts.some((a) => a.type === 'guess' && a.isCorrect),
+    [attempts]
+  );
+  const isLost = !isWon && (gaveUp || attempts.length >= maxAttempts);
+  const isGameOver = isWon || isLost;
+  const wrongOrSkipCount = useMemo(
+    () => attempts.filter((a) => a.type === 'skip' || !a.isCorrect).length,
+    [attempts]
+  );
+  const isFinalTry = !isGameOver && attempts.length === maxAttempts - 1;
+
+  // Dismiss mobile keyboard smoothly on round end
+  useEffect(() => {
+    if (isGameOver) {
+      searchInputRef.current?.blur();
+    }
+  }, [isGameOver]);
+
+  // Persist Daily progress & record completion in gamesEngine
   useEffect(() => {
     if (mode !== 'daily' || loadedStateKey !== activeStateKey) return;
 
     let nextRecorded = recordedCompletion;
     if (isGameOver && !recordedCompletion) {
+      const score = isWon ? Math.max(1, maxAttempts - attempts.length + 1) : 0;
       recordGameCompletion('squad_slice', {
         won: isWon,
-        score: guessedCount,
-        maxScore: totalSlots,
-        attempts: guessedCount + wrongGuesses.length,
+        score,
+        maxScore: maxAttempts,
+        attempts: attempts.length,
       });
       nextRecorded = true;
       setRecordedCompletion(true);
       onStatsUpdated?.();
     }
 
-    safeSetJson(getDailySquadSliceStorageKey(difficulty), {
+    safeSetJson(getDailyStorageKey(difficulty), {
       dateKey: todayKey,
-      squadId: dailySquad.id,
-      guessedIndices,
-      hintedIndices,
-      wrongGuesses,
+      clubId: dailyClub.id,
+      attempts,
       gaveUp,
       recordedCompletion: nextRecorded,
     } satisfies PersistedDailySquadSliceState);
@@ -851,192 +469,158 @@ export const SquadSliceGame = memo(function SquadSliceGame({
     activeStateKey,
     todayKey,
     difficulty,
-    dailySquad.id,
-    guessedIndices,
-    hintedIndices,
-    wrongGuesses,
+    dailyClub.id,
+    attempts,
+    maxAttempts,
     gaveUp,
     isGameOver,
     isWon,
-    guessedCount,
-    totalSlots,
     recordedCompletion,
     onStatsUpdated,
   ]);
 
-  // Track completed random squads so shuffle avoids immediate repeats
+  // Track played unlimited clubs per difficulty
   useEffect(() => {
-    if (mode !== 'random' || !isGameOver) return;
-    setPlayedRandomIds((prev) => {
-      if (prev.includes(randomSquad.id)) return prev;
-      const next = [...prev, randomSquad.id];
-      savePlayedRandomIds(next);
-      return next;
+    if (mode !== 'unlimited' || !isGameOver) return;
+    setPlayedUnlimitedIds((prev) => {
+      if (prev.includes(unlimitedClub.id)) return prev;
+      const updated = [...prev, unlimitedClub.id];
+      savePlayedUnlimited(difficulty, updated);
+      return updated;
     });
-  }, [mode, isGameOver, randomSquad.id]);
+  }, [mode, isGameOver, unlimitedClub.id, difficulty]);
 
-  const suggestions = useMemo(() => {
-    if (isGameOver || query.trim().length < 2) return [];
-    return searchSquadCandidates(query, 7);
-  }, [isGameOver, query]);
-
-  const getCandidateStatus = useCallback(
-    (candidate: AutocompleteCandidate): 'available' | 'guessed' | 'wrong' => {
-      const slotIdx = matchCandidateToSlotIndex(
-        candidate,
-        activeSquad.players,
-        guessedSet,
-        targetedSlotIndex
-      );
-      if (slotIdx !== -1 && guessedSet.has(slotIdx)) return 'guessed';
-      if (wrongKeySet.has(candidate.normName)) return 'wrong';
-      return 'available';
-    },
-    [activeSquad.players, guessedSet, targetedSlotIndex, wrongKeySet]
+  const totalSquadPlayers = useMemo(
+    () => activeClub.slices.reduce((sum, s) => sum + s.count, 0),
+    [activeClub.slices]
   );
 
-  const customSearchItems = useMemo<CustomPlayerSearchItem[]>(
+  const revealedSliceCount = useMemo(
     () =>
-      suggestions.map((candidate, idx) => {
-        const status = getCandidateStatus(candidate);
+      computeRevealedSliceCount(
+        activeClub.slices.length,
+        wrongOrSkipCount,
+        maxAttempts,
+        isGameOver
+      ),
+    [activeClub.slices.length, wrongOrSkipCount, maxAttempts, isGameOver]
+  );
+
+  const computedSlices = useMemo(
+    () => computeDonutSlices(activeClub.slices),
+    [activeClub.slices]
+  );
+
+  const guessedWrongIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const a of attempts) {
+      if (a.type === 'guess' && !a.isCorrect) {
+        s.add(a.clubId);
+      }
+    }
+    return s;
+  }, [attempts]);
+
+  const matchingClubs = useMemo(
+    () => (query.trim().length > 0 ? searchSquadSliceClubs(query, 8) : []),
+    [query]
+  );
+
+  const customClubSearchItems = useMemo<CustomPlayerSearchItem[]>(
+    () =>
+      matchingClubs.map((club, idx) => {
+        const tried = guessedWrongIds.has(club.id);
         return {
-          id: candidate.id,
-          name: candidate.displayName,
-          player: candidate.player,
-          position: difficulty === 'easy' ? candidate.position : undefined,
-          disabled: status !== 'available',
-          badgeLabel:
-            status === 'guessed'
-              ? lang === 'pl'
-                ? 'Na boisku'
-                : 'On pitch'
-              : status === 'wrong'
-                ? lang === 'pl'
-                  ? 'Pudło'
-                  : 'Missed'
-                : lang === 'pl'
-                  ? 'Wybierz'
-                  : 'Pick',
-          badgeTone:
-            status === 'guessed'
-              ? 'success'
-              : status === 'wrong'
-                ? 'danger'
-                : 'accent',
-          testId: `squadslice-option-${idx}`,
+          id: club.id,
+          name: lang === 'pl' ? club.namePl : club.nameEn,
+          disabled: tried,
+          badgeLabel: tried
+            ? lang === 'pl'
+              ? 'Sprawdzony'
+              : 'Tried'
+            : undefined,
+          badgeTone: tried ? 'danger' : 'accent',
+          testId: `squadslice-club-option-${idx}`,
         };
       }),
-    [suggestions, getCandidateStatus, lang, difficulty]
+    [matchingClubs, guessedWrongIds, lang]
   );
 
-  const registerHit = useCallback(
-    (slotIdx: number) => {
-      const slot = activeSquad.players[slotIdx];
-      if (!slot) return;
-
-      if (guessedSet.has(slotIdx)) {
-        triggerHaptic(8);
-        setFeedback({
-          tone: 'info',
-          text:
-            lang === 'pl'
-              ? `${slot.name} (${slot.position}) jest już na boisku!`
-              : `${slot.name} (${slot.position}) is already on the pitch!`,
-        });
-        setQuery('');
-        return;
-      }
-
-      const nextCount = guessedSet.size + 1;
-      const wonNow = nextCount >= totalSlots;
-      triggerHaptic(wonNow ? 24 : 14);
-
-      setGuessedIndices((prev) => (prev.includes(slotIdx) ? prev : [...prev, slotIdx]));
-      setLastHitSlotIndex(slotIdx);
-      setInspectedSlotIndex(slotIdx);
-
-      if (targetedSlotIndex === slotIdx) {
-        setTargetedSlotIndex(null);
-      }
-
-      setFeedback({
-        tone: 'hit',
-        text: wonNow
-          ? lang === 'pl'
-            ? `Komplet 11/11! ${slot.name} domyka historyczną jedenastkę!`
-            : `Full 11/11! ${slot.name} completes the iconic Starting XI!`
-          : lang === 'pl'
-            ? `Trafiony! ${slot.name} wskoczył na pozycję ${slot.position} (${nextCount}/${totalSlots})`
-            : `Snapped in! ${slot.name} locked at ${slot.position} (${nextCount}/${totalSlots})`,
-      });
-      setQuery('');
+  const handleDifficultySelect = useCallback(
+    (next: GameDifficulty) => {
+      if (next === difficulty) return;
+      writeGameDifficulty(next);
+      setLocalDifficulty(next);
+      onDifficultyChange?.(next);
     },
-    [activeSquad.players, guessedSet, lang, targetedSlotIndex, totalSlots]
+    [difficulty, onDifficultyChange]
   );
 
-  const registerMiss = useCallback(
-    (displayName: string, flag: string, dedupKey: string) => {
-      if (wrongKeySet.has(dedupKey)) {
-        triggerHaptic(8);
-        setFeedback({
-          tone: 'info',
-          text:
-            lang === 'pl'
-              ? `${displayName} był już sprawdzony — nie tracisz kolejnego życia.`
-              : `${displayName} was already tried — no extra life lost.`,
-        });
-        setQuery('');
-        return;
-      }
-
-      const nextLives = Math.max(0, maxLives - (wrongGuesses.length + 1));
-      triggerHaptic(nextLives === 0 ? 22 : 16);
-
-      setWrongGuesses((prev) =>
-        prev.some((w) => w.key === dedupKey)
-          ? prev
-          : [...prev, { key: dedupKey, name: displayName, flag }]
-      );
-      setFeedback({
-        tone: 'miss',
-        text:
-          nextLives === 0
-            ? lang === 'pl'
-              ? `${displayName} nie grał w tym składzie. Koniec żyć — odsłaniamy brakujących graczy!`
-              : `${displayName} wasn’t in this XI. Out of lives — revealing the remaining starters!`
-            : lang === 'pl'
-              ? `${displayName} nie wystąpił w tej jedenastce · Pozostało żyć: ${nextLives}/${maxLives}`
-              : `${displayName} wasn’t in this Starting XI · Lives left: ${nextLives}/${maxLives}`,
-      });
-      setQuery('');
-    },
-    [lang, maxLives, wrongGuesses.length, wrongKeySet]
-  );
-
-  const handleSelectCandidate = useCallback(
-    (candidate: AutocompleteCandidate) => {
+  const handleSelectClub = useCallback(
+    (club: SquadSliceClub) => {
       if (isGameOver) return;
-      const matchedIdx = matchCandidateToSlotIndex(
-        candidate,
-        activeSquad.players,
-        guessedSet,
-        targetedSlotIndex
-      );
-      if (matchedIdx !== -1) {
-        registerHit(matchedIdx);
-      } else {
-        registerMiss(candidate.displayName, candidate.flag, candidate.normName);
+
+      if (guessedWrongIds.has(club.id)) {
+        triggerHaptic(10);
+        setStatusBanner({
+          tone: 'amber',
+          text:
+            lang === 'pl'
+              ? `${club.namePl} był już sprawdzany!`
+              : `${club.nameEn} was already guessed!`,
+        });
+        setQuery('');
+        return;
       }
-      inputRef.current?.focus();
+
+      const isHit = club.id === activeClub.id;
+      const clubLabel = lang === 'pl' ? club.namePl : club.nameEn;
+      const nextAttempts: ClubAttemptEntry[] = [
+        ...attempts,
+        {
+          type: 'guess',
+          clubId: club.id,
+          clubName: clubLabel,
+          isCorrect: isHit,
+        },
+      ];
+
+      setAttempts(nextAttempts);
+      setQuery('');
+
+      if (isHit) {
+        triggerHaptic(16);
+        setStatusBanner({
+          tone: 'emerald',
+          text:
+            lang === 'pl'
+              ? `✓ Brawo! To ${activeClub.namePl} (2025/26) — odgadnięto w ${nextAttempts.length}/${maxAttempts}!`
+              : `✓ Spot on! It's ${activeClub.nameEn} (2025/26) — solved in ${nextAttempts.length}/${maxAttempts}!`,
+        });
+        return;
+      }
+
+      triggerHaptic(22);
+      setIsShaking(true);
+      if (nextAttempts.length >= maxAttempts) {
+        setStatusBanner({
+          tone: 'rose',
+          text:
+            lang === 'pl'
+              ? `✗ Koniec prób! Szukanym klubem był ${activeClub.namePl}.`
+              : `✗ Out of tries! The mystery club was ${activeClub.nameEn}.`,
+        });
+      } else {
+        setStatusBanner({
+          tone: 'rose',
+          text:
+            lang === 'pl'
+              ? `✗ To nie ${club.namePl} — odsłonięto kolejne narodowości na pierścieniu!`
+              : `✗ Not ${club.nameEn} — more nationalities illuminated on the ring!`,
+        });
+      }
     },
-    [
-      isGameOver,
-      activeSquad.players,
-      guessedSet,
-      targetedSlotIndex,
-      registerHit,
-      registerMiss,
-    ]
+    [isGameOver, guessedWrongIds, activeClub, attempts, maxAttempts, lang]
   );
 
   const handleSubmitRaw = useCallback(
@@ -1045,1015 +629,735 @@ export const SquadSliceGame = memo(function SquadSliceGame({
       const trimmed = rawQuery.trim();
       if (!trimmed) return;
 
-      // If user explicitly navigated the dropdown with arrow keys, respect that selection
-      if (hasNavigated && suggestions[highlightedIndex]) {
-        handleSelectCandidate(suggestions[highlightedIndex]);
+      if (hasNavigated && matchingClubs[highlightedIndex]) {
+        handleSelectClub(matchingClubs[highlightedIndex]);
         return;
       }
 
-      // First try direct diacritic-free fuzzy match against the 11 starters
-      const directIdx = matchRawQueryToSlotIndex(
-        trimmed,
-        activeSquad.players,
-        guessedSet,
-        targetedSlotIndex
-      );
-      if (directIdx !== -1) {
-        registerHit(directIdx);
-        return;
-      }
-
-      // Otherwise resolve via top autocomplete suggestion if available
-      if (suggestions.length > 0) {
-        handleSelectCandidate(suggestions[0]);
-        return;
-      }
-
-      // Unknown raw guess still counts cleanly
       const norm = normalizePlayerQuery(trimmed);
-      if (norm.length >= 2) {
-        registerMiss(trimmed, '⚽', `raw:${norm}`);
-      }
-    },
-    [
-      isGameOver,
-      suggestions,
-      handleSelectCandidate,
-      activeSquad.players,
-      guessedSet,
-      targetedSlotIndex,
-      registerHit,
-      registerMiss,
-    ]
-  );
-
-  const handleSlotTap = useCallback(
-    (slotIdx: number) => {
-      const slot = activeSquad.players[slotIdx];
-      if (!slot) return;
-      triggerHaptic(8);
-
-      const isRevealed = guessedSet.has(slotIdx) || isGameOver;
-      if (isRevealed) {
-        setInspectedSlotIndex((prev) => (prev === slotIdx ? null : slotIdx));
+      const exact = SQUAD_SLICE_CLUBS.find(
+        (c) =>
+          normalizePlayerQuery(c.namePl) === norm ||
+          normalizePlayerQuery(c.nameEn) === norm ||
+          c.aliases.some((a) => normalizePlayerQuery(a) === norm)
+      );
+      if (exact) {
+        handleSelectClub(exact);
         return;
       }
 
-      // Toggle targeting on hidden slot & move focus cleanly to input
-      const next = targetedSlotIndex === slotIdx ? null : slotIdx;
-      setTargetedSlotIndex(next);
-      if (next !== null) {
-        if (focusRafRef.current) window.cancelAnimationFrame(focusRafRef.current);
-        focusRafRef.current = window.requestAnimationFrame(() => {
-          focusRafRef.current = 0;
-          inputRef.current?.focus();
-        });
+      const firstAvailable =
+        matchingClubs[highlightedIndex] ??
+        matchingClubs.find((c) => !guessedWrongIds.has(c.id)) ??
+        matchingClubs[0];
+      if (firstAvailable) {
+        handleSelectClub(firstAvailable);
+        return;
       }
+
+      triggerHaptic(12);
+      setStatusBanner({
+        tone: 'amber',
+        text:
+          lang === 'pl'
+            ? 'Nie znaleziono takiego klubu w bazie SquadSlice.'
+            : 'No matching club found in SquadSlice database.',
+      });
     },
-    [activeSquad.players, guessedSet, isGameOver, targetedSlotIndex]
+    [isGameOver, matchingClubs, guessedWrongIds, handleSelectClub, lang]
   );
 
-  const handleUseHint = useCallback(() => {
-    if (isGameOver || hintsLeft <= 0) return;
-
-    // Prioritize targeted slot if it is unguessed and unhinted
-    let targetIdx = -1;
-    if (
-      targetedSlotIndex !== null &&
-      !guessedSet.has(targetedSlotIndex) &&
-      !hintedSet.has(targetedSlotIndex)
-    ) {
-      targetIdx = targetedSlotIndex;
-    } else {
-      targetIdx = activeSquad.players.findIndex(
-        (_, idx) => !guessedSet.has(idx) && !hintedSet.has(idx)
-      );
-    }
-
-    if (targetIdx === -1) {
-      onNotify?.(
-        lang === 'pl'
-          ? 'Wszystkie pozostałe pozycje mają już podpowiedź!'
-          : 'All remaining slots already have a hint!',
-        'gold'
-      );
-      return;
-    }
-
-    const slot = activeSquad.players[targetIdx];
-    const prefix = getTwoLetterHintPrefix(slot.name);
-    triggerHaptic(12);
-    setHintedIndices((prev) => (prev.includes(targetIdx) ? prev : [...prev, targetIdx]));
-    setTargetedSlotIndex(targetIdx);
-    setFeedback({
-      tone: 'hint',
-      text:
-        lang === 'pl'
-          ? `Podpowiedź (${slot.position}): pierwsze 2 litery to „${prefix}…”`
-          : `Hint (${slot.position}): starts with “${prefix}…”`,
-    });
-    inputRef.current?.focus();
-  }, [
-    isGameOver,
-    hintsLeft,
-    targetedSlotIndex,
-    guessedSet,
-    hintedSet,
-    activeSquad.players,
-    lang,
-    onNotify,
-  ]);
-
-  const handleGiveUp = useCallback(() => {
+  const handleSkipOrGiveUp = useCallback(() => {
     if (isGameOver) return;
-    triggerHaptic(18);
-    setGaveUp(true);
-    setTargetedSlotIndex(null);
-    setFeedback({
-      tone: 'info',
-      text:
-        lang === 'pl'
-          ? `Odsłonięto pełną jedenastkę — Twój wynik to ${guessedCount}/${totalSlots}.`
-          : `Full Starting XI revealed — your score is ${guessedCount}/${totalSlots}.`,
-    });
-  }, [isGameOver, guessedCount, totalSlots, lang]);
+
+    if (attempts.length < maxAttempts - 1) {
+      triggerHaptic(12);
+      setAttempts((prev) => [...prev, { type: 'skip' }]);
+      setQuery('');
+      setStatusBanner({
+        tone: 'amber',
+        text:
+          attempts.length + 1 === maxAttempts - 1
+            ? lang === 'pl'
+              ? 'Pominięto — odsłonięto nowe wycinki! Została 1 ostatnia próba.'
+              : 'Skipped — new slices revealed! 1 final attempt remaining.'
+            : lang === 'pl'
+              ? 'Pominięto — kolejne narodowości rozświetlone na pierścieniu!'
+              : 'Skipped — next nationalities illuminated on the ring!',
+      });
+    } else {
+      triggerHaptic(18);
+      setGaveUp(true);
+      setQuery('');
+      setStatusBanner({
+        tone: 'amber',
+        text:
+          lang === 'pl'
+            ? `Odkryto klub: ${activeClub.namePl} (${activeClub.leaguePl})`
+            : `Club revealed: ${activeClub.nameEn} (${activeClub.leagueEn})`,
+      });
+    }
+  }, [isGameOver, attempts.length, maxAttempts, activeClub, lang]);
+
+  const handleNextUnlimited = useCallback(() => {
+    triggerHaptic(12);
+    const nextRoll = unlimitedRoll + 1;
+    const updatedPlayed = Array.from(
+      new Set(
+        mode === 'unlimited'
+          ? [...playedUnlimitedIds, unlimitedClub.id]
+          : playedUnlimitedIds
+      )
+    );
+    const { club, resetHistory } = pickUnlimitedSquadSliceClub(
+      difficulty,
+      activeClub.id,
+      updatedPlayed,
+      createUnlimitedSeed(difficulty, nextRoll)
+    );
+    const nextHistory = resetHistory ? [] : updatedPlayed;
+    savePlayedUnlimited(difficulty, nextHistory);
+    setPlayedUnlimitedIds(nextHistory);
+    setUnlimitedRoll(nextRoll);
+    setUnlimitedClub(club);
+    setMode('unlimited');
+    setAttempts([]);
+    setGaveUp(false);
+    setRecordedCompletion(false);
+    setQuery('');
+    setStatusBanner(null);
+    setActiveSliceIdx(null);
+  }, [
+    unlimitedRoll,
+    mode,
+    playedUnlimitedIds,
+    unlimitedClub.id,
+    difficulty,
+    activeClub.id,
+  ]);
 
   const handleSwitchMode = useCallback(
     (nextMode: SquadSliceMode) => {
-      if (nextMode === mode) return;
-      triggerHaptic(10);
-      setQuery('');
-      setTargetedSlotIndex(null);
-      setInspectedSlotIndex(null);
-      setLastHitSlotIndex(null);
-      setFeedback(null);
-
       if (nextMode === 'daily') {
-        const saved = readPersistedDailySquadSlice(
-          todayKey,
-          dailySquad.id,
-          dailySquad.players.length,
-          difficulty
-        );
+        if (mode === 'daily') return;
+        triggerHaptic(10);
+        const saved = readPersistedDaily(todayKey, dailyClub.id, difficulty);
         setMode('daily');
-        setGuessedIndices(saved?.guessedIndices ?? []);
-        setHintedIndices(saved?.hintedIndices ?? []);
-        setWrongGuesses(saved?.wrongGuesses ?? []);
+        setAttempts(saved?.attempts ?? []);
         setGaveUp(saved?.gaveUp ?? false);
         setRecordedCompletion(saved?.recordedCompletion ?? false);
+        setQuery('');
+        setStatusBanner(null);
+        setActiveSliceIdx(null);
       } else {
-        const currentPlayed = readPlayedRandomIds();
-        const { squad, resetHistory } = pickRandomUnplayedSquad(
-          dailySquad.id,
-          currentPlayed
-        );
-        if (resetHistory) {
-          savePlayedRandomIds([]);
-          setPlayedRandomIds([]);
-        }
-        setRandomSquad(squad);
-        setMode('random');
-        setGuessedIndices([]);
-        setHintedIndices([]);
-        setWrongGuesses([]);
-        setGaveUp(false);
-        setRecordedCompletion(false);
+        handleNextUnlimited();
       }
     },
-    [mode, todayKey, dailySquad.id, dailySquad.players.length, difficulty]
+    [mode, todayKey, dailyClub.id, difficulty, handleNextUnlimited]
   );
 
-  const handleNextRandomSquad = useCallback(() => {
-    triggerHaptic(12);
-    const updatedPlayed = Array.from(
-      new Set(
-        mode === 'random' ? [...playedRandomIds, randomSquad.id] : playedRandomIds
-      )
-    );
-    const { squad, resetHistory } = pickRandomUnplayedSquad(
-      activeSquad.id,
-      updatedPlayed
-    );
-    const nextHistory = resetHistory ? [] : updatedPlayed;
-    savePlayedRandomIds(nextHistory);
-    setPlayedRandomIds(nextHistory);
-
-    setRandomSquad(squad);
-    setMode('random');
-    setGuessedIndices([]);
-    setHintedIndices([]);
-    setWrongGuesses([]);
-    setGaveUp(false);
-    setRecordedCompletion(false);
-    setTargetedSlotIndex(null);
-    setInspectedSlotIndex(null);
-    setLastHitSlotIndex(null);
-    setFeedback(null);
-    setQuery('');
-  }, [mode, playedRandomIds, randomSquad.id, activeSquad.id]);
-
   const handleShare = useCallback(async () => {
-    triggerHaptic(10);
     const text = buildSquadSliceShareText({
-      squad: activeSquad,
-      guessedSet,
+      mode,
+      dateKey: todayKey,
+      difficulty,
+      won: isWon,
+      attempts,
+      maxAttempts,
       lang,
     });
     await shareGameResult(text, onNotify, lang);
-  }, [activeSquad, guessedSet, lang, onNotify]);
+  }, [mode, todayKey, difficulty, isWon, attempts, maxAttempts, lang, onNotify]);
 
-  const targetedSlot =
-    targetedSlotIndex !== null && !guessedSet.has(targetedSlotIndex) && !isGameOver
-      ? activeSquad.players[targetedSlotIndex] ?? null
+  const inspectedSlice =
+    activeSliceIdx !== null && activeSliceIdx < revealedSliceCount
+      ? computedSlices[activeSliceIdx]?.slice ?? null
       : null;
 
-  const inspectedSlot =
-    inspectedSlotIndex !== null && (guessedSet.has(inspectedSlotIndex) || isGameOver)
-      ? activeSquad.players[inspectedSlotIndex] ?? null
-      : null;
-
-  const progressPct = Math.round((guessedCount / totalSlots) * 100);
-  const shareTiles = useMemo(
+  const visibleChips = useMemo(
     () =>
-      activeSquad.players
-        .map((_, idx) => (guessedSet.has(idx) ? '🟩' : '🟨'))
-        .join(''),
-    [activeSquad.players, guessedSet]
+      computedSlices
+        .filter((item) => item.index < revealedSliceCount)
+        .sort((a, b) => b.slice.count - a.slice.count),
+    [computedSlices, revealedSliceCount]
   );
 
+  const wrongGuessesOnly = useMemo(
+    () =>
+      attempts.filter(
+        (a): a is Extract<ClubAttemptEntry, { type: 'guess' }> =>
+          a.type === 'guess' && !a.isCorrect
+      ),
+    [attempts]
+  );
+
+  const clubDisplayName = lang === 'pl' ? activeClub.namePl : activeClub.nameEn;
+  const clubLeagueName =
+    lang === 'pl' ? activeClub.leaguePl : activeClub.leagueEn;
+
   return (
-    <div className="space-y-4 sm:space-y-5" data-testid="squadslice-game">
+    <GameArena testId="squad-slice-game">
       <ConfettiBurst active={isWon} />
-      {/* Header Card: Mode Toggle, Iconic Match Context, Progress & 5 Lives */}
-      <section className="glass-card rounded-[24px] p-4 sm:p-5 space-y-4 relative overflow-hidden">
-        <div
-          className="pointer-events-none absolute -top-20 -right-16 w-60 h-60 rounded-full bg-[#30D158]/14 blur-3xl"
-          aria-hidden="true"
-        />
 
-        {/* Top Row: Game Identity + Mode Toggle */}
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#30D158]/15 border border-[#30D158]/35 flex items-center justify-center text-[#15803D] dark:text-[#34D399] shrink-0">
-              <Users className="w-5 h-5" strokeWidth={2.1} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                  SquadSlice
-                </h1>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full apple-meta-tag font-mono-num text-[10px] font-bold uppercase tracking-wider">
-                  {activeSquad.formation}
-                </span>
-              </div>
-              <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-                {mode === 'daily'
-                  ? lang === 'pl'
-                    ? `Skład Dnia · ${formatDateDots(todayKey)} · Odtwórz wyjściową jedenastkę`
-                    : `Daily XI · ${formatDateDots(todayKey)} · Rebuild the famous Starting XI`
-                  : lang === 'pl'
-                    ? `Losowy skład · ${FAMOUS_SQUADS.length} kultowych jedenastek`
-                    : `Random XI · ${FAMOUS_SQUADS.length} iconic Starting XIs`}
-              </p>
-            </div>
-          </div>
+      <style>{`@keyframes vg-donut-pop{0%{opacity:0;transform:scale(.82)}65%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}@media(prefers-reduced-motion:no-preference){.vg-donut-center-pop{animation:vg-donut-pop .44s cubic-bezier(.22,1,.36,1) both}}`}</style>
 
-          {/* Mode Toggle: 📅 Skład Dnia / ♾️ Losowy skład */}
+      {/* 1. CLEAN CENTERED FUTBOL11 HEADER */}
+      <header className="max-w-[620px] mx-auto text-center space-y-3">
+        <div className="space-y-1">
+          <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight uppercase text-slate-900 dark:text-white leading-none">
+            VELOGOAL SQUADSLICE
+          </h1>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {mode === 'daily'
+              ? `${lang === 'pl' ? 'Wyzwanie dnia' : 'Daily challenge'} · ${formatDateDots(todayKey)} · ${lang === 'pl' ? 'Kadra 2025/26' : '2025/26 Squad'}`
+              : lang === 'pl'
+                ? 'Tryb losowy · 42 zweryfikowane kadry sezonu 2025/26'
+                : 'Random mode · 42 verified 2025/26 club squads'}
+          </p>
+        </div>
+
+        {/* Mode Pills (📅 Dzień / ♾️ Losuj) + 3-Tier Difficulty Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
             role="group"
-            aria-label={lang === 'pl' ? 'Tryb gry SquadSlice' : 'SquadSlice game mode'}
-            className="inline-flex items-center p-1 rounded-2xl bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-auto shrink-0"
+            aria-label={
+              lang === 'pl' ? 'Tryb gry SquadSlice' : 'SquadSlice game mode'
+            }
+            className="inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-[#0B1224]/90 border border-black/[0.08] dark:border-white/[0.12] shadow-inner"
           >
             <button
               type="button"
               data-testid="squadslice-mode-daily"
               onClick={() => handleSwitchMode('daily')}
               aria-pressed={mode === 'daily'}
-              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#34D399] ${
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
                 mode === 'daily'
-                  ? 'bg-[#10B981] text-white shadow-[0_4px_12px_-4px_rgba(16,185,129,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? '📅 Skład Dnia' : '📅 Daily XI'}</span>
+              <span aria-hidden="true">📅</span>
+              <span>{lang === 'pl' ? 'Dzień' : 'Daily'}</span>
             </button>
 
             <button
               type="button"
-              data-testid="squadslice-mode-random"
-              onClick={() => handleSwitchMode('random')}
-              aria-pressed={mode === 'random'}
-              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#34D399] ${
-                mode === 'random'
-                  ? 'bg-[#10B981] text-white shadow-[0_4px_12px_-4px_rgba(16,185,129,0.75)]'
-                  : 'text-[#515154] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white'
+              data-testid="squadslice-mode-unlimited"
+              onClick={() => handleSwitchMode('unlimited')}
+              aria-pressed={mode === 'unlimited'}
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold min-h-[30px] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400 ${
+                mode === 'unlimited'
+                  ? 'bg-cyan-400 text-slate-950 shadow-[0_6px_16px_-6px_rgba(34,211,238,0.85)]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <InfinityIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? '♾️ Losowy skład' : '♾️ Random XI'}</span>
+              <span aria-hidden="true">♾️</span>
+              <span>{lang === 'pl' ? 'Losuj' : 'Random'}</span>
             </button>
           </div>
-        </div>
 
-        {/* Iconic Match Context Card */}
-        <div className="relative z-10 rounded-2xl px-4 py-3.5 bg-black/[0.035] dark:bg-[#0B0D14]/75 border border-black/[0.07] dark:border-white/[0.09] space-y-2.5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2
-                data-testid="squadslice-match-title"
-                className="font-display font-bold text-base sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug"
-              >
-                {lang === 'pl' ? activeSquad.matchTitlePl : activeSquad.matchTitleEn}
-              </h2>
-              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] font-medium text-[#6E6E73] dark:text-[#98989F]">
-                <span>
-                  {lang === 'pl' ? activeSquad.competitionPl : activeSquad.competitionEn}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num">{activeSquad.date}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num font-bold text-[#1D1D1F] dark:text-[#E5E5EA]">
-                  {activeSquad.score}
-                </span>
-              </div>
+          <DifficultySelector
+            value={difficulty}
+            onChange={handleDifficultySelect}
+            lang={lang}
+            compact
+          />
+        </div>
+      </header>
+
+      {/* 2. BRIGHT WHITE CLUB SEARCH BAR + BOLD AMBER "POMIŃ" + ATTEMPT DASHES */}
+      <section className="max-w-[560px] mx-auto space-y-2.5 relative z-20">
+        {!isGameOver && (
+          <div className="flex items-stretch gap-2">
+            <div className="flex-1 min-w-0">
+              <PlayerSearchInput
+                lang={lang}
+                value={query}
+                onValueChange={setQuery}
+                customItems={customClubSearchItems}
+                onSelectCustomItem={(item) => {
+                  const found = matchingClubs.find((c) => c.id === item.id);
+                  if (found) handleSelectClub(found);
+                }}
+                onSubmitRaw={handleSubmitRaw}
+                inputRef={searchInputRef}
+                inputName="squadslice-club-search"
+                inputTestId="squadslice-search-input"
+                accent="blue"
+                dropdownMode="popover"
+                floatingDropdown
+                hideSpoilers
+                invalid={isShaking}
+                labelSrOnly
+                label={
+                  lang === 'pl'
+                    ? 'Wpisz nazwę klubu piłkarskiego'
+                    : 'Type football club name'
+                }
+                placeholder={
+                  lang === 'pl' ? 'Szukaj klubu...' : 'Search club...'
+                }
+              />
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span
-                data-testid="squadslice-progress-pill"
-                className="inline-flex items-center px-3 py-1 rounded-full bg-[#30D158]/15 border border-[#30D158]/35 text-[#15803D] dark:text-[#34D399] font-mono-num text-xs font-extrabold whitespace-nowrap"
-              >
-                {lang === 'pl'
-                  ? `Odkryto: ${guessedCount} / ${totalSlots}`
-                  : `Found: ${guessedCount} / ${totalSlots}`}
-              </span>
-
-              {mode === 'random' && (
-                <button
-                  type="button"
-                  data-testid="squadslice-shuffle-btn"
-                  onClick={handleNextRandomSquad}
-                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13] border border-black/[0.06] dark:border-white/[0.10] text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] transition-all active:scale-[0.97] cursor-pointer"
-                >
-                  <Shuffle className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-                  <span>{lang === 'pl' ? 'Inny skład' : 'New XI'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Progress Bar */}
-          <div
-            role="progressbar"
-            aria-valuenow={guessedCount}
-            aria-valuemin={0}
-            aria-valuemax={totalSlots}
-            aria-label={
-              lang === 'pl'
-                ? `Odkryto ${guessedCount} z ${totalSlots} zawodników`
-                : `Found ${guessedCount} of ${totalSlots} players`
-            }
-            className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden"
-          >
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#10B981] to-[#34D399] transition-[width] duration-300 ease-out"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Status & Controls Bar: 5 Lives + 2 Letter Hints + Give Up */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Lives Indicator */}
-            <div
-              data-testid="squadslice-lives-pill"
-              aria-label={
-                lang === 'pl'
-                  ? `Pozostałe życia: ${livesLeft} z ${maxLives}`
-                  : `Lives remaining: ${livesLeft} of ${maxLives}`
-              }
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border bg-[#FF375F]/10 border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-bold"
+            <button
+              type="button"
+              data-testid="squadslice-skip-btn"
+              onClick={handleSkipOrGiveUp}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[50px] px-4 sm:px-5 rounded-xl font-black text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 ${
+                isFinalTry
+                  ? 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-950/90 dark:hover:bg-slate-900 border border-slate-700/80 dark:border-white/15 text-white shadow-lg'
+                  : 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-[0_8px_22px_-8px_rgba(251,191,36,0.85)]'
+              }`}
             >
-              {Array.from({ length: maxLives }, (_, idx) => {
-                const alive = idx < livesLeft;
-                return (
-                  <Heart
-                    key={idx}
-                    className={`w-3.5 h-3.5 transition-all duration-200 ${
-                      alive
-                        ? 'fill-[#FF375F] text-[#FF375F] scale-100'
-                        : 'text-[#8E8E93]/40 scale-90'
-                    }`}
+              {isFinalTry ? (
+                <>
+                  <Flag
+                    className="w-3.5 h-3.5 text-rose-400"
                     aria-hidden="true"
                   />
-                );
-              })}
-              <span className="ml-1 font-mono-num text-[11px]">
-                {livesLeft}/{maxLives}
-              </span>
-            </div>
-
-            {/* Slice Hint Button: "💡 Odkryj literę" */}
-            {!isGameOver && (
-              <button
-                type="button"
-                data-testid="squadslice-hint-btn"
-                onClick={handleUseHint}
-                disabled={hintsLeft <= 0}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full border text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB340] ${
-                  hintsLeft > 0
-                    ? 'bg-[#FFB340]/14 hover:bg-[#FFB340]/22 border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685] active:scale-[0.97] cursor-pointer'
-                    : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.08] text-[#86868B] dark:text-[#636366] cursor-not-allowed opacity-60'
-                }`}
-              >
-                <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {lang === 'pl' ? '💡 Odkryj literę' : '💡 Reveal letters'}
-                </span>
-                <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10">
-                  {hintsLeft}/{maxHints}
-                </span>
-              </button>
-            )}
-          </div>
-
-          {!isGameOver && (
-            <button
-              type="button"
-              data-testid="squadslice-giveup-btn"
-              onClick={handleGiveUp}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-black/[0.04] hover:bg-[#FF375F]/12 dark:bg-white/[0.05] dark:hover:bg-[#FF375F]/16 border border-black/[0.07] dark:border-white/[0.09] hover:border-[#FF375F]/35 text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#D70039] dark:hover:text-[#FF6482] text-xs font-semibold transition-all cursor-pointer"
-            >
-              <Flag className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Poddaj się' : 'Give up'}</span>
+                  <span>{lang === 'pl' ? 'Poddaj się' : 'Give up'}</span>
+                </>
+              ) : (
+                <>
+                  <FastForward className="w-4 h-4" aria-hidden="true" />
+                  <span>{lang === 'pl' ? 'Pomiń' : 'Skip'}</span>
+                </>
+              )}
             </button>
-          )}
-        </div>
-      </section>
+          </div>
+        )}
 
-      {/* End Screen Victory / Reveal Banner */}
-      {isGameOver && (
-        <motion.section
-          initial={{ opacity: 0, y: -8, scale: 0.985 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.28, ease: 'easeOut' }}
-          data-testid="squadslice-end-banner"
-          className={`glass-card rounded-[24px] p-4 sm:p-5 border space-y-3.5 ${
-            isWon
-              ? 'border-[#30D158]/45 bg-[#30D158]/[0.08] dark:bg-[#30D158]/[0.10]'
-              : 'border-[#FFB340]/40 bg-[#FFB340]/[0.08] dark:bg-[#FFB340]/[0.09]'
-          }`}
+        {/* Crisp Attempt Progress Dashes (`0/5` Easy, `0/4` Medium, `0/3` Hard) */}
+        <div
+          data-testid="squadslice-attempts-bar"
+          className="flex items-center justify-center gap-2.5"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0">
-              <div
-                className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
-                  isWon
-                    ? 'bg-[#30D158]/20 border-[#30D158]/45 text-[#15803D] dark:text-[#34D399]'
-                    : 'bg-[#FFB340]/20 border-[#FFB340]/45 text-[#92400E] dark:text-[#FFD685]'
-                }`}
-              >
-                {isWon ? (
-                  <Trophy className="w-5 h-5" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="w-5 h-5" aria-hidden="true" />
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <h2 className="font-display font-bold text-lg sm:text-xl text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
-                  {isWon
-                    ? lang === 'pl'
-                      ? 'Brawo! Kompletna Jedenastka 11/11!'
-                      : 'Brilliant! Complete Starting XI 11/11!'
-                    : lang === 'pl'
-                      ? `Koniec rundy — wynik: ${guessedCount}/${totalSlots}`
-                      : `Round complete — score: ${guessedCount}/${totalSlots}`}
-                </h2>
-                <p className="text-xs sm:text-[13px] text-[#515154] dark:text-[#A1A1AA] mt-0.5">
-                  {isWon
-                    ? lang === 'pl'
-                      ? `Pozostałe życia: ${livesLeft}/${maxLives} · Użyte podpowiedzi: ${hintedIndices.length}/${maxHints}`
-                      : `Lives left: ${livesLeft}/${maxLives} · Hints used: ${hintedIndices.length}/${maxHints}`
-                    : lang === 'pl'
-                      ? 'Brakujący piłkarze zostali odsłonięci na boisku w bursztynowym kolorze.'
-                      : 'Missing players are revealed in amber on the pitch below.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="font-mono-num text-sm tracking-wider select-all px-3 py-1.5 rounded-xl bg-black/[0.04] dark:bg-black/30 border border-black/[0.06] dark:border-white/[0.08] self-start sm:self-center">
-              {shareTiles}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              data-testid="squadslice-share-btn"
-              onClick={() => void handleShare()}
-              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs sm:text-sm font-bold shadow-[0_6px_18px_-6px_rgba(16,185,129,0.75)] transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{lang === 'pl' ? 'Udostępnij wynik' : 'Share result'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="squadslice-play-random-btn"
-              onClick={handleNextRandomSquad}
-              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-black/[0.055] hover:bg-black/[0.095] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.07] dark:border-white/[0.10] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs sm:text-sm font-semibold transition-all active:scale-[0.97] cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4 shrink-0 text-[#34D399]" aria-hidden="true" />
-              <span>
-                {mode === 'daily'
-                  ? lang === 'pl'
-                    ? 'Zagraj losowy skład'
-                    : 'Play random XI'
-                  : lang === 'pl'
-                    ? 'Kolejny losowy skład'
-                    : 'Next random XI'}
-              </span>
-            </button>
-
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl text-xs font-semibold text-[#6E6E73] dark:text-[#A1A1AA] hover:text-[#1D1D1F] dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <span>{lang === 'pl' ? 'Powrót do hubu' : 'Back to hub'}</span>
-              </button>
-            )}
-          </div>
-        </motion.section>
-      )}
-
-      {/* Smart Global Input + Visual Autocomplete Combobox (Spoiler-free!) */}
-      {!isGameOver && (
-        <div className="relative z-20 max-w-[540px] mx-auto w-full space-y-2">
-          <PlayerSearchInput
-            lang={lang}
-            value={query}
-            onValueChange={setQuery}
-            customItems={customSearchItems}
-            onSelectCustomItem={(item) => {
-              const found = suggestions.find((c) => c.id === item.id);
-              if (found) handleSelectCandidate(found);
-            }}
-            onSubmitRaw={handleSubmitRaw}
-            inputRef={inputRef}
-            inputName="squadslice-player-search"
-            inputTestId="squadslice-input"
-            submitLabel={lang === 'pl' ? 'Sprawdź' : 'Guess'}
-            submitTestId="squadslice-submit-btn"
-            accent="emerald"
-            hideSpoilers
-            showPositionHint={difficulty === 'easy'}
-            minChars={2}
-            label={
+          <div
+            className="flex items-center gap-1.5"
+            aria-label={
               lang === 'pl'
-                ? 'Wpisz dowolnego zawodnika z jedenastki lub kliknij pozycję na boisku'
-                : 'Type any player from the XI or tap a pitch node to target it'
+                ? `Próby: ${attempts.length} z ${maxAttempts}`
+                : `Attempts: ${attempts.length} of ${maxAttempts}`
             }
-            helperText={
-              lang === 'pl'
-                ? 'Obsługuje wpisywanie bez polskich znaków po nazwisku lub imieniu i nazwisku.'
-                : 'Supports diacritic-free matching by surname or full name.'
-            }
-            labelTrailing={
-              targetedSlot && targetedSlotIndex !== null ? (
-                <button
-                  type="button"
-                  data-testid="squadslice-clear-target-btn"
-                  onClick={() => setTargetedSlotIndex(null)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0A84FF]/15 border border-[#0A84FF]/38 text-[#0071E3] dark:text-[#5AC8FA] text-[11px] font-bold hover:bg-[#0A84FF]/22 transition-colors cursor-pointer"
-                >
-                  <Crosshair className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  {showFlagsOnPitch && (
-                    <NationBadge nationality={targetedSlot.flag} size="xs" lang={lang} />
-                  )}
-                  <span>
-                    {targetedSlot.position}
-                    {POSITION_LABELS[targetedSlot.position]
-                      ? ` · ${
-                          lang === 'pl'
-                            ? POSITION_LABELS[targetedSlot.position].pl
-                            : POSITION_LABELS[targetedSlot.position].en
-                        }`
-                      : ''}
-                    {hintedSet.has(targetedSlotIndex)
-                      ? ` (${getTwoLetterHintPrefix(targetedSlot.name)}…)`
-                      : ''}
-                  </span>
-                  <X className="w-3 h-3 shrink-0" aria-hidden="true" />
-                </button>
-              ) : undefined
-            }
-            placeholder={
-              targetedSlot
-                ? lang === 'pl'
-                  ? `Zgadnij ${targetedSlot.position} lub dowolnego gracza…`
-                  : `Guess ${targetedSlot.position} or any starter…`
-                : lang === 'pl'
-                  ? 'Wpisz nazwisko (np. Kroos, Lewandowski, Mbappe)…'
-                  : 'Type surname or full name (e.g. Kroos, Bellingham)…'
-            }
-          />
+          >
+            {Array.from({ length: maxAttempts }, (_, idx) => {
+              const entry = attempts[idx];
+              const dashClass = !entry
+                ? 'bg-slate-300/80 dark:bg-white/15'
+                : entry.type === 'guess' && entry.isCorrect
+                  ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
+                  : entry.type === 'skip'
+                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]'
+                    : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]';
+              return (
+                <span
+                  key={idx}
+                  className={`h-2 w-8 sm:w-10 rounded-full transition-all duration-300 ${dashClass}`}
+                />
+              );
+            })}
+          </div>
+          <span
+            data-testid="squadslice-attempts-counter"
+            className="font-mono-num text-xs font-extrabold text-slate-600 dark:text-slate-300 tabular-nums"
+          >
+            {attempts.length}/{maxAttempts}
+          </span>
+        </div>
 
-          {/* Live Feedback Banner */}
-          {feedback && (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="squadslice-feedback"
-              className={`px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
-                feedback.tone === 'hit'
-                  ? 'bg-[#30D158]/14 border-[#30D158]/35 text-[#15803D] dark:text-[#6EE7B7]'
-                  : feedback.tone === 'miss'
-                    ? 'bg-[#FF375F]/12 border-[#FF375F]/35 text-[#D70039] dark:text-[#FF6482]'
-                    : feedback.tone === 'hint'
-                      ? 'bg-[#FFB340]/14 border-[#FFB340]/38 text-[#92400E] dark:text-[#FFD685]'
-                      : 'bg-black/[0.04] dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.10] text-[#515154] dark:text-[#D1D1D6]'
+        {/* Crisp 1-Line Live Feedback Banner */}
+        {statusBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="squadslice-status"
+            className="text-center px-2"
+          >
+            <p
+              className={`text-xs sm:text-[13px] font-extrabold leading-snug ${
+                statusBanner.tone === 'emerald'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : statusBanner.tone === 'amber'
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : statusBanner.tone === 'cyan'
+                      ? 'text-cyan-700 dark:text-cyan-300'
+                      : 'text-rose-600 dark:text-rose-400'
               }`}
             >
-              {feedback.tone === 'hit' && (
-                <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} aria-hidden="true" />
-              )}
-              {feedback.tone === 'miss' && (
-                <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />
-              )}
-              {feedback.tone === 'hint' && (
-                <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="leading-snug">{feedback.text}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Dark-Emerald Tactical Pitch with 11 Interactive Slice Nodes */}
-      <section
-        aria-label={
-          lang === 'pl'
-            ? `Boisko taktyczne: ${activeSquad.teamName}, formacja ${activeSquad.formation}`
-            : `Tactical pitch: ${activeSquad.teamName}, formation ${activeSquad.formation}`
-        }
-        className="max-w-[540px] mx-auto w-full"
-      >
-        <div
-          data-testid="squadslice-pitch"
-          className="relative w-full aspect-[100/145] min-h-[476px] sm:min-h-[580px] rounded-[26px] overflow-hidden border border-[#34D399]/25 shadow-[0_24px_60px_-24px_rgba(4,40,22,0.85)] select-none"
-          style={{
-            backgroundImage: [
-              'radial-gradient(ellipse 85% 55% at 50% 8%, rgba(52, 211, 153, 0.16), transparent 68%)',
-              'repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(255, 255, 255, 0.028) 9.09%, transparent 9.09%, transparent 18.18%)',
-              'linear-gradient(180deg, #072818 0%, #0C3C24 48%, #082B1A 100%)',
-            ].join(', '),
-          }}
-        >
-          {/* Crisp SVG Pitch Markings */}
-          <svg
-            viewBox="0 0 100 145"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 w-full h-full"
-          >
-            {/* Outer touchlines & goal lines */}
-            <rect
-              x="3"
-              y="3"
-              width="94"
-              height="139"
-              rx="1.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.24)"
-              strokeWidth="0.6"
-            />
-            {/* Halfway line */}
-            <line
-              x1="3"
-              y1="72.5"
-              x2="97"
-              y2="72.5"
-              stroke="rgba(255,255,255,0.24)"
-              strokeWidth="0.6"
-            />
-            {/* Center circle & spot */}
-            <circle
-              cx="50"
-              cy="72.5"
-              r="12.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.24)"
-              strokeWidth="0.6"
-            />
-            <circle cx="50" cy="72.5" r="0.9" fill="rgba(255,255,255,0.34)" />
-
-            {/* Top penalty box & 6-yard goal area */}
-            <rect
-              x="21"
-              y="3"
-              width="58"
-              height="21.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.24)"
-              strokeWidth="0.6"
-            />
-            <rect
-              x="36"
-              y="3"
-              width="28"
-              height="7.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-            <circle cx="50" cy="17.5" r="0.8" fill="rgba(255,255,255,0.3)" />
-            <path
-              d="M 39.5 24.5 A 12 12 0 0 0 60.5 24.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-
-            {/* Bottom penalty box & 6-yard goal area */}
-            <rect
-              x="21"
-              y="120.5"
-              width="58"
-              height="21.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.24)"
-              strokeWidth="0.6"
-            />
-            <rect
-              x="36"
-              y="134.5"
-              width="28"
-              height="7.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-            <circle cx="50" cy="127.5" r="0.8" fill="rgba(255,255,255,0.3)" />
-            <path
-              d="M 39.5 120.5 A 12 12 0 0 1 60.5 120.5"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-
-            {/* Corner arcs */}
-            <path
-              d="M 3 6 A 3 3 0 0 0 6 3"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-            <path
-              d="M 94 3 A 3 3 0 0 0 97 6"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-            <path
-              d="M 3 139 A 3 3 0 0 1 6 142"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-            <path
-              d="M 94 142 A 3 3 0 0 1 97 139"
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth="0.55"
-            />
-          </svg>
-
-          {/* Subtle Top Corner Broadcast Tags */}
-          <div className="pointer-events-none absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 z-10">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#04150D]/75 border border-white/15 text-[10px] font-bold text-emerald-100/85 backdrop-blur-sm">
-              <Shield className="w-2.5 h-2.5 text-[#34D399]" aria-hidden="true" />
-              <span>{activeSquad.teamName}</span>
-            </span>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#04150D]/75 border border-white/15 font-mono-num text-[10px] font-extrabold text-emerald-100/85 backdrop-blur-sm">
-              {activeSquad.formation}
-            </span>
-          </div>
-
-          {/* 11 Interactive Player Slice Nodes */}
-          {activeSquad.players.map((slot, idx) => {
-            const isGuessed = guessedSet.has(idx);
-            const isMissedReveal = isGameOver && !isGuessed;
-            const isHinted = !isGuessed && !isMissedReveal && hintedSet.has(idx);
-            const isTargeted = !isGuessed && !isGameOver && targetedSlotIndex === idx;
-            const isJustHit = lastHitSlotIndex === idx && isGuessed;
-            const surname = getDisplaySurname(slot.name);
-
-            const nodeState: 'guessed' | 'missed' | 'hinted' | 'targeted' | 'hidden' =
-              isGuessed
-                ? 'guessed'
-                : isMissedReveal
-                  ? 'missed'
-                  : isTargeted
-                    ? 'targeted'
-                    : isHinted
-                      ? 'hinted'
-                      : 'hidden';
-
-            const accessibleLabel = isGuessed
-              ? `${slot.position}: ${slot.name} (${slot.clubAtTime})`
-              : isMissedReveal
-                ? lang === 'pl'
-                  ? `Nieodgadnięty ${slot.position}: ${slot.name}`
-                  : `Missed ${slot.position}: ${slot.name}`
-                : isHinted
-                  ? lang === 'pl'
-                    ? `Pozycja ${slot.position}, podpowiedź ${getTwoLetterHintPrefix(slot.name)}`
-                    : `Position ${slot.position}, hint ${getTwoLetterHintPrefix(slot.name)}`
-                  : lang === 'pl'
-                    ? `Ukryta pozycja ${slot.position}, wybierz aby wycelować`
-                    : `Hidden position ${slot.position}, tap to target`;
-
-            return (
-              <div
-                key={`${activeSquad.id}-${idx}`}
-                style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-10 w-[70px] min-[420px]:w-[80px] sm:w-[100px]"
-              >
-                <motion.button
-                  type="button"
-                  data-testid={`squadslice-node-${idx}`}
-                  data-state={nodeState}
-                  aria-label={accessibleLabel}
-                  aria-pressed={isTargeted}
-                  onClick={() => handleSlotTap(idx)}
-                  initial={false}
-                  animate={
-                    isJustHit
-                      ? { scale: [0.84, 1.13, 1] }
-                      : { scale: 1 }
-                  }
-                  transition={{ duration: 0.36, ease: 'easeOut' }}
-                  className="group relative w-full flex flex-col items-center gap-[3px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5AC8FA] rounded-xl"
-                >
-                  {/* Crisp Emerald Pulse Ring on Hit */}
-                  {isJustHit && (
-                    <motion.span
-                      aria-hidden="true"
-                      initial={{ scale: 0.75, opacity: 0.9 }}
-                      animate={{ scale: 1.55, opacity: 0 }}
-                      transition={{ duration: 0.65, ease: 'easeOut' }}
-                      className="pointer-events-none absolute inset-0 rounded-xl border-2 border-[#34D399]"
-                    />
-                  )}
-
-                  {/* Top Chip: PlayerAvatar (when revealed) + Nationality Flag + Position Badge */}
-                  {isGuessed || isMissedReveal ? (
-                    <div className="relative inline-flex items-center justify-center">
-                      <PlayerAvatar
-                        player={
-                          SQUAD_GAME_PLAYER_BY_NORM.get(normalizePlayerQuery(slot.name)) ?? {
-                            name: slot.name,
-                          }
-                        }
-                        size="xs"
-                        className={
-                          isGuessed
-                            ? 'ring-2 ring-[#34D399] shadow-[0_0_16px_-2px_rgba(52,211,153,0.75)]'
-                            : 'ring-2 ring-[#FFB340]/80 shadow-[0_0_14px_-4px_rgba(255,179,64,0.55)]'
-                        }
-                      />
-                      <span className="absolute -bottom-1 -right-1.5 px-1 py-[1px] rounded bg-[#04180F]/95 border border-white/25 font-mono-num text-[8px] font-extrabold text-white leading-none">
-                        {slot.position}
-                      </span>
-                    </div>
-                  ) : (
-                    <span
-                      className={`inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 rounded-full border backdrop-blur-md transition-all duration-200 ${
-                        isTargeted
-                          ? 'bg-[#0A84FF]/35 border-[#5AC8FA] text-white ring-2 ring-[#5AC8FA]/55 shadow-[0_0_16px_-2px_rgba(90,200,250,0.7)]'
-                          : isHinted
-                            ? 'bg-[#3B2506]/85 border-[#FFB340]/80 text-[#FFD685] shadow-md'
-                            : 'bg-[#04180F]/82 border-white/28 text-emerald-50/95 group-hover:border-[#34D399]/80 group-hover:bg-[#07291A]/90 shadow-md'
-                      }`}
-                    >
-                      {(showFlagsOnPitch || isHinted) && (
-                        <NationBadge
-                          nationality={slot.flag}
-                          size="xs"
-                          lang={lang}
-                          className="shrink-0"
-                        />
-                      )}
-                      <span className="font-mono-num text-[9px] sm:text-[10px] font-extrabold tracking-tight uppercase leading-none">
-                        {slot.position}
-                      </span>
-                    </span>
-                  )}
-
-                  {/* Bottom Surname / Hint / Hidden Pill (strictly clamped to node width) */}
-                  <span
-                    className={`w-full px-1 sm:px-1.5 py-[3px] rounded-md border text-[9.5px] sm:text-[11px] font-bold leading-tight truncate text-center transition-colors ${
-                      isGuessed
-                        ? 'bg-[#042416]/95 border-[#34D399]/75 text-white shadow-[0_4px_12px_-4px_rgba(0,0,0,0.85)]'
-                        : isMissedReveal
-                          ? 'bg-[#291804]/92 border-[#FFB340]/55 text-[#FFD685] shadow-[0_4px_12px_-4px_rgba(0,0,0,0.8)]'
-                          : isHinted
-                            ? 'bg-[#331F04]/92 border-[#FFB340]/65 text-[#FFD685] font-mono-num tracking-wider'
-                            : isTargeted
-                              ? 'bg-[#0A84FF] border-[#5AC8FA]/80 text-white'
-                              : 'bg-[#03120B]/78 border-white/15 text-emerald-100/65 group-hover:text-white'
-                    }`}
-                  >
-                    {isGuessed || isMissedReveal
-                      ? surname
-                      : isHinted
-                        ? getMaskedTwoLetterHint(slot.name)
-                        : isTargeted
-                          ? lang === 'pl'
-                            ? 'Cel ▸'
-                            : 'Aim ▸'
-                          : '•••'}
-                  </span>
-                </motion.button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Selected Revealed Player Detail Strip (helpful on narrow 375px screens for long surnames) */}
-        {inspectedSlot && (
-          <div
-            data-testid="squadslice-player-detail"
-            className="mt-2.5 px-3.5 py-2.5 rounded-2xl glass-card flex items-center justify-between gap-2 text-xs"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <PlayerAvatar
-                player={
-                  SQUAD_GAME_PLAYER_BY_NORM.get(normalizePlayerQuery(inspectedSlot.name)) ?? {
-                    name: inspectedSlot.name,
-                  }
-                }
-                size="xs"
-              />
-              <NationBadge
-                nationality={inspectedSlot.flag}
-                size="xs"
-                lang={lang}
-                className="shrink-0"
-              />
-              <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[#15803D] dark:text-[#34D399] shrink-0">
-                {inspectedSlot.position}
-              </span>
-              <span className="font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                {inspectedSlot.name}
-              </span>
-            </div>
-            <span className="text-[11px] font-medium text-[#6E6E73] dark:text-[#98989F] truncate shrink-0">
-              {inspectedSlot.clubAtTime}
-            </span>
+              {statusBanner.text}
+            </p>
           </div>
         )}
       </section>
 
-      {/* Missed Guesses Strip */}
-      {wrongGuesses.length > 0 && (
-        <section
-          data-testid="squadslice-wrong-guesses"
-          className="max-w-[540px] mx-auto w-full glass-card rounded-[20px] p-3.5 sm:p-4 space-y-2"
+      {/* 3. CENTERPIECE GIANT INTERACTIVE SVG DONUT RING (310px mobile / 390px desktop) */}
+      <section
+        data-testid="squadslice-donut-section"
+        className="flex flex-col items-center space-y-3.5"
+      >
+        {/* Inspected Slice Tooltip Pill (hover or tap any lit slice!) */}
+        <div
+          data-testid="squadslice-slice-tooltip"
+          className="min-h-[34px] flex items-center justify-center"
         >
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6E6E73] dark:text-[#8E8E93]">
-            {lang === 'pl'
-              ? `Nietrafione typy (${wrongGuesses.length}/${maxLives})`
-              : `Missed guesses (${wrongGuesses.length}/${maxLives})`}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {wrongGuesses.map((item) => (
+          {inspectedSlice ? (
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#0F1E3E] border border-cyan-400/50 shadow-[0_8px_22px_-10px_rgba(34,211,238,0.65)] text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
               <span
-                key={item.key}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FF375F]/10 border border-[#FF375F]/28 text-[#D70039] dark:text-[#FF6482] text-xs font-semibold"
-              >
-                {item.flag && item.flag !== '⚽' ? (
-                  <NationBadge
-                    nationality={item.flag}
-                    size="xs"
-                    lang={lang}
-                    className="shrink-0"
-                  />
-                ) : (
-                  <X className="w-3 h-3 shrink-0" aria-hidden="true" />
-                )}
-                <span>{item.name}</span>
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: inspectedSlice.color }}
+                aria-hidden="true"
+              />
+              <NationBadge
+                nationality={inspectedSlice.countryCode}
+                variant="rect"
+                size="xs"
+                lang={lang}
+              />
+              <span>
+                {lang === 'pl'
+                  ? inspectedSlice.countryNamePl
+                  : inspectedSlice.countryNameEn}{' '}
+                — {formatPlayerCountLabel(inspectedSlice.count, lang)}
               </span>
-            ))}
+            </div>
+          ) : (
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 text-center">
+              {lang === 'pl'
+                ? 'Najedź lub kliknij podświetlony wycinek, aby zobaczyć liczbę piłkarzy'
+                : 'Hover or tap any lit slice to see the exact player count'}
+            </p>
+          )}
+        </div>
+
+        {/* Giant Responsive SVG Donut Ring */}
+        <div className="relative w-[310px] h-[310px] sm:w-[390px] sm:h-[390px] mx-auto select-none">
+          <svg
+            viewBox="0 0 400 400"
+            className="w-full h-full block drop-shadow-[0_18px_40px_rgba(2,8,23,0.6)]"
+            role="img"
+            aria-label={
+              lang === 'pl'
+                ? `Wykres kołowy narodowości kadry 2025/26 — odkryto ${revealedSliceCount} z ${activeClub.slices.length} narodowości`
+                : `2025/26 squad nationality donut chart — ${revealedSliceCount} of ${activeClub.slices.length} nationalities revealed`
+            }
+          >
+            <defs>
+              {computedSlices.map((item) => (
+                <clipPath
+                  key={`clip-${uid}-${item.index}`}
+                  id={`ss-flag-clip-${uid}-${item.index}`}
+                >
+                  <rect
+                    x={item.flagX - item.flagW / 2}
+                    y={item.flagY - item.flagH / 2}
+                    width={item.flagW}
+                    height={item.flagH}
+                    rx="3"
+                    ry="3"
+                  />
+                </clipPath>
+              ))}
+            </defs>
+
+            {/* Subtle outer cyan ambient ring */}
+            <circle
+              cx="200"
+              cy="200"
+              r="191"
+              fill="none"
+              stroke={isWon ? '#34D399' : '#22D3EE'}
+              strokeOpacity={isGameOver ? '0.45' : '0.22'}
+              strokeWidth="1.5"
+            />
+
+            {/* Donut Slices */}
+            {computedSlices.map((item) => {
+              const isLit = item.index < revealedSliceCount;
+              const isInspected = activeSliceIdx === item.index && isLit;
+              const labelName =
+                lang === 'pl'
+                  ? item.slice.countryNamePl
+                  : item.slice.countryNameEn;
+              const sliceTitle = `${labelName} — ${formatPlayerCountLabel(
+                item.slice.count,
+                lang
+              )}`;
+
+              return (
+                <g
+                  key={`${activeClub.id}-slice-${item.slice.countryCode}`}
+                  data-testid={`squadslice-slice-${item.index}`}
+                  data-revealed={isLit ? 'true' : 'false'}
+                  role={isLit ? 'button' : undefined}
+                  tabIndex={isLit ? 0 : undefined}
+                  aria-label={isLit ? sliceTitle : undefined}
+                  onMouseEnter={() => {
+                    if (isLit) setActiveSliceIdx(item.index);
+                  }}
+                  onMouseLeave={() => {
+                    if (activeSliceIdx === item.index) setActiveSliceIdx(null);
+                  }}
+                  onClick={() => {
+                    if (!isLit) return;
+                    triggerHaptic(6);
+                    setActiveSliceIdx((prev) =>
+                      prev === item.index ? null : item.index
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if (!isLit) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveSliceIdx((prev) =>
+                        prev === item.index ? null : item.index
+                      );
+                    }
+                  }}
+                  className={
+                    isLit
+                      ? 'cursor-pointer outline-none focus-visible:opacity-95'
+                      : 'pointer-events-none'
+                  }
+                >
+                  <path
+                    d={item.pathD}
+                    fill={isLit ? item.slice.color : '#162032'}
+                    stroke={isInspected ? '#FFFFFF' : '#081024'}
+                    strokeWidth={isInspected ? '3.5' : '2.2'}
+                    strokeLinejoin="round"
+                    style={{
+                      transition:
+                        'fill 420ms ease, stroke 200ms ease, opacity 300ms ease',
+                      opacity:
+                        activeSliceIdx !== null && isLit && !isInspected
+                          ? 0.78
+                          : 1,
+                    }}
+                  />
+
+                  {/* Crisp Rectangular FlagCDN Flag Centered Inside Lit Slice */}
+                  {isLit && (
+                    <g pointerEvents="none">
+                      <rect
+                        x={item.flagX - item.flagW / 2 - 1}
+                        y={item.flagY - item.flagH / 2 - 1}
+                        width={item.flagW + 2}
+                        height={item.flagH + 2}
+                        rx="3.5"
+                        ry="3.5"
+                        fill="rgba(7, 14, 34, 0.72)"
+                      />
+                      <image
+                        href={`https://flagcdn.com/w80/${item.slice.flagIso}.png`}
+                        x={item.flagX - item.flagW / 2}
+                        y={item.flagY - item.flagH / 2}
+                        width={item.flagW}
+                        height={item.flagH}
+                        preserveAspectRatio="xMidYMid slice"
+                        clipPath={`url(#ss-flag-clip-${uid}-${item.index})`}
+                      />
+                      <rect
+                        x={item.flagX - item.flagW / 2}
+                        y={item.flagY - item.flagH / 2}
+                        width={item.flagW}
+                        height={item.flagH}
+                        rx="3"
+                        ry="3"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.65)"
+                        strokeWidth="0.9"
+                      />
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* Center Dark Circle Core Overlay (ZGADNIJ KLUB 2025/26 -> Morphs into ClubBadge + Name!) */}
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div
+              data-testid="squadslice-donut-center"
+              className={`w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] rounded-full bg-[#091326] border-2 flex flex-col items-center justify-center text-center px-3 shadow-[inset_0_0_32px_rgba(34,211,238,0.16)] transition-colors ${
+                isWon
+                  ? 'border-emerald-400/80 shadow-[0_0_36px_-8px_rgba(52,211,153,0.75)]'
+                  : isLost
+                    ? 'border-amber-400/80 shadow-[0_0_32px_-8px_rgba(251,191,36,0.65)]'
+                    : 'border-cyan-400/35'
+              }`}
+            >
+              {!isGameOver ? (
+                <>
+                  <span className="font-display font-black text-[10px] sm:text-xs uppercase tracking-[0.18em] text-cyan-400 leading-none">
+                    {lang === 'pl' ? 'ZGADNIJ KLUB' : 'GUESS THE CLUB'}
+                  </span>
+                  <span className="font-display font-black text-3xl sm:text-4xl text-white tracking-tight leading-none mt-1.5">
+                    2025/26
+                  </span>
+                  <span className="mt-2 inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 font-mono-num text-[10px] sm:text-[11px] font-bold text-slate-300">
+                    {formatPlayerCountLabel(totalSquadPlayers, lang)}
+                  </span>
+                </>
+              ) : (
+                <div
+                  key={activeClub.id}
+                  data-testid="squadslice-club-revealed"
+                  className="vg-donut-center-pop flex flex-col items-center justify-center gap-1.5"
+                >
+                  <ClubBadge
+                    clubId={activeClub.id}
+                    name={clubDisplayName}
+                    size="lg"
+                    className="scale-110 sm:scale-125"
+                  />
+                  <span className="font-display font-black text-xs sm:text-sm text-white leading-tight mt-1 line-clamp-2">
+                    {clubDisplayName}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                    {clubLeagueName}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
-        </section>
+        </div>
+
+        {/* Clean Interactive Nationality Chips Underneath (Revealed Slices / Full Squad on Finish) */}
+        <div
+          data-testid="squadslice-nationality-chips"
+          className="max-w-[620px] w-full flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 pt-1"
+        >
+          {visibleChips.map((item) => {
+            const isSelected = activeSliceIdx === item.index;
+            const countryLabel =
+              lang === 'pl'
+                ? item.slice.countryNamePl
+                : item.slice.countryNameEn;
+            return (
+              <button
+                key={`chip-${activeClub.id}-${item.slice.countryCode}`}
+                type="button"
+                onClick={() => {
+                  triggerHaptic(6);
+                  setActiveSliceIdx((prev) =>
+                    prev === item.index ? null : item.index
+                  );
+                }}
+                onMouseEnter={() => setActiveSliceIdx(item.index)}
+                onMouseLeave={() => {
+                  if (activeSliceIdx === item.index) setActiveSliceIdx(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-cyan-400/20 border-cyan-300 text-slate-950 dark:text-white scale-[1.03] shadow-md'
+                    : 'bg-white/90 dark:bg-[#0D1A36]/95 border-slate-200 dark:border-white/[0.12] text-slate-800 dark:text-slate-100 hover:border-cyan-400/50'
+                }`}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: item.slice.color }}
+                  aria-hidden="true"
+                />
+                <NationBadge
+                  nationality={item.slice.countryCode}
+                  variant="rect"
+                  size="xs"
+                  lang={lang}
+                />
+                <span>{countryLabel}</span>
+                <span className="font-mono-num font-black text-cyan-700 dark:text-cyan-300">
+                  {item.slice.count}
+                </span>
+              </button>
+            );
+          })}
+
+          {!isGameOver && revealedSliceCount < activeClub.slices.length && (
+            <span className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.05] border border-slate-300/60 dark:border-white/[0.09] text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              +{activeClub.slices.length - revealedSliceCount}{' '}
+              {lang === 'pl' ? 'ukrytych' : 'hidden'}
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* Wrong Guesses Strip */}
+      {wrongGuessesOnly.length > 0 && (
+        <div
+          data-testid="squadslice-wrong-guesses"
+          className="max-w-[560px] mx-auto flex flex-wrap items-center justify-center gap-1.5"
+        >
+          {wrongGuessesOnly.map((g, idx) => (
+            <span
+              key={`${g.clubId}-${idx}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-400/35 text-rose-700 dark:text-rose-300 text-xs font-bold"
+            >
+              <X
+                className="w-3 h-3 shrink-0"
+                strokeWidth={2.6}
+                aria-hidden="true"
+              />
+              <ClubBadge clubId={g.clubId} name={g.clubName} size="xs" />
+              <span>{g.clubName}</span>
+            </span>
+          ))}
+        </div>
       )}
-    </div>
+
+      {/* End-of-Game Summary & Viral Share Bar */}
+      {isGameOver && (
+        <div className="max-w-[560px] mx-auto">
+          <ShareResultBar
+            lang={lang}
+            testId="squadslice-summary-card"
+            shareTestId="squadslice-share-btn"
+            playAgainTestId="squadslice-next-unlimited-btn"
+            isVictory={isWon}
+            badgeLabel={
+              isWon
+                ? lang === 'pl'
+                  ? 'Klub odgadnięty!'
+                  : 'Club solved!'
+                : lang === 'pl'
+                  ? 'Koniec rundy'
+                  : 'Round complete'
+            }
+            headline={`${clubDisplayName} (${activeClub.season})`}
+            subtitle={
+              isWon
+                ? lang === 'pl'
+                  ? `Rozpoznano kadrę ${clubLeagueName} w ${attempts.length}/${maxAttempts} próbach!`
+                  : `Identified this ${clubLeagueName} squad in ${attempts.length}/${maxAttempts}!`
+                : lang === 'pl'
+                  ? `Pełny podział ${totalSquadPlayers} piłkarzy ${clubDisplayName} odkryto na pierścieniu powyżej.`
+                  : `Full ${totalSquadPlayers}-player breakdown for ${clubDisplayName} is now illuminated above.`
+            }
+            onShare={handleShare}
+            onPlayAgain={handleNextUnlimited}
+            playAgainLabel={
+              lang === 'pl' ? 'Losuj kolejny klub' : 'Next random club'
+            }
+          />
+        </div>
+      )}
+
+      {/* Unlimited Quick Shuffle During Active Random Round */}
+      {mode === 'unlimited' && !isGameOver && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            data-testid="squadslice-shuffle-btn"
+            onClick={handleNextUnlimited}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-black/[0.07] dark:border-white/[0.12] text-xs font-bold text-slate-700 dark:text-slate-200 transition-all active:scale-[0.97] cursor-pointer"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+            <span>{lang === 'pl' ? 'Inny klub' : 'Another club'}</span>
+            <Sparkles className="w-3 h-3 text-amber-400" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </GameArena>
   );
 });
 
