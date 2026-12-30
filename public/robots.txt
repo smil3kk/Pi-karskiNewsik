@@ -1,6 +1,8 @@
 User-agent: *
 Allow: /
-Disallow: /?admin=1
 Disallow: /api/
+Disallow: /*?admin=*
+Disallow: /*&admin=*
+Disallow: /?admin=1
 
 Sitemap: https://velogoal.vercel.app/sitemap.xml

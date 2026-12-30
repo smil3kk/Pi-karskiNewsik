@@ -7,12 +7,12 @@ import type {
 } from '../types/portal.ts';
 import { COMPETITIONS } from '../../config/competitions.ts';
 
-export const IMG_HERO_UCL = '/src/assets/images/hero_ucl_stadium_1797364848307.jpg';
-export const IMG_PREMIER = '/src/assets/images/news_premier_duel_1797364849033.jpg';
-export const IMG_LALIGA = '/src/assets/images/news_laliga_wonderkid_1797364849836.jpg';
-export const IMG_BUNDESLIGA = '/src/assets/images/news_bundesliga_wall_1797364852894.jpg';
-export const IMG_SERIEA = '/src/assets/images/news_seriea_tactics_1797364850348.jpg';
-export const IMG_EKSTRAKLASA = '/src/assets/images/news_ekstraklasa_night_1797364850070.jpg';
+export const IMG_HERO_UCL = '/src/assets/images/hero_ucl_stadium_1797364848307.webp';
+export const IMG_PREMIER = '/src/assets/images/news_premier_duel_1797364849033.webp';
+export const IMG_LALIGA = '/src/assets/images/news_laliga_wonderkid_1797364849836.webp';
+export const IMG_BUNDESLIGA = '/src/assets/images/news_bundesliga_wall_1797364852894.webp';
+export const IMG_SERIEA = '/src/assets/images/news_seriea_tactics_1797364850348.webp';
+export const IMG_EKSTRAKLASA = '/src/assets/images/news_ekstraklasa_night_1797364850070.webp';
 
 export const LEAGUE_EDITORIAL_IMAGES: Partial<Record<Exclude<LeagueId, 'all'>, string | undefined>> = {
   ucl: IMG_HERO_UCL,
