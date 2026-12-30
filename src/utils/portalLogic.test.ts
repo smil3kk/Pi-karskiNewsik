@@ -4073,4 +4073,97 @@ test('v5-p09 [6/6] Final Production Health Guard: 14-game lazy-chunk isolation, 
   assert.ok(apiCount <= 9, `Vercel Hobby budget exceeded: found ${apiCount} non-_lib api/ functions (max 9)`);
 });
 
+test('Post-Refactor Games Data Fix: Nkunku 2026/27 clubs, 150+ cult icons (Douglas Costa), unified playerPhotosMap, dynamic age & nickname search', async () => {
+  const playersMod = await import('../data/gamesPlayers.ts');
+  const cultMod = await import('../data/players/cultIconsPlayers.ts');
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+  // 1. Christopher Nkunku 2026/27 verified clubs, primaryClub & currentLeague
+  const nkunku = playersMod.GAMES_PLAYERS_BY_ID['christopher_nkunku'];
+  assert.ok(nkunku, 'Expected christopher_nkunku in GAMES_PLAYERS_BY_ID');
+  assert.deepEqual(nkunku.clubs, ['psg', 'rb_leipzig', 'chelsea', 'ac_milan']);
+  assert.equal(nkunku.primaryClub, 'rb_leipzig');
+  assert.equal(nkunku.currentLeague, 'Bundesliga');
+
+  // 2. 150+ cult icons added, zero duplicate IDs, Douglas Costa & Polish classics verified
+  assert.ok(
+    cultMod.CULT_ICONS_PLAYERS.length >= 150,
+    `Expected >= 150 cult icons, got ${cultMod.CULT_ICONS_PLAYERS.length}`
+  );
+  const douglas = playersMod.GAMES_PLAYERS_BY_ID['douglas_costa'];
+  assert.ok(douglas, 'Expected douglas_costa in GAMES_PLAYERS_BY_ID');
+  assert.deepEqual(douglas.clubs, [
+    'gremio',
+    'shakhtar',
+    'bayern',
+    'juventus',
+    'la_galaxy',
+    'fluminense',
+  ]);
+  for (const requiredId of [
+    'douglas_costa',
+    'alexandre_pato',
+    'hatem_ben_arfa',
+    'marouane_fellaini',
+    'slawomir_peszko',
+    'hulk',
+    'ricardo_quaresma',
+    'nani',
+    'mario_balotelli',
+    'marco_reus',
+    'samuel_etoo',
+    'michal_pazdan',
+    'kamil_grosicki',
+    'ebi_smolarek',
+    'artur_boruc',
+    'jerzy_dudek',
+    'marcin_bulka',
+    'kamil_grabara',
+  ]) {
+    assert.ok(playersMod.GAMES_PLAYERS_BY_ID[requiredId], `Missing required player: ${requiredId}`);
+    assert.ok(
+      playersMod.PLAYER_PHOTOS_MAP[requiredId]?.startsWith('https://'),
+      `Missing verified HTTPS photo in PLAYER_PHOTOS_MAP for ${requiredId}`
+    );
+  }
+
+  // 3. Single canonical playerPhotosMap.ts (legacy playerPhotos.ts deleted)
+  assert.equal(
+    fs.existsSync(path.join(repoRoot, 'src/data/players/playerPhotos.ts')),
+    false,
+    'Legacy src/data/players/playerPhotos.ts must be merged into playerPhotosMap.ts and deleted'
+  );
+
+  // 4. Dynamic age computation from current year
+  const expectedLewyAge = new Date().getFullYear() - 1988;
+  assert.equal(playersMod.getPlayerAge(1988), expectedLewyAge);
+
+  // 5. Famous football nickname shortcuts in searchPlayers()
+  const nicknameExpectations: Record<string, string> = {
+    lewy: 'robert_lewandowski',
+    cr7: 'cristiano_ronaldo',
+    r9: 'ronaldo_nazario',
+    kdb: 'kevin_de_bruyne',
+    vini: 'vinicius_junior',
+    vvd: 'virgil_van_dijk',
+    taa: 'trent_alexander_arnold',
+    ibra: 'zlatan_ibrahimovic',
+    dinho: 'ronaldinho',
+    kuba: 'jakub_blaszczykowski',
+    szczesny: 'wojciech_szczesny',
+  };
+  for (const [nick, expectedId] of Object.entries(nicknameExpectations)) {
+    const hits = playersMod.searchPlayers(nick, 5);
+    assert.equal(
+      hits[0]?.id,
+      expectedId,
+      `Expected searchPlayers("${nick}")[0] to be ${expectedId}, got ${hits[0]?.id}`
+    );
+  }
+  const costaIds = playersMod.searchPlayers('costa', 5).map((p) => p.id);
+  assert.ok(costaIds.includes('douglas_costa'), 'Expected "costa" search to include douglas_costa');
+  assert.ok(costaIds.includes('diego_costa'), 'Expected "costa" search to include diego_costa');
+});
+
+
 

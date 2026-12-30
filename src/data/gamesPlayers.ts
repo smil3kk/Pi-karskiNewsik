@@ -15,6 +15,7 @@ import {
   GAME_TROPHY_LABELS,
   getClubLeague,
   getClubTier,
+  getPlayerAge,
   NATION_METADATA,
   TIER_1_CLUB_IDS,
   TIER_2_CLUB_IDS,
@@ -36,6 +37,7 @@ import { BUNDESLIGA_PLAYERS } from './players/bundesligaPlayers';
 import { SERIE_A_PLAYERS } from './players/serieAPlayers';
 import { LIGUE1_AND_EUROPE_PLAYERS } from './players/ligue1AndEuropePlayers';
 import { POLISH_AND_WORLD_PLAYERS } from './players/polishAndWorldPlayers';
+import { CULT_ICONS_PLAYERS } from './players/cultIconsPlayers';
 
 import {
   isTransparentCutoutPhotoUrl,
@@ -48,6 +50,7 @@ export {
   GAME_TROPHY_LABELS,
   getClubLeague,
   getClubTier,
+  getPlayerAge,
   isTransparentCutoutPhotoUrl,
   NATION_METADATA,
   PLAYER_PHOTOS_MAP,
@@ -72,6 +75,7 @@ const ALL_RAW_TUPLES: readonly CompactPlayerTuple[] = [
   ...BUNDESLIGA_PLAYERS,
   ...SERIE_A_PLAYERS,
   ...LIGUE1_AND_EUROPE_PLAYERS,
+  ...CULT_ICONS_PLAYERS,
 ];
 
 function buildDeduplicatedPlayers(tuples: readonly CompactPlayerTuple[]): GamePlayer[] {
@@ -249,6 +253,78 @@ function editDistanceBounded(a: string, b: string, maxDist: number): number {
   return prev[bl];
 }
 
+/**
+ * Canonical football nicknames & fan shortcuts for instant <1ms autocomplete discovery.
+ * Keys are normalized lowercase queries; values are prioritized player IDs.
+ */
+export const PLAYER_NICKNAME_SHORTCUTS: Readonly<Record<string, readonly string[]>> = {
+  lewy: ['robert_lewandowski'],
+  rl9: ['robert_lewandowski'],
+  cr7: ['cristiano_ronaldo'],
+  cr: ['cristiano_ronaldo'],
+  'el bicho': ['cristiano_ronaldo'],
+  r9: ['ronaldo_nazario'],
+  fenomeno: ['ronaldo_nazario'],
+  'il fenomeno': ['ronaldo_nazario'],
+  r10: ['ronaldinho'],
+  dinho: ['ronaldinho'],
+  gaucho: ['ronaldinho'],
+  lm10: ['lionel_messi'],
+  leo: ['lionel_messi'],
+  'la pulga': ['lionel_messi'],
+  kdb: ['kevin_de_bruyne'],
+  vini: ['vinicius_junior'],
+  'vini jr': ['vinicius_junior'],
+  vvd: ['virgil_van_dijk'],
+  taa: ['trent_alexander_arnold'],
+  ibra: ['zlatan_ibrahimovic'],
+  kuba: ['jakub_blaszczykowski'],
+  szczesny: ['wojciech_szczesny'],
+  tek: ['wojciech_szczesny'],
+  costa: ['douglas_costa', 'diego_costa', 'rui_costa', 'diogo_costa'],
+  dc11: ['douglas_costa'],
+  kb9: ['karim_benzema'],
+  njr: ['neymar'],
+  zizou: ['zinedine_zidane'],
+  kun: ['sergio_aguero'],
+  gigi: ['gianluigi_buffon', 'gianluigi_donnarumma'],
+  pippo: ['filippo_inzaghi'],
+  'el nino': ['fernando_torres'],
+  'el pistolero': ['luis_suarez'],
+  kvara: ['khvicha_kvaratskhelia'],
+  kpb: ['kevin_prince_boateng'],
+  hba: ['hatem_ben_arfa'],
+  swp: ['shaun_wright_phillips'],
+  zielu: ['piotr_zielinski'],
+  krycha: ['grzegorz_krychowiak'],
+  piszczu: ['lukasz_piszczek'],
+  grosik: ['kamil_grosicki'],
+  peszkin: ['slawomir_peszko'],
+  zibi: ['zbigniew_boniek'],
+  fabian: ['lukasz_fabianski'],
+  beres: ['bartosz_bereszynski'],
+  pato: ['alexandre_pato'],
+  chicharito: ['javier_hernandez'],
+  'mo salah': ['mohamed_salah'],
+  fede: ['federico_valverde', 'federico_chiesa'],
+  bellingol: ['jude_bellingham'],
+  cama: ['eduardo_camavinga'],
+};
+
+const NICKNAMES_BY_PLAYER_ID = new Map<string, string[]>();
+for (const [nickname, ids] of Object.entries(PLAYER_NICKNAME_SHORTCUTS)) {
+  const normNick = normalizePlayerQuery(nickname);
+  if (!normNick) continue;
+  for (const playerId of ids) {
+    let list = NICKNAMES_BY_PLAYER_ID.get(playerId);
+    if (!list) {
+      list = [];
+      NICKNAMES_BY_PLAYER_ID.set(playerId, list);
+    }
+    if (!list.includes(normNick)) list.push(normNick);
+  }
+}
+
 interface IndexedPlayer {
   idx: number;
   player: GamePlayer;
@@ -263,8 +339,11 @@ interface IndexedPlayer {
 
 const SEARCH_INDEX: IndexedPlayer[] = GAMES_PLAYERS.map((player, idx) => {
   const normName = normalizePlayerQuery(player.name);
+  const extraNicknames = NICKNAMES_BY_PLAYER_ID.get(player.id) ?? [];
   const aliasesNorm = Array.from(
-    new Set([normName, ...player.aliases.map(normalizePlayerQuery)].filter(Boolean))
+    new Set(
+      [normName, ...player.aliases.map(normalizePlayerQuery), ...extraNicknames].filter(Boolean)
+    )
   );
   const tokenSet = new Set<string>();
   for (const text of aliasesNorm) {
@@ -290,6 +369,10 @@ const SEARCH_INDEX: IndexedPlayer[] = GAMES_PLAYERS.map((player, idx) => {
       player.trophies.length * 45,
   };
 });
+
+const SEARCH_INDEX_BY_ID = new Map<string, IndexedPlayer>(
+  SEARCH_INDEX.map((entry) => [entry.player.id, entry])
+);
 
 // Pre-sorted 1-char & 2-char prefix buckets built once on module load for <1ms keystrokes
 const PREFIX_1_BUCKETS = new Map<string, IndexedPlayer[]>();
@@ -390,10 +473,10 @@ function scoreEntryFast(
 }
 
 /**
- * Blazing-fast (< 1ms) diacritic-insensitive & typo-tolerant player autocomplete search.
- * Uses pre-normalized 1/2-char prefix buckets before optional bounded edit-distance fallback.
- * Handles Polish letters ("szczes", "blaszczykowski"), prefixes ("lewan"),
- * and common mobile double-letter typos ("mbape", "haland").
+ * Blazing-fast (< 1ms) diacritic-insensitive, nickname-aware & typo-tolerant player autocomplete search.
+ * Uses direct nickname shortcuts + pre-normalized 1/2-char prefix buckets before optional bounded edit-distance fallback.
+ * Handles famous nicknames ("lewy", "cr7", "r9", "kdb", "vini", "vvd", "taa", "ibra", "dinho", "kuba", "costa"),
+ * Polish letters ("szczesny", "blaszczykowski"), prefixes ("lewan"), and mobile typos ("mbape", "haland").
  */
 export function searchPlayers(query: string, limit = 8): GamePlayer[] {
   const safeLimit = Math.max(1, Math.min(limit, 50));
@@ -404,13 +487,30 @@ export function searchPlayers(query: string, limit = 8): GamePlayer[] {
   const queryTokens = normQuery.split(' ').filter(Boolean);
   const firstToken = queryTokens[0] ?? normQuery;
 
+  const scored: { item: IndexedPlayer; score: number }[] = [];
+  const scoredIds = new Set<number>();
+
+  // Stage 0: direct famous football nickname shortcuts (guaranteed top placement)
+  const shortcutIds = PLAYER_NICKNAME_SHORTCUTS[normQuery];
+  if (shortcutIds) {
+    for (let i = 0; i < shortcutIds.length; i += 1) {
+      const entry = SEARCH_INDEX_BY_ID.get(shortcutIds[i]);
+      if (entry && !scoredIds.has(entry.idx)) {
+        scored.push({ item: entry, score: 1100 - i });
+        scoredIds.add(entry.idx);
+      }
+    }
+  }
+
   // Stage 1: ultra-fast indexed prefix bucket lookup (typically inspects ~15-65 entries)
   const candidateMap = new Map<number, IndexedPlayer>();
   const addBucket = (list?: IndexedPlayer[]) => {
     if (!list) return;
     for (let i = 0; i < list.length; i += 1) {
       const e = list[i];
-      candidateMap.set(e.idx, e);
+      if (!scoredIds.has(e.idx)) {
+        candidateMap.set(e.idx, e);
+      }
     }
   };
 
@@ -423,9 +523,6 @@ export function searchPlayers(query: string, limit = 8): GamePlayer[] {
       addBucket(PREFIX_2_BUCKETS.get(collapsedFirst.slice(0, 2)));
     }
   }
-
-  const scored: { item: IndexedPlayer; score: number }[] = [];
-  const scoredIds = new Set<number>();
 
   for (const entry of candidateMap.values()) {
     const score = scoreEntryFast(entry, normQuery, collapsedQuery, queryTokens, false);

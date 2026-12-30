@@ -228,7 +228,7 @@ export const CareerPathGame = memo(function CareerPathGame({
   );
   const difficulty: GameDifficulty = difficultyProp ?? localDifficulty;
   const maxAttempts = getCareerMaxAttempts(difficulty);
-  const currentYear = Number.parseInt(todayKey.slice(0, 4), 10) || 2026;
+  const currentYear = Number.parseInt(todayKey.slice(0, 4), 10) || new Date().getFullYear();
 
   const [mode, setMode] = useState<CareerMode>('daily');
   const [unlimitedSeed, setUnlimitedSeed] = useState<string>(() =>

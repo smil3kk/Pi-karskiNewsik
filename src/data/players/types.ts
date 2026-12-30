@@ -6,10 +6,9 @@
  */
 
 import {
-  getVerifiedPlayerPhotoUrl,
+  PLAYER_PHOTOS_MAP,
   VERIFIED_ESPN_PLAYER_IDS,
-} from './playerPhotos';
-import { PLAYER_PHOTOS_MAP } from './playerPhotosMap';
+} from './playerPhotosMap';
 
 export type GamePlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 
@@ -511,6 +510,7 @@ const EXTRA_GAME_CLUBS: Record<string, GameClubMeta> = {
   sivasspor: { id: 'sivasspor', name: 'Sivasspor', shortName: 'SIV', flag: '🇹🇷' },
   trabzonspor: { id: 'trabzonspor', name: 'Trabzonspor', shortName: 'TRA', flag: '🇹🇷' },
   antalyaspor: { id: 'antalyaspor', name: 'Antalyaspor', shortName: 'ANT', flag: '🇹🇷' },
+  alanyaspor: { id: 'alanyaspor', name: 'Alanyaspor', shortName: 'ALA', flag: '🇹🇷' },
   dinamo_zagreb: { id: 'dinamo_zagreb', name: 'Dinamo Zagrzeb', shortName: 'DZG', flag: '🇭🇷' },
   hajduk_split: { id: 'hajduk_split', name: 'Hajduk Split', shortName: 'HAJ', flag: '🇭🇷' },
   red_star: { id: 'red_star', name: 'Crvena Zvezda', shortName: 'CZV', flag: '🇷🇸' },
@@ -571,6 +571,7 @@ const EXTRA_GAME_CLUBS: Record<string, GameClubMeta> = {
   gks_katowice: { id: 'gks_katowice', name: 'GKS Katowice', shortName: 'GKS', flag: '🇵🇱' },
   szombierki: { id: 'szombierki', name: 'Szombierki Bytom', shortName: 'SZO', flag: '🇵🇱' },
   gwardia_warszawa: { id: 'gwardia_warszawa', name: 'Gwardia Warszawa', shortName: 'GWA', flag: '🇵🇱' },
+  wisla_plock: { id: 'wisla_plock', name: 'Wisła Płock', shortName: 'WPL', flag: '🇵🇱' },
 
   // North America, Middle East, Asia & South America
   la_galaxy: { id: 'la_galaxy', name: 'LA Galaxy', shortName: 'LAG', flag: '🇺🇸' },
@@ -592,6 +593,7 @@ const EXTRA_GAME_CLUBS: Record<string, GameClubMeta> = {
   al_shabab: { id: 'al_shabab', name: 'Al-Shabab', shortName: 'SHA', flag: '🇸🇦' },
   al_qadsiah: { id: 'al_qadsiah', name: 'Al-Qadsiah', shortName: 'QAD', flag: '🇸🇦' },
   al_ettifaq: { id: 'al_ettifaq', name: 'Al-Ettifaq', shortName: 'ETT', flag: '🇸🇦' },
+  neom: { id: 'neom', name: 'Neom SC', shortName: 'NEO', flag: '🇸🇦' },
   al_sadd: { id: 'al_sadd', name: 'Al-Sadd', shortName: 'SAD', flag: '🇶🇦' },
   al_rayyan: { id: 'al_rayyan', name: 'Al-Rayyan', shortName: 'RAY', flag: '🇶🇦' },
   al_duhail: { id: 'al_duhail', name: 'Al-Duhail', shortName: 'DUH', flag: '🇶🇦' },
@@ -993,6 +995,16 @@ export function getClubTier(clubId: string): ClubTier {
 }
 
 /**
+ * Dynamically computes a footballer's age from the current calendar year (never stale hardcoded ages).
+ */
+export function getPlayerAge(
+  birthYear: number,
+  currentYear: number = new Date().getFullYear()
+): number {
+  return Math.max(15, currentYear - birthYear);
+}
+
+/**
  * Unified canonical club lookup used by all 13 games.
  */
 export const GAME_CLUBS: Record<string, GameClubMeta> = Object.fromEntries(
@@ -1092,7 +1104,7 @@ export function buildPlayersFromTuples(tuples: readonly CompactPlayerTuple[]): G
       const popularityTier =
         explicitTier ?? inferPopularityTier(trophies, careerGoalsApprox, intlCapsApprox, clubs);
       const espnId = explicitEspnId ?? KNOWN_ESPN_PLAYER_IDS[id];
-      const photoUrl = PLAYER_PHOTOS_MAP[id] ?? getVerifiedPlayerPhotoUrl(id);
+      const photoUrl = PLAYER_PHOTOS_MAP[id];
       const player: GamePlayer = {
         id,
         name,
